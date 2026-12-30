@@ -9,6 +9,8 @@ import type { ChatPageState } from "../../lib/api";
 import { ChatCorner, type ChatTools } from "./ChatTools";
 import { ChatPane } from "./ChatPane";
 import { BrowserPane } from "./BrowserPane";
+import { FileLinksProvider, type FilePane, type OpenFile } from "../files/FileViewer";
+import { placeForPages } from "../webview/openInApp";
 import type { ChatPlace, TicketToOpen } from "./place";
 import { othersNews, TeammateButton, TeammateList } from "./TeammateList";
 import { TicketsLine } from "./TicketsLine";
@@ -38,14 +40,16 @@ function useWide() {
   return { ref, wide };
 }
 
-export function ChatPage({ page, phone, tools, web, onCloseWeb, covered, place, onPlace, onOpenTicket, onOpenTeammate }: {
+export function ChatPage({ page, phone, tools, web, onWeb, onDirty, covered, place, onPlace, onOpenTicket, onOpenTeammate }: {
   page: ChatPageData;
   phone: boolean;
   /** Inbox, plan use and ⋯: a computer has no top bar here. */
   tools?: ChatTools;
   /** The browser stands beside the chat: the teammates and tickets step aside, as they are. Never on a phone (App.tsx). */
   web: boolean;
-  onCloseWeb: () => void;
+  /** Text of an open file isn't saved: the app asks before another page takes this one's place. */
+  onDirty?: (dirty: boolean) => void;
+  onWeb: (on: boolean) => void;
   /** A ticket is open over the page: the user isn't looking at the chat. */
   covered: boolean;
   place: ChatPlace;
@@ -56,13 +60,13 @@ export function ChatPage({ page, phone, tools, web, onCloseWeb, covered, place, 
   onOpenTeammate: (bot: string) => void;
 }) {
   const { state } = page;
-  return state ? <Page {...{ page, state, phone, tools, web, onCloseWeb, covered, place, onPlace, onOpenTicket, onOpenTeammate }} /> : <>
+  return state ? <Page {...{ page, state, phone, tools, web, onWeb, onDirty, covered, place, onPlace, onOpenTicket, onOpenTeammate }} /> : <>
     <LoadState error={null} rows={6} onRetry={page.reload} />
     {tools && <ChatCorner>{tools.corner}</ChatCorner>}
   </>;
 }
 
-function Page({ page, state, phone, tools, web, onCloseWeb, covered, place, onPlace, onOpenTicket, onOpenTeammate }: Parameters<typeof ChatPage>[0] & { state: ChatPageState }) {
+function Page({ page, state, phone, tools, web, onWeb, onDirty, covered, place, onPlace, onOpenTicket, onOpenTeammate }: Parameters<typeof ChatPage>[0] & { state: ChatPageState }) {
   const all = useAllTickets();
   useEffect(watchScrolling, []);
   const { ref, wide } = useWide();
@@ -89,13 +93,34 @@ function Page({ page, state, phone, tools, web, onCloseWeb, covered, place, onPl
   const lost = place.bot !== null && chat?.bot !== place.bot;
   useEffect(() => { if (lost) onPlace({ ...place, bot: null }); }, [lost]);
   const [asked, setAsked] = useState<{ key: string } | null>(null);
+  // A file from a chat stands where the browser does, one at a time.
+  const [file, setFile] = useState(false);
+  const openFile = useRef<OpenFile | null>(null);
+  /** Closes the file, if one is open, after asking about text that isn't saved. */
+  const afterFile = (go: () => void, stays?: () => void) =>
+    openFile.current ? openFile.current.leave(() => { openFile.current?.close(); go(); }, stays) : go();
+  /** The address of a link the browser starts at; `n`: another link while it is open. */
+  const [webAt, setWebAt] = useState<{ url: string; n: number } | null>(null);
+  const openLink = useRef((_: string) => {});
+  openLink.current = (url) => afterFile(() => {
+    setWebAt((p) => ({ url, n: (p?.n ?? 0) + 1 }));
+    onWeb(true);
+  });
+  useEffect(() => (phone ? undefined : placeForPages((url) => openLink.current(url))), [phone]);
+  useEffect(() => {
+    if (!web) return setWebAt(null);
+    // The browser's own button, with a file open: text that isn't saved keeps the file.
+    afterFile(() => {}, () => onWeb(false));
+  }, [web]);
   /** A ticket from a line of the chat or the list: beside the chat, on a phone as today. */
   const open = (t: TicketToOpen) => {
     if (phone) return onOpenTicket(t.board, t.id, t.asked);
-    if (web) onCloseWeb();
-    setAsked(t.asked ? { key: keyOf(t) } : null);
-    setSide("tickets");
-    onPlace({ ...place, ticket: { board: t.board, id: t.id } });
+    afterFile(() => {
+      if (web) onWeb(false);
+      setAsked(t.asked ? { key: keyOf(t) } : null);
+      setSide("tickets");
+      onPlace({ ...place, ticket: { board: t.board, id: t.id } });
+    });
   };
   /** Another teammate's chat, at the question of a ticket. Open beside the chat, the ticket would take its question along. */
   const toAsks = (bot: string, { board, id }: TicketToOpen) =>
@@ -103,7 +128,8 @@ function Page({ page, state, phone, tools, web, onCloseWeb, covered, place, onPl
   /** The browser has the whole window. */
   const [webFull, setWebFull] = useState(false);
   /** In its place: no room for both, or the whole window. */
-  const hidden = web && (!wide || webFull);
+  const hidden = (web && (!wide || webFull)) || (file && (phone || !wide));
+  const pane: FilePane = { over: phone || !wide, who: chat?.label ?? "Your teammate", running: !!chat?.running, onShown: setFile };
   const mates = { page, chat, tickets: all.tickets, onPick: (bot: string) => onPlace({ bot, ticket: place.ticket }) };
   const list = <TeammateList {...mates}
     foot={wide && tools && <>{tools.note && <div className="chatp-note">{tools.note}</div>}<div className="chatp-foot">{tools.row}</div></>} />;
@@ -115,13 +141,15 @@ function Page({ page, state, phone, tools, web, onCloseWeb, covered, place, onPl
     </button>
   );
   return (
-    <MatesContext.Provider value={state.chats}><div ref={ref} className={`chatp${phone ? "" : wide ? " wide" : ` narrow side-${side}`}${web ? " web" : ""}`}>
+    <MatesContext.Provider value={state.chats}><div ref={ref} className={`chatp${phone ? "" : wide ? " wide" : ` narrow side-${side}`}${web || (file && !phone) ? " web" : ""}`}>
+      <FileLinksProvider slug={chat?.homeBoard?.slug ?? state.home ?? ""} back={phone ? "Chat" : undefined} pane={pane} fileRef={openFile} onDirty={onDirty} onOpen={() => { if (web) onWeb(false); }}>
       {!phone && (wide || side === "mates") && list}
       <ChatPane key={chat?.bot ?? ""} page={page} chat={chat} phone={phone} top={phone && <><TeammateButton {...mates} /><TicketsLine all={all} view={view} covered={covered} onOpen={open} /></>} side={other} ticket={place.ticket} covered={covered || hidden}
         onOpenTicket={open} asks={place.asks} onAsked={() => onPlace({ ...place, asks: undefined })} onAsks={toAsks} onOpenTeammate={onOpenTeammate} />
       {!phone && <TicketsSide all={all} view={view} ticket={place.ticket} asked={asked} away={!tickets} onOpen={open} onBack={() => onPlace({ ...place, ticket: null })} />}
-      {web && !phone && <BrowserPane full={webFull} onFull={setWebFull} onClose={onCloseWeb} />}
+      {web && !phone && <BrowserPane full={webFull} onFull={setWebFull} start={webAt} onClose={() => onWeb(false)} />}
       {!wide && tools && <>{tools.note && <div className="chatp-note">{tools.note}</div>}<ChatCorner>{tools.corner}</ChatCorner></>}
+      </FileLinksProvider>
     </div></MatesContext.Provider>
   );
 }

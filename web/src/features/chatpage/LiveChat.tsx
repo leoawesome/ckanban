@@ -15,7 +15,7 @@ import { enterSends, isTouch } from "../../lib/enterSends";
 import { useImagePaste } from "../../lib/imagePaste";
 import { expired, handoff as handoffOf, liveView, repeats, saved, withHandoff, type Handoff } from "../../lib/liveReply";
 import { norm } from "../../lib/pendingBubbles";
-import { AskAbout } from "../chat/AskAbout";
+import { AskAbout, useMessageBox } from "../chat/AskAbout";
 import { ChatComposer } from "../chat/ChatComposer";
 import { gapOf } from "../chat/chatFollow";
 import { ErrorTurn, ReplyAnnouncer, Turn, useWorkingRing, WorkingRow } from "../chat/ConvTurn";
@@ -95,6 +95,7 @@ export function LiveChat({ chat, home, data, newFrom, phone, covered, current, o
   const key = draftKey(home, `chatpage-${bot}`);
   const [draft, setDraft] = usePersistentState<string>(key, () => "", (v) => !v.trim(), (v) => typeof v === "string");
   const composer = useRef<HTMLTextAreaElement>(null);
+  useMessageBox({ box: composer, setDraft });
   const images = useImagePaste(setDraft, "inline", { key, text: draft, target: composer });
   const [pending, setPending] = useState<Pending[]>([]);
   const [block, setBlock] = useState<(Unsent & { inBox?: boolean }) | null>(null);

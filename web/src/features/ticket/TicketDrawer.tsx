@@ -87,7 +87,7 @@ import { bigChangeOf } from "../board/bigChange";
 import { sameFilesOthers } from "../board/sameFiles";
 import { PartOfField } from "../family/FamilyPanel";
 import { taskStart, TASK_START_HINT } from "./taskStart";
-import { FileLinksProvider } from "../files/FileViewer";
+import { FileLinksProvider, type OpenFile } from "../files/FileViewer";
 import { TicketWorkDetails } from "./TicketWorkDetails";
 import { TicketSheet, TicketExtras } from "./TicketSheet";
 import { WaitBanner, useGoalOnScreen, WhereWeAre, OldChatNote } from "./DrawerParts";
@@ -127,7 +127,7 @@ export function TicketDrawer({ profile, ticket, tickets, familyHere = true, onOp
   /** Told the panel's width as it changes, and 0 when it closes (computers: the floating panel sits left of it). */
   onWidth?: (width: number) => void;
   /** Whether the description has unsaved edits. */
-  onDirty?: (dirty: boolean, drop?: () => void) => void;
+  onDirty?: (dirty: boolean, drop?: () => void, file?: boolean) => void;
   /** Starts this far down (computers, while the floating panel shows): the top bar and its panel icons stay usable. */
   top?: number;
   beside?: { right: number; top: number } | null;
@@ -328,11 +328,17 @@ export function TicketDrawer({ profile, ticket, tickets, familyHere = true, onOp
   backAsks.current = !phone && dirtyDescription;
   useBackEntry(backAsks.current && !leaving, () => { if (hashIsTicket(location.hash, ticket.id)) onClose(); });
   const [discard, setDiscard] = useState<"drawer" | "editor" | null>(null);
+  /** A file open here has text that isn't saved. */
+  const [fileText, setFileText] = useState<{ drop?: () => void } | null>(null);
+  const onFileDirty = useCallback((dirty: boolean, drop?: () => void) => setFileText(dirty ? { drop } : null), []);
   useEffect(() => {
-    onDirty?.(dirtyDescription, () => cancelEdit());
+    onDirty?.(dirtyDescription || !!fileText, () => { cancelEdit(); fileText?.drop?.(); }, !!fileText);
     return () => onDirty?.(false);
-  }, [onDirty, dirtyDescription]);
-  const onClose = () => description.busy ? undefined : dirtyDescription ? setDiscard("drawer") : leaveDrawer();
+  }, [onDirty, dirtyDescription, fileText]);
+  /** A file open here asks about text that isn't saved. */
+  const openFile = useRef<OpenFile | null>(null);
+  const afterFile = (go: () => void) => (openFile.current ? openFile.current.leave(go) : go());
+  const onClose = () => description.busy ? undefined : afterFile(() => (dirtyDescription ? setDiscard("drawer") : leaveDrawer()));
   // base: the board's ⌘K, ⌘B, N, ? and B may open their dialogs over the panel.
   const isTopLayer = useLayer(() => { if (!frameEscape()) onClose(); }, { skipInInputs: true, base: true });
   useFocusTrap(panelRef, true, isTopLayer);
@@ -393,8 +399,10 @@ export function TicketDrawer({ profile, ticket, tickets, familyHere = true, onOp
   // Leaving for the neighbouring ticket: keep a title edit, and don't drop an unsaved description edit.
   const step = (id: string | null | undefined, fresh = false) => {
     if (!id || !nav || editing || confirmDelete || confirmBranch || moving !== null || confirmStop || confirmPark) return;
-    if (title !== shownTitle.current) saveTitle();
-    nav.go(id, fresh);
+    afterFile(() => {
+      if (title !== shownTitle.current) saveTitle();
+      nav.go(id, fresh);
+    });
   };
   const { panelKeysRef } = usePanelKeys({ isTopLayer, nav, step });
   const working = ticket.status === "in_progress" || !!ticket.running;
@@ -1098,7 +1106,7 @@ export function TicketDrawer({ profile, ticket, tickets, familyHere = true, onOp
   return (
     <ChatTeammate.Provider value={settings.who ? { handle: settings.who, name: claude } : null}><DeskName.Provider value={unnamed ? UNNAMED : sits}>
     <FileLinksProvider slug={slug} ticketId={ticket.id} ticket={ticket} back={tab === "chat" && !sheet ? "Chat" : undefined}
-      ticketWidth={phone ? undefined : width} view={tab} panel={panelRef} onOpen={closeDetails}>
+      ticketWidth={phone ? undefined : width} view={tab} panel={panelRef} onOpen={closeDetails} onDirty={onFileDirty} fileRef={openFile}>
     <div ref={wrapRef} className={`drawer-wrap${slideIn ? "" : " no-fade"}${leaving ? " leaving" : ""}${beside ? " beside-panels" : ""}${!beside && top ? " below-top" : ""}`}
       // A custom property, not an inline top: useKeyboardFit clears the wrap's inline top when it mounts.
       style={beside ? { right: beside.right, top: beside.top } : top ? ({ "--drawer-top": `${top}px` } as CSSProperties) : undefined} onMouseDown={(e) => e.target === e.currentTarget && onClose()}>

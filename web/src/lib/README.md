@@ -14,3 +14,5 @@ Plain helpers with no React components that several features use: the API client
 A helper only one feature uses lives in that feature's folder.
 
 `shareMode.ts`: whether this page is a shared ticket's (`/t/<share id>`) and the addresses that differ there (events, "is the board there", uploads). `lookOnly.ts`: the context that turns reused parts into parts to read, with the owner's name for "You".
+
+`fileSource.ts`: where a chat's files come from: `/api/mac-files` for the owner, else the ticket's own routes (a shared ticket, or a board from before them). `fileLinkContext.ts`: what a path in a text can do, and the message box an open file writes to.

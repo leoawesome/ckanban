@@ -18,6 +18,7 @@ mod identify;
 mod js;
 #[cfg(target_os = "macos")]
 mod mac_procs;
+mod mac_files;
 mod mask;
 mod mcp;
 mod outside;

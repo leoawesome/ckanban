@@ -4,7 +4,7 @@ import { lazy, Suspense, useContext, useEffect, useLayoutEffect, useMemo, useRef
 import { api, copy, type ActivityEntry } from "../../lib/api";
 import { ATTACHMENT_SRC, fileHref, fileKind, formatSize, isAudio, isStoredName, opensInline, SENT_REPORT_MAX, sentAs } from "../../lib/attachText";
 import { keepInside } from "./outsideText";
-import { FileLinkContext } from "../../lib/fileLinkContext";
+import { FileLinkContext, type FileLinks } from "../../lib/fileLinkContext";
 import { useLookOnly } from "../../lib/lookOnly";
 import { MAX_LINKED_IDS, TicketLinkContext, type TicketHit } from "../../lib/ticketLinkContext";
 import { ticketIdsIn } from "../board/ticketLinks";
@@ -20,6 +20,7 @@ import { copyRich } from "../../lib/share";
 import { tickBoxes } from "../../lib/tickBox";
 import { codePath, fileSpots, inCommand } from "./filePaths";
 import { opensNewTab } from "../../lib/links";
+import { useLinkMenu } from "./LinkMenu";
 import { ClaudeFace } from "./ConvTurn";
 import { useUsdAsPlan } from "../../hooks/usePlanTotals";
 import { sourceLabel, splitCommandMentions, type SlashCommand } from "./slashText";
@@ -69,7 +70,7 @@ const IMAGE_NAME = /\.(?:png|jpg|gif|webp)$/;
 /** Ticket ids to link (found ones) and the board the page shows; absent outside the app (no TicketLinkContext). */
 type TicketsShown = { found: ReadonlyMap<string, TicketHit>; board: string | null; names: boolean };
 
-function thumbnails(html: string, commands?: SlashCommand[] | null, handles?: string[], files?: Set<string>, drafts?: boolean, writing?: boolean, tickets?: TicketsShown, guarded?: boolean, names?: ReadonlyMap<string, string>, wholeLinks?: boolean, look?: boolean): string {
+function thumbnails(html: string, commands?: SlashCommand[] | null, handles?: string[], files?: Set<string>, drafts?: boolean, writing?: boolean, tickets?: TicketsShown, guarded?: boolean, names?: ReadonlyMap<string, string>, wholeLinks?: boolean, look?: boolean, about?: FileLinks["about"]): string {
   const doc = new DOMParser().parseFromString(html, "text/html");
   if (guarded) keepInside(doc);
   if (look) boardLinks(doc);
@@ -90,7 +91,7 @@ function thumbnails(html: string, commands?: SlashCommand[] | null, handles?: st
     a.setAttribute("rel", "noopener noreferrer");
   });
   fileCards(doc);
-  if (files?.size) fileChips(doc, files, names);
+  if (files?.size) fileChips(doc, files, names, about);
   shortAddresses(doc, { drafts: !!drafts, whole: !!wholeLinks, tickets });
   if (tickets) ticketChips(doc, tickets.found, tickets.board, tickets.names);
   if (!names) foldPaths(doc);
@@ -157,7 +158,7 @@ function pathsIn(html: string, names?: ReadonlyMap<string, string>): string[] {
   return [...out];
 }
 
-/** Four or more file paths in one paragraph or list item fold into "N files" (a tap opens them, see Markdown). */
+/** Four or more file paths in one paragraph or list item fold into "N files" ("files and folders" with a folder among them; a tap opens them, see Markdown). */
 export const FOLD_PATHS = 4;
 function foldPaths(doc: Document) {
   const byParent = new Map<Element, Element[]>();
@@ -179,7 +180,8 @@ function foldPaths(doc: Document) {
     btn.type = "button";
     btn.className = "path-fold-btn";
     btn.setAttribute("aria-expanded", "false");
-    btn.textContent = `${chips.length} files`;
+    const folders = chips.some((c) => (c as HTMLElement).dataset.folder || c.textContent?.endsWith("/"));
+    btn.textContent = `${chips.length} ${folders ? "files and folders" : "files"}`;
     const list = doc.createElement("span");
     list.className = "path-fold-list";
     parent.insertBefore(fold, nodes[from]);
@@ -197,6 +199,7 @@ const lastParts = (path: string, n: number) => path.split("/").slice(-n).join("/
  */
 function shownPath(path: string, all: Iterable<string>): string {
   if (!/^[/~]/.test(path)) return path;
+  if (path.endsWith("/")) return `${shownPath(path.slice(0, -1), all)}/`;
   const twins = [...all].filter((p) => p !== path && lastParts(p, 1) === lastParts(path, 1));
   const parts = path.split("/").length;
   let n = 1;
@@ -205,11 +208,11 @@ function shownPath(path: string, all: Iterable<string>): string {
 }
 
 /**
- * Paths of files that exist become links that open the file (FileViewer.tsx). A full address shows its file's name; the
+ * Paths of files and folders that exist become links that open them (FileViewer.tsx, linkRows.tsx). A full address shows its file's name; the
  * folder before it stays in the text unseen (.path-dir), so Copy and selected words still give the whole address. Long
  * paths break after a "/".
  */
-function fileChips(doc: Document, files: Set<string>, names?: ReadonlyMap<string, string>) {
+function fileChips(doc: Document, files: Set<string>, names?: ReadonlyMap<string, string>, about?: FileLinks["about"]) {
   const breakable = (text: string) => {
     const frag = doc.createDocumentFragment();
     text.split(/(?<=\/)/).forEach((part, i) => {
@@ -227,7 +230,9 @@ function fileChips(doc: Document, files: Set<string>, names?: ReadonlyMap<string
     a.className = "path-chip";
     a.href = "#";
     a.dataset.path = path;
-    a.title = `Open ${path}`;
+    // Its menu says the address, and what it is.
+    if (!about?.(path)) a.title = `Open ${path}`;
+    if (about?.(path)?.kind === "folder") a.dataset.folder = "1";
     if (!whole) {
       // Before the code letters' box, not in it: at the end of a line the box would leave a stray edge there.
       const dir = doc.createElement("span");
@@ -529,12 +534,13 @@ export function Markdown({ text, commands, handles, drafts, guarded, tagsAsTyped
   const byName = !!tickets?.names;
   const shown = useMemo(() => (tickets && ids.length ? { found, board, names: byName } : undefined), [tickets, ids.length > 0, found, board, byName]);
   const writing = useMemo(() => endsInOpenFence(text), [text]);
-  const html = useMemo(() => thumbnails(clean, commands, handles, files, drafts, writing, shown, guarded, names, wholeLinks, look), [clean, commands, handles?.join(" "), files, drafts, writing, shown, guarded, names, wholeLinks, look]);
+  const html = useMemo(() => thumbnails(clean, commands, handles, files, drafts, writing, shown, guarded, names, wholeLinks, look, links?.about), [clean, commands, handles?.join(" "), files, drafts, writing, shown, guarded, names, wholeLinks, look, links]);
   const [zoomed, setZoomed] = useState<HTMLElement | null>(null);
   // A photo opened from this text: the viewer steps through this message's photos.
   const [photos, setPhotos] = useState<{ srcs: string[]; at: number } | null>(null);
   const [sent, setSent] = useState<{ stored: string; name: string } | null>(null);
   const ref = useRef<HTMLDivElement>(null);
+  const linkMenu = useLinkMenu(ref, { links, look, html });
   useEffect(() => fillSizes(ref.current), [html]);
   // New cards show what already plays, before anyone sees them; the sound itself is never part of the page.
   useLayoutEffect(() => {
@@ -547,7 +553,7 @@ export function Markdown({ text, commands, handles, drafts, guarded, tagsAsTyped
   }, [html]);
   return (
     <>
-    <div ref={ref} className="md" dangerouslySetInnerHTML={{ __html: html }}
+    <div ref={ref} className="md" dangerouslySetInnerHTML={{ __html: html }} {...linkMenu.handlers}
       onDoubleClick={(e) => { if ((e.target as HTMLElement).closest(".file-card.audio, .code-copy, .draft-copy, .path-chip, .tk-link, .path-fold-btn, .diagram")) e.stopPropagation(); }}
       onInput={(e) => {
         const slider = e.target as HTMLInputElement;
@@ -621,6 +627,7 @@ export function Markdown({ text, commands, handles, drafts, guarded, tagsAsTyped
           if (to.includes("?") && location.hash !== from && to.startsWith(`${location.hash}?`)) history.replaceState(history.state, "", to);
           return;
         }
+        if (linkMenu.click(e)) return;
         const chip = (e.target as HTMLElement).closest<HTMLElement>(".path-chip");
         if (chip && links) {
           e.preventDefault();
@@ -638,6 +645,7 @@ export function Markdown({ text, commands, handles, drafts, guarded, tagsAsTyped
           setPhotos({ srcs: all.map((i) => i.getAttribute("src")!), at: Math.max(0, all.indexOf(img as HTMLImageElement)) });
         }
       }} />
+    {linkMenu.menu}
     {zoomed && <DiagramZoom view={zoomed} onClose={() => setZoomed(null)} />}
     {photos && <PhotoViewer photos={photos.srcs} start={photos.at} onClose={() => setPhotos(null)} />}
     {sent && <Suspense fallback={null}><SentFile {...sent} onClose={() => setSent(null)} /></Suspense>}

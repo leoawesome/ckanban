@@ -8,6 +8,7 @@ test("codePath takes relative, absolute and home paths", () => {
   expect(codePath("~/docs/plan.md")).toBe("~/docs/plan.md");
   expect(codePath("./README.md")).toBe("./README.md");
   expect(codePath("README.md")).toBe("README.md");
+  expect(codePath("src/")).toBe("src/");
   expect(codePath("web/src/Transcript.tsx")).toBe("web/src/Transcript.tsx");
 });
 
@@ -21,7 +22,6 @@ test("codePath skips commands, urls, flags and plain words", () => {
   expect(codePath("https://example.com/a.md")).toBeNull();
   expect(codePath("--no-verify")).toBeNull();
   expect(codePath("useState")).toBeNull();
-  expect(codePath("src/")).toBeNull();
   expect(codePath("..")).toBeNull();
   expect(codePath("")).toBeNull();
 });
@@ -34,6 +34,12 @@ test("textPaths finds paths in prose, not urls or trailing dots", () => {
   ]);
   expect(textPaths("See https://example.com/docs/a.html for more")).toEqual([]);
   expect(textPaths("and/or the plan.md file")).toEqual([]);
+  expect(textPaths("Saved in ~/Documents/cakes. The list is /Users/sam/notes/list.md, the tool ~/bin/tidy")).toEqual([
+    { at: 9, path: "~/Documents/cakes" },
+    { at: 40, path: "/Users/sam/notes/list.md" },
+    { at: 75, path: "~/bin/tidy" },
+  ]);
+  expect(textPaths("Type /effort or go to /shop, 24/7, src/lib")).toEqual([]);
   expect(textPaths("no paths here")).toEqual([]);
 });
 

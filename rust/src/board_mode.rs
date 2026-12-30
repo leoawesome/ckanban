@@ -2151,7 +2151,7 @@ impl BoardMode {
         passes::current_secrets(&self.root)
     }
 
-    fn json_at(&self, status: StatusCode, v: &Value) -> Response<Body> {
+    pub(crate) fn json_at(&self, status: StatusCode, v: &Value) -> Response<Body> {
         passes::json_answer(status, v, &self.secrets())
     }
 
@@ -2162,6 +2162,10 @@ impl BoardMode {
     /// What phone access lets in now: its host and login, None while it is off (a look at the file's date per call).
     pub fn phone_access(&self) -> Option<(String, String)> {
         self.remote.active().map(|c| (c.host, c.allowed_login.to_lowercase()))
+    }
+
+    pub(crate) fn phone_port(&self) -> u16 {
+        self.remote_port
     }
 
     /// The board's own port (this Mac's listener), which remote agents' tool calls go to.
@@ -2419,6 +2423,13 @@ impl BoardMode {
                     }
                 }
             };
+        }
+        // 3a''. Any file on this Mac, for its owner (mac_files.rs).
+        if let Some(r) = crate::mac_files::route_of(req.method(), req.uri().path()) {
+            return self.answer_mac_files(r, req, peer, via).await;
+        }
+        if crate::mac_files::opens_here(req.method(), req.uri().path(), req.uri().query()) && !crate::screenshot::on_this_mac(via, peer, req.headers()) {
+            return self.error(StatusCode::FORBIDDEN, crate::mac_files::NOT_HERE);
         }
         // 3b. The outside services (P2), on both listeners: the phone is the user after its gate, as in Bun.
         let req = match self.answer_outside(req, peer, via).await {

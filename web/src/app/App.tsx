@@ -399,7 +399,11 @@ export function App() {
   const [ticketDirty, setTicketDirty] = useState(false);
   const ticketDiscard = useDiscardAsk(ticketDirty);
   const dropTicketEdit = useRef<() => void>(undefined);
-  const onTicketDirty = useCallback((dirty: boolean, drop?: () => void) => { setTicketDirty(dirty); dropTicketEdit.current = drop; }, []);
+  /** It is the text of a file open in the ticket: a link to another ticket asks too. */
+  const fileDirty = useRef(false);
+  const leaveTicket = useRef(ticketDiscard.leave);
+  leaveTicket.current = ticketDiscard.leave;
+  const onTicketDirty = useCallback((dirty: boolean, drop?: () => void, file = false) => { setTicketDirty(dirty); dropTicketEdit.current = drop; fileDirty.current = dirty && file; }, []);
   const leavePage = useRef(discard.leave);
   leavePage.current = discard.leave;
   useEffect(() => {
@@ -817,6 +821,9 @@ export function App() {
   const [writeIn, setWriteIn] = useState<string | null>(null);
   useEffect(() => setWriteIn((id) => (id === openId ? id : null)), [openId]);
   const openTicket = useCallback((id: string, board = slug, source: boolean | "inbox" | "message" = false, returns = false) => {
+    if (fileDirty.current && board && location.hash !== hashFor(board, id)) {
+      return leaveTicket.current(() => { fileDirty.current = false; dropTicketEdit.current?.(); openTicket(id, board, source, returns); });
+    }
     setWriteIn(null);
     if (!board) return;
     const target = hashFor(board, id);
@@ -2043,7 +2050,7 @@ export function App() {
                   onStartHuddle={(seed) => void startHuddle(seed)} huddles={huddles} meetingHistory={meetingHistory} />
               ) : phoneTab === "chat" ? (
                 // One page for every board, so no key.
-                <ChatPage page={chatPage} phone={phone} tools={chatTools} web={webOpen} onCloseWeb={() => setWebOpen(false)} covered={!!openId} place={chatPlace} onPlace={setChatPlace} onOpenTicket={(board, id, asked) => { openTicket(id, board, true, true); if (asked) setWriteIn(id); }}
+                <ChatPage page={chatPage} phone={phone} tools={chatTools} web={webOpen} onWeb={setWebOpen} onDirty={setSettingsDirty} covered={!!openId} place={chatPlace} onPlace={setChatPlace} onOpenTicket={(board, id, asked) => { openTicket(id, board, true, true); if (asked) setWriteIn(id); }}
                   onOpenTeammate={(name) => openTeam(name ? { action: "open", name } : undefined)} />
               ) : phoneTab === "dreaming" ? (
                 // One night covers every board, so no key: it stays while a ticket of another board is open over it.

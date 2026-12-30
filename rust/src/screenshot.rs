@@ -58,9 +58,14 @@ pub fn available(via: Listener, peer: SocketAddr, headers: &HeaderMap) -> bool {
     refusal(via, peer, headers).is_none()
 }
 
+/// Whether this request was made on this Mac itself: what it opens then shows in front of the person who asked.
+pub fn on_this_mac(via: Listener, peer: SocketAddr, headers: &HeaderMap) -> bool {
+    via == Listener::Local && peer.ip().is_loopback() && !FORWARDED.iter().any(|h| headers.contains_key(*h))
+}
+
 /// Why this request may not start a capture; None when it may.
 pub fn refusal(via: Listener, peer: SocketAddr, headers: &HeaderMap) -> Option<&'static str> {
-    if via != Listener::Local || !peer.ip().is_loopback() || FORWARDED.iter().any(|h| headers.contains_key(*h)) {
+    if !on_this_mac(via, peer, headers) {
         return Some(NOT_HERE);
     }
     if !supported() {

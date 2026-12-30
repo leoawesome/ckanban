@@ -1,4 +1,4 @@
-// Words selected in an answer and the "Ask" button (happy-dom): what may be asked about, what the button does to the
+// Words selected in an answer and the "Add to Chat" button (happy-dom): what may be asked about, what the button does to the
 // draft, and that the selection stays. Where the button stands needs a real browser.
 import { GlobalRegistrator } from "@happy-dom/global-registrator";
 import { afterAll, beforeEach, expect, test } from "bun:test";
@@ -59,11 +59,12 @@ async function select(from: Node, a: number, to: Node, b: number) {
 const ask = () => document.querySelector<HTMLButtonElement>(".ask-btn");
 const press = (key: string) => act(() => { (document.activeElement ?? document.body).dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true })); });
 
-test("Ask quotes the words under what is typed, puts the cursor under the quote, and a second one adds up", async () => {
+test("Add to Chat quotes the words under what is typed, puts the cursor under the quote, and a second one adds up", async () => {
   await act(() => root.unmount());
   root = createRoot(document.body.firstElementChild!);
   show("Hello");
   await select(words("#a p"), 4, words("#a p"), 18);
+  expect(ask()!.textContent).toBe("Add to Chat");
   await act(async () => { ask()!.click(); await new Promise((r) => requestAnimationFrame(() => r(null))); });
   expect(draftNow).toBe("Hello\n\n> oven is broken\n\n");
   const box = document.querySelector("textarea")!;

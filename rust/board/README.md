@@ -470,7 +470,8 @@ Ported from `src/board/board-families.ts`, `board-plans.ts`, `board-main.ts` (wi
 - `setup`: setup detection (.env files, lockfiles), copying `copyFiles`, the setup command, `detect_missing`.
 - `diff`: the Changes tab. `pr`: a ticket's PRs, `gh` status, Merge & done, send failures, resolve conflicts, the poller
   (`start_poller`, started by R7a). `share`: Show in Finder, Copy file, download headers. `files`: Files panel, files a
-  chat mentions, outputs.
+  chat mentions, outputs. `mac_files`: any file on the Mac for the owner: what a written path means, what would run when
+  opened, and saving a text (version, encoding, line endings, permissions, links; never half written).
 - `landing::Git`: where a ticket's runs work (`ensure_session`, the plain-folder path included), `run_setup`, merge
   into main, `land_milestone`, `branch_folder` (Branch/Fork), the Done cleanup and the worktree sweep; implements
   `api::Landing`. It reaches the board through `ops::BoardOps` (R2a's `tickets::wiring::TicketOps`; `fileops::FileOps`

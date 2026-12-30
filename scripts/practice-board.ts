@@ -300,8 +300,19 @@ body{margin:0;padding:32px 20px;background:#fff8ef;color:#4b2a1e;font:16px/1.5 s
 </style><main><h1>For your Valentine</h1><p>Fresh roses in a box, ready on 14 February.</p><div class="c"></div><div class="b"><p><b>Small box</b><br>9 roses</p><p><b>Medium box</b><br>16 roses</p><p><b>Large box</b><br>25 roses</p></div></main>`;
 
 /** The Chat page: tickets in every state on three boards, and two chats that handed them out. */
+/** Files a message names, in the project and beside it, for the menu of a link and the file beside the chat. Returns the message. */
+function sampleFiles(project: string): string {
+  const put = (path: string, text: string | Uint8Array) => { mkdirSync(dirname(path), { recursive: true }); writeFileSync(path, text); return path; };
+  put(join(project, "docs/menu-notes.md"), "# Menu page\n\nThe page shows every cake with its price.\n\n## What is on it\n\n- 14 cakes, in the order of the shop window\n- A picture for each one\n- Opening hours at the bottom\n\n## Still open\n\n- The price of the lemon tart\n");
+  const rules = put(join(dirname(project), "shop/house-rules.md"), "# House rules\n\n- Lead with the answer.\n- Prices always with two digits after the dot.\n");
+  const film = put(join(dirname(project), "shop/oven-film.bin"), new Uint8Array(4000));
+  const tidy = put(join(dirname(project), "shop/tidy.command"), "#!/bin/sh\necho tidy\n");
+  return `It is all written down:\n\n- The notes are in \`docs/menu-notes.md\`, the rules in \`${rules}\`\n- The pictures wait in \`${dirname(rules)}\`, the film of the oven is \`${film}\`, and \`${tidy}\` cleans up\n- Try the page at http://localhost:4173/menu, or read [how other bakeries do it](https://example.com/bakery-menus)`;
+}
+
 function chatPage(b: Board): void {
   moreBoards(b.home);
+  const links = sampleFiles(b.project);
   const on = (key: string, board: string, title: string): SampleTicket => ({ key, board, title });
   const t = {
     cart: on("cart", SLUG, "Cart keeps its cakes after a reload"),
@@ -362,7 +373,7 @@ function chatPage(b: Board): void {
   make(t.slot, "ready", { hoursAgo: 1, work: working(["Read the order form", "Add the time slots", "Check it on a phone"], 1, ["src/order/form.ts", "src/order/slots.ts"]) });
   make(t.cart, "done", { hoursAgo: 0.4, fields: { lastActivity: "The cart stays as it was after a reload." } });
   make(t.bred, "done", { hoursAgo: 26, fields: { lastActivity: "Both sizes are in the recipe." } });
-  make(t.sign, "done", { hoursAgo: 0.6, fields: { lastActivity: "Done and checked on phone and desktop." } });
+  make(t.sign, "done", { hoursAgo: 0.6, chat: ["Make the text on the opening hours sign bigger.", links], fields: { lastActivity: "Done and checked on phone and desktop." } });
   // Tickets that no chat handed out: only in the list on the right.
   b.ticket("wrap", "Gift wrap as an extra", "review", { board: "flowers", hoursAgo: 5, chat: ["Offer gift wrap.", "Gift wrap can be added to each order."], fields: { outcome: "done", tryIt: tryIt("Add gift wrap to an order.") } });
   b.ticket("menu", "Print version of the cake menu", "backlog", { hoursAgo: 72 });
@@ -375,6 +386,7 @@ function chatPage(b: Board): void {
       { ago: 9 * 60, user: "Some card payments fail since yesterday, find out why", reply: "Looking into it in a new ticket.", handed: [t.pays] },
       { ago: 200, user: "Two things: the holiday opening hours have to be on the website, and I'd like a Valentine page with the rose boxes.", reply: "Both started: the hours on Corner bakery, the rose boxes on Flower shop.", handed: [t.hour, t.rose], took: 21 },
       { ago: 90, user: "Let customers pick a time for their pickup. And the cart loses its cakes when I reload, that's the ticket from last week", reply: "The pickup time is a new ticket. The cart was done, so I opened it again with your words.", handed: [t.slot, t.cart], took: 18 },
+      { ago: 80, user: "Where did you write down how we make the menu?", reply: links, took: 9 },
       { ago: 70, user: "The price tags still have the old logo", reply: "The new logo goes on them in a new ticket.", handed: [t.tags] },
       { ago: 45, user: "Remind me in 25 minutes to call the printer", reply: "I'll remind you at the time you said." },
       { ago: 28, user: "Plan gift cards, and make a flyer for the spring market", reply: "Both are new tickets: one plans the gift cards, one makes the flyer.", handed: [t.card, t.flyr] },

@@ -12,6 +12,7 @@ tokio.workspace = true
 bytes.workspace = true
 futures-util.workspace = true
 sha1.workspace = true
+sha2.workspace = true
 percent-encoding.workspace = true
 parking_lot.workspace = true
 serde.workspace = true

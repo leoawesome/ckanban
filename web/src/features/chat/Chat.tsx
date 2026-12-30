@@ -101,7 +101,7 @@ import { draftKey, formKey } from "../../lib/drafts";
 import { fullTime, timeAgo } from "../../lib/time";
 import { useLoadAgain } from "../../hooks/useLoadAgain";
 import { useNow } from "../../hooks/useNow";
-import { AskAbout } from "./AskAbout";
+import { AskAbout, useMessageBox } from "./AskAbout";
 import { Markdown } from "./Transcript";
 import { TicketText } from "../../components/TicketText";
 import { usePersistentState } from "../../hooks/usePersistentState";
@@ -230,6 +230,7 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
     const text = typeof next === "function" ? next(draftText(prev)) : next;
     return editDraft(prev, text, pick);
   });
+  useMessageBox({ box: composer, setDraft });
   const images = useImagePaste(setDraft, "inline", { key: uploadKey, text: draft, target: composer });
   // Typing `@` lists other AIs and teammates who can answer here (chat guests), then the snippets.
   const guests = useGuests(slug, ticket);

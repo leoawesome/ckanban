@@ -30,6 +30,8 @@ these guides or in a code comment is found there (`git show fca356b2:src/<path>`
   `/api/providers` probe, the Claude sign-in check and the teammates list, with the user's choice
   (`ckanban_core::floating_ais`, `floating-ais.json`). Run, huddle and remote agent callers are refused; a PUT needs
   the user (`guard::user_on`).
+- `src/mac_files.rs`: `/api/mac-files/*`: any file on the Mac for the board's owner alone (look up, show, save, open, show in
+  Finder), and which older requests open a window here (`opens_here`). The file work is the git crate's `mac_files`.
 - Smaller ones: `src/identify.rs` (who a request comes from, decided once before any route), `src/arrivals.rs` (how much of
   an upload has arrived), `src/ranges.rs` (part of a file), `src/screenshot.rs` (the message box's screenshot button),
   `src/chat_restart.rs` (the restart command typed in a chat), `src/guarded.rs` (ends an outside connection when what let it

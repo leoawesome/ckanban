@@ -2900,10 +2900,11 @@ p.waiting-jobs-note { margin: 0; font-size: var(--fs-sm); }
 .chat-jump > .jump-latest { position: absolute; right: var(--sp-4); bottom: var(--sp-3); }
 /* The Chat page: a button of a ticket lies under the arrow (useAside.ts). It keeps its place, so the page knows when it is free. */
 .chat-jump.aside > .jump-latest { visibility: hidden; }
-/* "Ask" by words selected in an answer (AskAbout.tsx places it). Over the jump arrow, inside the chat's own layer. */
+/* "Add to Chat" by words selected in an answer or an open file (AskAbout.tsx places it). Over the jump arrow, inside the chat's own layer. */
 .ask-anchor { position: absolute; top: 0; left: 0; right: 0; height: 0; z-index: 1; }
 .ask-btn {
-  position: absolute; min-height: var(--sp-7); padding: 0 var(--sp-4); font-size: var(--fs-sm); font-weight: 600; box-shadow: var(--shadow-pop);
+  position: absolute; display: inline-flex; align-items: center; justify-content: center; gap: var(--sp-2h); white-space: nowrap;
+  min-height: var(--sp-7); padding: 0 var(--sp-4); font-size: var(--fs-sm); font-weight: 600; box-shadow: var(--shadow-pop);
   animation: ask-in var(--dur-fast) var(--ease-out);
 }
 .ask-btn:active { background: var(--border); }
@@ -6359,6 +6360,23 @@ body:has(.overlay, .menu-sheet, .bset-foot, .board-search-done) .push-prompt { d
 }
 .md a.path-chip:hover, .run-card-path .path-chip:hover { text-decoration-style: solid; }
 .md a.path-chip code { background: none; padding: 0; color: inherit; font-size: var(--fs-sm); overflow-wrap: break-word; }
+/* The menu of a link (LinkMenu.tsx): by the link on a computer, a sheet from the bottom on a phone. */
+.md a.menu-open { text-decoration-style: solid; background-color: var(--accent-soft); border-radius: var(--r-sm); }
+.link-menu {
+  position: fixed; z-index: var(--z-float); width: 360px; max-width: calc(100vw - 2 * var(--sp-3)); overflow-y: auto; padding: var(--sp-2);
+  background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-md); box-shadow: var(--shadow-pop);
+  animation: pop var(--dur-fast) var(--ease-out);
+}
+.link-menu-head { display: flex; align-items: center; gap: var(--sp-3); padding: 0 0 var(--sp-2) var(--sp-3); margin-bottom: var(--sp-2); border-bottom: 1px solid var(--border); }
+.link-menu-head > span { flex: 1; min-width: 0; max-height: 6em; overflow-y: auto; font-family: var(--mono); font-size: var(--fs-sm); line-height: 1.4; color: var(--muted); overflow-wrap: anywhere; }
+.link-menu-head > .icon-btn { flex: none; width: var(--tap-desk); height: var(--tap-desk); }
+.link-menu-note { margin: 0; padding: var(--sp-2) var(--sp-3) var(--sp-3); font-size: var(--fs-sm); line-height: 1.4; color: var(--muted); }
+@media (max-width: 720px), (pointer: coarse) {
+  .link-menu-head > .icon-btn { width: var(--tap); height: var(--tap); }
+  .link-menu .menu-item { min-height: var(--tap); font-size: var(--fs-lg); }
+}
+/* A finger held on a link opens this menu, not the phone's own. */
+@media (pointer: coarse) { .md a { -webkit-touch-callout: none; } }
 .md a .path-dir { display: inline-block; width: 1px; height: 1px; overflow: hidden; white-space: nowrap; opacity: 0; }
 /* A long address (shortAddress.ts): "…" stands for the part that is in the text unseen. */
 .md .url-cut::before { content: "\2026"; }
@@ -6380,6 +6398,41 @@ a.tk-link:hover { text-decoration-style: solid; }
 @media (max-width: 720px) {
   .file-viewer .output-back { min-width: var(--tap); min-height: var(--tap); justify-content: center; }
   .output-binary a { display: inline-flex; align-items: center; min-height: var(--tap); white-space: nowrap; }
+}
+.file-viewer .output-bar-name small { display: block; font-family: inherit; font-size: var(--fs-xs); font-weight: 400; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.file-viewer .output-bar-name { text-align: left; }
+.file-viewer .output-bar-name:has(small) { line-height: 1.4; }
+.file-viewer .output-bar > .btn { flex: none; min-height: var(--tap-desk); }
+.file-viewer .output-bar > .header-menu > .icon-btn { width: var(--tap-desk); height: var(--tap-desk); }
+/* The Chat page's place for it: where the browser stands (.chatp-web). On a phone over everything. */
+.output-view.reader.in-pane { position: relative; inset: auto; z-index: auto; }
+.chatp.narrow .output-view.reader.in-pane { z-index: var(--z-raised); }
+@media (max-width: 720px) {
+  .output-view.reader.in-pane { position: fixed; inset: var(--share-bar) 0 0; z-index: var(--z-modal); }
+  .file-viewer .output-bar > .btn { min-height: var(--tap); }
+  .file-viewer .output-bar > .header-menu > .icon-btn { width: var(--tap); height: var(--tap); }
+}
+@media (pointer: coarse) {
+  .file-viewer .output-bar > .btn { min-height: var(--tap); }
+  .file-viewer .output-bar > .header-menu > .icon-btn { width: var(--tap); height: var(--tap); }
+}
+.reader .output-body.file-edit { display: flex; padding: var(--sp-4) var(--sp-5); overflow: hidden; }
+.file-edit > textarea { flex: 1; min-width: 0; height: auto; resize: none; font-family: var(--mono); font-size: var(--fs-md); line-height: 1.6; tab-size: 4; }
+.file-viewer.editing .file-viewer-where { white-space: normal; }
+@media (max-width: 720px), (pointer: coarse) {
+  .reader .output-body.file-edit { padding: var(--sp-3); }
+  .file-edit > textarea { font-size: var(--fs-lg); }
+}
+/* The keyboard leaves little room: the file's text gets it. */
+.file-viewer.editing.kb-open .file-viewer-where { display: none; }
+.banner.inline.file-newer { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-3) var(--sp-4); margin: var(--sp-3) var(--sp-5) 0; }
+.file-newer > span:first-child { flex: 1 1 240px; }
+.file-newer-acts { display: flex; flex-wrap: wrap; gap: var(--sp-3); }
+.file-none { display: flex; flex-direction: column; align-items: center; gap: var(--sp-3); padding: var(--sp-7) var(--sp-5); text-align: center; overflow-wrap: anywhere; }
+.file-none-acts { display: flex; flex-wrap: wrap; justify-content: center; gap: var(--sp-3); margin-top: var(--sp-3); }
+@media (max-width: 720px), (pointer: coarse) {
+  .banner.inline.file-newer { margin-inline: var(--sp-3); }
+  :is(.file-none-acts, .file-newer-acts) .btn { min-height: var(--tap); }
 }
 .banner.inline.file-viewer-again { margin: var(--sp-3) var(--sp-5) 0; }
 .file-viewer-where {
@@ -8397,7 +8450,7 @@ ul.family-tab-tree { list-style: none; margin: 0; }
   /* B17: remove-file and cancel-upload buttons on attachment chips. */
   .file-btn { width: var(--tap); height: var(--tap); }
   /* B18: file paths in chat get a taller tap area without moving the text (inline padding doesn't change the line). */
-  .md a.path-chip { padding: var(--sp-4) 0; }
+  .md a.path-chip { padding: var(--sp-4) 0; background-clip: content-box; }
   /* Ticket links get the same taller tap area. */
   a.tk-link { padding: var(--sp-4) 0; }
   /* Ticket names often stand under each other: the room is below, so no link reaches over the words of the one above. */
@@ -8600,7 +8653,7 @@ ul.family-tab-tree { list-style: none; margin: 0; }
 .chat-log .conv-msg.user :is(pre, .code-block) code { background: none; color: inherit; }
 .chat-log .conv-msg.user ::selection { background: var(--on-me-bubble); color: var(--me-bubble); }
 .chat-log .conv-msg.user:focus-visible, .chat-log .conv-msg.user :focus-visible { outline-color: var(--on-me-bubble); }
-/* Words quoted with "Ask" in a sent message: a line at the left and smaller, softer text, so the sender's own words
+/* Words quoted with "Add to Chat" in a sent message: a line at the left and smaller, softer text, so the sender's own words
    stand out. Mixed from the bubble's own text colour, so it fits every bubble in light and dark. The comment sits close
    under its quote; the next quote starts further down. Draft cards in replies keep their own look (.draft-card). */
 :is(.conv-msg.user, .earlier-msg.me .earlier-bubble, .peer-bubble) .md blockquote {

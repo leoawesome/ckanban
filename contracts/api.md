@@ -1521,7 +1521,7 @@ for an unknown board.
 | GET | `/api/profiles/:slug/sessions` | | 200 Claude Code sessions of the folder, each with `live` and `ticket` (`{id, title}` or null) | |
 | GET | `/api/profiles/:slug/files` | query `path` (relative), `ticket?` | 200 `{path, ...listDirPage()}` | 400 invalid ticket, 404 ticket, `FileError` |
 | GET | `/api/profiles/:slug/file` | query `path`, `ticket?` | 200 `readFileForView()` | same |
-| POST | `/api/profiles/:slug/open-file` | `{path, ticket?}` | 200 `{ok: true}` | same; a missing file: 404 `this file isn't there any more` |
+| POST | `/api/profiles/:slug/open-file` | `{path, ticket?}` | 200 `{ok: true}` | same; a missing file: 404 `this file isn't there any more`; 403 not asked for on the Mac itself |
 | GET | `/api/profiles/:slug/shell` | WebSocket (above) | 101 | 501, 403, 400, 404 |
 | POST | `/api/profiles/:slug/find-links` | user only | 200 `Linker.find()` suggestions `{links, checked, by?}` | 403, 502 |
 | POST | `/api/profiles/:slug/automation-setup` | user only | 201 `TicketView` (new Planning ticket, `automationSetup: true`) | 403 |
@@ -3446,10 +3446,29 @@ Prefix `/api/profiles/:slug/tickets/:id`.
 |---|---|---|---|---|
 | GET | `/outputs` | | 200 `OutputFile[]` | |
 | GET | `/outputs/:path*` | query `download=1` | 200 file bytes: raster images with their type, everything else `text/plain`; `nosniff`, `content-security-policy: sandbox` | 404 |
-| POST | `/outputs/:path*` | query `action=reveal\|copy\|publish`, body ignored | 200 `{ok: true}`; publish 202 share job `{file, state, error?, at}` | 403 not the user or a live run, 404, 400 action, 409 already publishing, `ShareError` |
+| POST | `/outputs/:path*` | query `action=reveal\|copy\|publish`, body ignored | 200 `{ok: true}`; publish 202 share job `{file, state, error?, at}` | 403 not the user or a live run, or `reveal` not asked for on the Mac itself; 404, 400 action, 409 already publishing, `ShareError` |
 | POST | `/find-files` | `{paths: string[]}` (max 200) | 200 `{found: {path: {root, rel}}}` | |
 | GET | `/file` | query `path`, `raw=1`, `download=1` | 200 `{...readFileForView(), root, dir}`, or raw bytes as for outputs | 404, `FileError` |
 | GET | `/diff` | query `w=1` (ignore whitespace) | 200 `TicketDiff` (diff.ts) | 404 no version history, `DiffError` |
+
+## Files on the Mac
+
+Any file on the Mac, for the board's owner alone: from a page on the Mac itself, or on their own phone. The page uses these for
+the paths and links in a chat; a daemon without them answers 404 `not found`, and the page then uses `T/find-files` and
+`T/file`. The share port has none of them: people a ticket was shared with keep `T/find-files` and `T/file` as they are ("What a
+person may read"). A run, a huddle, another site's page (`Sec-Fetch-Site`) and a remote agent get 403.
+
+`board` and `ticket` (both optional) say where a relative path is looked up: the ticket's copy, the project folder and its
+Outputs, else the board's folder. A full path and `~/…` need neither. No folder is searched.
+
+| Method | Path | Request | Success | Errors |
+|---|---|---|---|---|
+| POST | `/api/mac-files/find` | `{paths: string[], board?, ticket?}` (the first 200, each at most 4096 bytes) | 200 `{found: {written: {root, rel, path, kind: "file"\|"folder", runs}}}`; what isn't there is left out. `root`: as in `T/find-files`, or `mac` (outside those folders); `path`: the full one; `runs`: opening it would start something (an app is a `folder` that runs) | 403 |
+| GET | `/api/mac-files/file` | query `path`, `board?`, `ticket?` | 200 `{...readFileForView(), root, dir, runs, editable, locked}`: keys hidden as in `T/file`; `editable`: a text small enough to show whole that may be written, `locked`: one that may not | 400 a folder, 403 not the owner, 404 `this file isn't there any more`, 423 the computer doesn't let the board read it; any of these routes: 504 its disk doesn't answer within 20 s |
+| GET | same, `edit=1` | | 200 `{text, version}`: the text as it is, for the editor | 413 too big, 415 not a text, 403, 404 |
+| GET | same, `raw=1`, `download=1` | | the bytes, as for outputs (`nosniff`, `sandbox`), sent piece by piece | 403, 404 |
+| PUT | `/api/mac-files/file` | `{path, text, version, board?, ticket?}` (1 MB) | 200 `{version}`. Written beside the file and then put in its place; permissions, line endings and encoding stay, and a link stays a link (the file it leads to is saved) | 409 `{error, changed: true, version}` it was changed since `version`, nothing written; 403 not the owner, read-only, or a file with a second name (a hard link); 413; 415; 422 a letter its encoding doesn't have; 507 no room |
+| POST | `/api/mac-files/open` | `{path, action: "open"\|"reveal", board?, ticket?}` | 200 `{ok: true}`: opened with its usual app, or shown in Finder | 403 not from the Mac itself, or `open` on something that would run (an app, a script, also behind a link or a Finder alias, or with an app of its own chosen in Finder); 404 |
 
 ## Not detailed
 

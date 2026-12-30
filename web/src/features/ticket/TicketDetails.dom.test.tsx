@@ -427,7 +427,7 @@ for (const width of [390, 1280]) test(`a file link in the details shows its file
   const before = globalThis.fetch;
   const linked = { ...ticket, body: "See `docs/plan.md` first." } as Ticket;
   globalThis.fetch = (async (url: string, init?: RequestInit) => url.endsWith("/tickets/sample") ? Response.json(linked)
-    : url.endsWith("/find-files") ? Response.json({ found: { "docs/plan.md": { root: "project", rel: "docs/plan.md" } } })
+    : url === "/api/mac-files/find" ? Response.json({ found: { "docs/plan.md": { root: "project", rel: "docs/plan.md", path: "/p/docs/plan.md", kind: "file", runs: false } } })
     : url.includes("/file?") ? Response.json({ path: "docs/plan.md", root: "project", dir: "/p", size: 9, tooLarge: false, content: "The plan" }) : before(url, init)) as unknown as typeof fetch;
   try {
     await mount(width, () => {}, linked);

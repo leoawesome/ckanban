@@ -10,6 +10,9 @@ const LEFT_OUT = ".draft-head, .code-copy, .diagram";
 /** A drafted message or a code box: words picked inside one count, words that run into or out of it don't. */
 const BOX = ".draft-card, .code-block";
 
+/** In a file open beside or over the chat (files/FileViewer.tsx), its own text. */
+const FILE = ".output-body > .md, .output-body > pre";
+
 /** "> " in front of every line, with single empty lines kept as ">" so it stays one quote. */
 export function quoteOf(text: string): string {
   return text
@@ -25,18 +28,19 @@ export function quoteOf(text: string): string {
     .join("\n");
 }
 
-/** The draft with the words quoted under it and an empty line to type on: right under a quote, typed words would join it. */
-export function addQuote(draft: string, text: string): string {
+/** The draft with the words quoted under it and an empty line to type on: right under a quote, typed words would join it.
+ *  `from`: the file they stand in, named in the quote's first line. */
+export function addQuote(draft: string, text: string, from?: string): string {
   const gap = !draft.trim() ? "" : draft.endsWith("\n\n") ? "" : draft.endsWith("\n") ? "\n" : "\n\n";
-  return `${draft.trim() ? draft : ""}${gap}${quoteOf(text)}\n\n`;
+  return `${draft.trim() ? draft : ""}${gap}${quoteOf(from ? `From ${from}:\n${text}` : text)}\n\n`;
 }
 
 /**
  * The words selected in one of `log`'s answers and where they stand on screen, or null when there is nothing to ask
  * about. Looks at the text that is really selected: a triple click also touches the start of the next message, which
- * doesn't count. Only reads the selection. Stops at the first text outside the answer, so "select all" in a long chat costs nothing.
+ * doesn't count. `inFile`: `log` is the body of an open file. Only reads the selection. Stops at the first text outside the answer, so "select all" in a long chat costs nothing.
  */
-export function pickedIn(log: HTMLElement, sel: Selection | null): { text: string; range: Range; backward: boolean } | null {
+export function pickedIn(log: HTMLElement, sel: Selection | null, inFile = false): { text: string; range: Range; backward: boolean } | null {
   if (!sel || sel.isCollapsed || !sel.rangeCount) return null;
   const range = sel.getRangeAt(0);
   if (!log.contains(range.startContainer) && !log.contains(range.endContainer)) return null;
@@ -49,7 +53,7 @@ export function pickedIn(log: HTMLElement, sel: Selection | null): { text: strin
     const to = n === range.endContainer ? range.endOffset : n.length;
     if (!n.data.slice(from, to).trim()) return true;
     const at = n.parentElement;
-    const mine = at?.closest(ANSWER);
+    const mine = at?.closest(inFile ? FILE : ANSWER);
     if (!mine || !log.contains(mine) || at!.closest(LEFT_OUT) || (answer && mine !== answer)) return false;
     const inBox = at!.closest(BOX);
     if (box !== undefined && inBox !== box) return false;

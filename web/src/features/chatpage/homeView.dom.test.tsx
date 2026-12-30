@@ -52,7 +52,7 @@ async function open(phone = false) {
     const [p, setPlace] = useState(NO_PLACE);
     const [covered, setCovered] = useState(false);
     place = p; putPlace = setPlace; cover = setCovered;
-    return createElement(ChatPage, { page, phone, web: false, onCloseWeb: () => {}, covered, place: p, onPlace: setPlace, onOpenTicket: () => setCovered(true), onOpenTeammate: () => {} });
+    return createElement(ChatPage, { page, phone, web: false, onWeb: () => {}, covered, place: p, onPlace: setPlace, onOpenTicket: () => setCovered(true), onOpenTeammate: () => {} });
   }
   root.render(createElement(Host));
   await until(() => get(phone ? ".chatp-line" : ".chatp-list"), 5000);

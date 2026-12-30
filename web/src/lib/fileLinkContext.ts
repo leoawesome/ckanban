@@ -1,14 +1,27 @@
-import { createContext } from "react";
+import { createContext, type RefObject } from "react";
+import type { MacPath } from "./api";
 
-/** Lets Markdown inside a ticket turn file paths that exist into chips that open them (FileViewer.tsx). */
+/** Lets Markdown in a chat or ticket turn file paths that exist into chips that open them (FileViewer.tsx). */
 export interface FileLinks {
-  /** Which of these paths (as written) exist in the ticket's folders. */
+  /** Which of these paths (as written) exist. */
   find(paths: string[]): Promise<Set<string>>;
   /** `of`: the task whose Outputs hold the file, when it isn't one of this ticket's own. */
   open(path: string, of?: string): void;
+  /** The rest only for the board's owner, on a board that knows `/api/mac-files`: without them a path has no menu. */
+  about?(path: string): MacPath | undefined;
+  /** Opens it on the Mac with its usual app, or shows it in Finder. What goes wrong is said in a message. */
+  onMac?(path: string, action: "open" | "reveal"): void;
+  downloadUrl?(path: string): string;
+  /** Whether a file opens beside what it is named in, not over it. */
+  beside?(): boolean;
 }
 
 export const FileLinkContext = createContext<FileLinks | null>(null);
+
+/** The message box of the chat around an open file, for words picked in that file (AskAbout.tsx). The chat hands it over
+ *  while it shows (`useMessageBox`). */
+export interface MessageBox { box: RefObject<HTMLTextAreaElement>; setDraft: (next: (prev: string) => string) => void }
+export const MessageBoxContext = createContext<((next: (now: MessageBox | null) => MessageBox | null) => void) | null>(null);
 
 /** A path that wasn't there is asked about again after this long: the run may write it any moment. */
 const MISSING_TTL = 15_000;

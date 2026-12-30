@@ -81,8 +81,11 @@ export interface OutputFile {
   updatedAt: string;
 }
 
-/** Where a file mentioned in a chat was found: the ticket's copy of the folder, the project folder or Outputs. */
-export type FileRootName = "ticket" | "project" | "outputs";
+/** Where a file mentioned in a chat was found: the ticket's copy of the folder, the project folder, Outputs, or anywhere else on the Mac. */
+export type FileRootName = "ticket" | "project" | "outputs" | "mac";
+
+/** What a path in a chat stands for, for the board's owner. `path`: the full address. `runs`: opening it would start something. */
+export interface MacPath { root: FileRootName; rel: string; path: string; kind: "file" | "folder"; runs: boolean }
 
 export interface TicketFile {
   /** Relative to `dir`. */
@@ -94,4 +97,8 @@ export interface TicketFile {
   tooLarge: boolean;
   root: FileRootName;
   dir: string;
+  /** Only from `/api/mac-files`: a text that may be changed here, a file locked on the Mac, and one that would start something. */
+  editable?: boolean;
+  locked?: boolean;
+  runs?: boolean;
 }

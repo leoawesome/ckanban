@@ -12,6 +12,7 @@ pub mod pr;
 pub mod pr_look;
 pub mod setup;
 pub mod files;
+pub mod mac_files;
 pub mod share;
 pub mod landing;
 pub mod fileops;

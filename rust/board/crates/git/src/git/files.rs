@@ -70,9 +70,21 @@ pub fn ticket_folder(board_path: &Path, id: &str, worktree: Option<&str>) -> (Pa
 pub fn open_with_system(root: &Path, rel: &str, bin: Option<&str>) -> Result<PathBuf, FileError> {
     // Its own words: to the page a bare "not found" to a tap means that this board is older than the page.
     let file = resolve_inside(root, rel).map_err(|e| if e.message == "not found" { ferr(404, "this file isn't there any more") } else { e })?;
+    open_with_app(&file, bin)?;
+    Ok(file)
+}
+
+/// Opens a real place on this Mac with its usual app, unless that would run it. A folder never opens this way: it may be an app.
+pub fn open_with_app(file: &Path, bin: Option<&str>) -> Result<(), FileError> {
+    if !file.is_file() {
+        return Err(ferr(400, "not a file"));
+    }
+    if super::mac_files::runs(file) {
+        return Err(ferr(403, super::mac_files::WOULD_RUN));
+    }
     let bin = bin.map(str::to_string).unwrap_or_else(|| if cfg!(target_os = "macos") { "open".into() } else { "xdg-open".into() });
     let spawned = std::process::Command::new(&bin)
-        .arg(&file)
+        .arg(file)
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
@@ -81,7 +93,7 @@ pub fn open_with_system(root: &Path, rel: &str, bin: Option<&str>) -> Result<Pat
         // Reaped in the background, like Bun's unref'd child.
         Ok(mut child) => {
             std::thread::spawn(move || child.wait());
-            Ok(file)
+            Ok(())
         }
         Err(e) => Err(ferr(500, format!("couldn't run {bin}: {e}"))),
     }

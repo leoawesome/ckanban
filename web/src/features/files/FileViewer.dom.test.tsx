@@ -19,7 +19,7 @@ const openFile = mock((_slug: string, _path: string) => {
 mock.module("../../lib/api", () => ({
   ...actual,
   api: {
-    ...actual.api, openFile,
+    ...actual.api, openFile, macFile: () => old(),
     ticketFile: async (_slug: string, _id: string, path: string) => served.has(path) ? served.get(path)!() : path.startsWith("/out/")
       ? { path: path.slice("/out/sample/outputs/".length), root: "outputs", dir: "/out/sample/outputs", size: 9, tooLarge: path.endsWith("big.html"), content: path.endsWith("big.html") ? null : "words" }
       : path === "src/a.html" || path === "src/prices.pdf" ? { path, root: "project", dir: "/p", size: 9, tooLarge: false, content: "words" }
@@ -27,6 +27,9 @@ mock.module("../../lib/api", () => ({
     outputText: async (_slug: string, _id: string, name: string) => `whole ${name}`,
   },
 }));
+
+/** The board is older than the page, or doesn't take this browser for its owner's: the ticket's own routes answer. */
+const old = async () => { throw Object.assign(new Error("not found"), { status: 404 }); };
 
 const { act, createElement, useContext } = await import("react");
 const { createRoot } = await import("react-dom/client");

@@ -1,6 +1,8 @@
-import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
+import { useContext, useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { usePhone, useMedia } from "../../hooks/usePhone";
+import { QuoteIcon } from "../../components/icons";
 import { useLayer } from "../../lib/layers";
+import { MessageBoxContext, type MessageBox } from "../../lib/fileLinkContext";
 import { addQuote, pickedIn } from "./askQuote";
 
 /** The selection has to rest this long, so the button doesn't blink between a double and a triple click or while Shift+arrow runs. */
@@ -14,10 +16,16 @@ type Props = {
   log: RefObject<HTMLElement>;
   box: RefObject<HTMLTextAreaElement>;
   setDraft: (next: (prev: string) => string) => void;
+  /** The words stand in this file, open beside or over the chat: the quote names it. */
+  from?: string;
+  /** The words are in the message box, which gets the cursor next: what lies over it goes. */
+  onAdded?: () => void;
 };
 
+const LABEL = "Add to Chat";
+
 /**
- * Words selected in an AI's answer get a small "Ask" button, which quotes them in the message box with the cursor under
+ * Words selected in an AI's answer, or in a file open by the chat, get a small "Add to Chat" button, which quotes them in the message box with the cursor under
  * the quote. Nothing is sent, and the selection is only read, so Copy still works. On a computer it stands by the words;
  * phones and touch screens show their own menu there, so it stands just above the message box. Put it in the
  * `.chat-jump` right after the log.
@@ -29,8 +37,8 @@ export function AskAbout(props: Props) {
 }
 
 /** The words selected in the log now, when the message box can take them. */
-const pickedNow = ({ log, box }: Pick<Props, "log" | "box">) =>
-  log.current && box.current && !box.current.disabled ? pickedIn(log.current, document.getSelection()) : null;
+const pickedNow = ({ log, box, from }: Pick<Props, "log" | "box" | "from">) =>
+  log.current && box.current && !box.current.disabled ? pickedIn(log.current, document.getSelection(), from !== undefined) : null;
 
 function cursorToEnd(el: HTMLTextAreaElement | null) {
   if (!el) return;
@@ -43,7 +51,7 @@ function cursorToEnd(el: HTMLTextAreaElement | null) {
  * Phones and touch screens. Only the selection decides: dragging its handles sends no taps, and scrolling keeps it.
  * A touch can clear the selection before the click comes, so the words are kept from the moment the button is pressed.
  */
-function AskTouch({ log, box, setDraft }: Props) {
+function AskTouch({ log, box, setDraft, from, onAdded }: Props) {
   const [words, setWords] = useState<string | null>(null);
   const button = useRef<HTMLButtonElement>(null);
 
@@ -54,7 +62,7 @@ function AskTouch({ log, box, setDraft }: Props) {
       clearTimeout(timer);
       timer = setTimeout(() => {
         held = false;
-        setWords(pickedNow({ log, box })?.text ?? null);
+        setWords(pickedNow({ log, box, from })?.text ?? null);
       }, after);
     };
     const onChange = () => { if (!held) look(REST_MS); };
@@ -75,29 +83,30 @@ function AskTouch({ log, box, setDraft }: Props) {
       document.removeEventListener("pointerup", onUp, true);
       document.removeEventListener("pointercancel", onUp, true);
     };
-  }, [log, box]);
+  }, [log, box, from]);
 
   const ask = () => {
     if (words === null) return;
-    setDraft((d) => addQuote(d, words));
+    setDraft((d) => addQuote(d, words, from));
     setWords(null);
+    onAdded?.();
     document.getSelection()?.removeAllRanges(); // the phone's own menu goes with it
     box.current?.focus(); // inside the tap, or an iPhone keeps its keyboard shut
     requestAnimationFrame(() => cursorToEnd(box.current));
   };
 
   return words === null ? null : (
-    <button ref={button} type="button" className="btn ask-btn above-box" aria-label="Ask about the selected words"
-      onMouseDown={(e) => e.preventDefault()} onClick={ask}>Ask</button>
+    <button ref={button} type="button" className="btn ask-btn above-box"
+      onMouseDown={(e) => e.preventDefault()} onClick={ask}><QuoteIcon size={16} aria-hidden />{LABEL}</button>
   );
 }
 
-function AskButton({ log, box, setDraft }: Props) {
+function AskButton({ log, box, setDraft, from, onAdded }: Props) {
   const [picked, setPicked] = useState<ReturnType<typeof pickedIn>>(null);
   const anchor = useRef<HTMLDivElement>(null);
   const button = useRef<HTMLButtonElement>(null);
   /** What had the keyboard before Tab went to the button; Escape gives it back. */
-  const from = useRef<HTMLElement | null>(null);
+  const cameFrom = useRef<HTMLElement | null>(null);
 
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -111,7 +120,7 @@ function AskButton({ log, box, setDraft }: Props) {
       clearTimeout(timer);
       timer = setTimeout(() => {
         changed = false;
-        setPicked(pickedNow({ log, box }));
+        setPicked(pickedNow({ log, box, from }));
       }, REST_MS);
     };
     const onChange = () => {
@@ -147,25 +156,25 @@ function AskButton({ log, box, setDraft }: Props) {
       document.removeEventListener("scroll", onScroll, true);
       window.removeEventListener("resize", hide);
     };
-  }, [log, box]);
+  }, [log, box, from]);
 
   // Escape takes only the button away; the next one closes what is around the chat.
   useLayer(() => {
-    if (document.activeElement === button.current) from.current?.focus({ preventScroll: true });
+    if (document.activeElement === button.current) cameFrom.current?.focus({ preventScroll: true });
     setPicked(null);
   }, { active: !!picked, escapeOnly: true });
 
   // Tab goes to the button first, wherever the browser would have gone from the selection.
   useEffect(() => {
     if (!picked) return;
-    from.current = null;
+    cameFrom.current = null;
     const onKey = (e: KeyboardEvent) => {
       const at = document.activeElement as HTMLElement | null;
       if (e.key !== "Tab" || e.shiftKey || e.metaKey || e.ctrlKey || e.altKey || at === button.current) return;
       if (at?.matches("input, textarea, select, [contenteditable='true']")) return;
       e.preventDefault();
       e.stopPropagation();
-      from.current = at === document.body ? null : at;
+      cameFrom.current = at === document.body ? null : at;
       button.current?.focus({ preventScroll: true });
     };
     window.addEventListener("keydown", onKey, true);
@@ -191,8 +200,9 @@ function AskButton({ log, box, setDraft }: Props) {
 
   const ask = () => {
     if (!picked) return;
-    setDraft((d) => addQuote(d, picked.text));
+    setDraft((d) => addQuote(d, picked.text, from));
     setPicked(null);
+    onAdded?.();
     requestAnimationFrame(() => cursorToEnd(box.current));
   };
 
@@ -200,9 +210,22 @@ function AskButton({ log, box, setDraft }: Props) {
     <div className="ask-anchor" ref={anchor}>
       {picked && (
         // Pressing it must not clear the selection.
-        <button ref={button} type="button" className="btn ask-btn" aria-label="Ask about the selected words"
-          title="Quote these words in the message box" onMouseDown={(e) => e.preventDefault()} onClick={ask}>Ask</button>
+        <button ref={button} type="button" className="btn ask-btn"
+          title="Quote these words in the message box" onMouseDown={(e) => e.preventDefault()} onClick={ask}><QuoteIcon size={14} aria-hidden />{LABEL}</button>
       )}
     </div>
   );
+}
+
+/** Tells the files opened from this chat where its message box is (FileLinksProvider), while the chat shows. */
+export function useMessageBox({ box, setDraft }: MessageBox) {
+  const give = useContext(MessageBoxContext);
+  const set = useRef(setDraft);
+  set.current = setDraft;
+  useEffect(() => {
+    if (!give) return;
+    const mine: MessageBox = { box, setDraft: (next) => set.current(next) };
+    give(() => mine);
+    return () => give((now) => (now === mine ? null : now));
+  }, [give, box]);
 }

@@ -16,11 +16,12 @@ let mockups: string[] | undefined;
 const asked: string[] = [];
 globalThis.fetch = (async (path: unknown, init?: RequestInit) => {
   const u = new URL(String(path), location.href), p = u.pathname, task = p.includes("/t_task/");
-  if (p.endsWith("/find-files")) {
-    asked.push(p);
-    return Response.json({ found: task && String(init?.body).includes(TASK_FILE) ? { [TASK_FILE]: {} } : {} });
+  if (p === "/api/mac-files/find") {
+    const { ticket, paths } = JSON.parse(String(init?.body));
+    asked.push(ticket);
+    return Response.json({ found: ticket === "t_task" && paths.includes(TASK_FILE) ? { [TASK_FILE]: { root: "outputs", rel: "report.md", path: TASK_FILE, kind: "file", runs: false } } : {} });
   }
-  if (p.endsWith("/file")) return Response.json({ path: "report.md", dir: "/data/t_task/outputs", root: "outputs", size: 5, content: task ? "The task's words" : "Not the task's" });
+  if (p.endsWith("/file")) return Response.json({ path: "report.md", dir: "/data/t_task/outputs", root: "outputs", size: 5, content: u.searchParams.get("ticket") === "t_task" ? "The task's words" : "Not the task's", text: "The task's words", version: "v1", editable: true });
   if (p.endsWith("/outputs")) return Response.json(task ? names.map((name) => ({ name, size: 10, updatedAt: at })) : []);
   if (p.endsWith("/status")) return Response.json(null);
   return Response.json({ runs: [], files: [], options: [], messages: [], start: 0, entries: task ? [
@@ -73,7 +74,7 @@ test("a path of the task's own file in its answer is a link that opens it over t
   (await until(() => get(".task-sheet .reply-text a.path-chip"))).click();
   await until(() => get(".task-sheet > .file-viewer")?.textContent!.includes("The task's words"));
   expect(asked.length).toBeGreaterThan(0);
-  expect(asked.every((p) => p.includes("/t_task/"))).toBe(true);
+  expect(asked.every((t) => t === "t_task")).toBe(true);
 });
 
 test("more files unfold in the panel, which has no Outputs tab, and a mockup opens over it", async () => {
@@ -86,4 +87,19 @@ test("more files unfold in the panel, which has no Outputs tab, and a mockup ope
   expect(get(".chat-more-files")).toBeNull();
   get(".task-sheet .chat-mockup")!.click();
   expect((await until(() => get(".task-sheet > .file-viewer"))).getAttribute("aria-label")).toBe("home.html");
+});
+
+test("text of a file that isn't saved: a click beside the panel asks first", async () => {
+  await open([]);
+  (await until(() => get(".task-sheet .reply-text a.path-chip"))).click();
+  (await until(() => [...document.querySelectorAll<HTMLElement>(".file-viewer button")].find((b) => b.textContent!.trim() === "Edit"))).click();
+  const area = await until(() => get<HTMLTextAreaElement>(".file-edit textarea"));
+  Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(area, "Mine");
+  area.dispatchEvent(new Event("input", { bubbles: true }));
+  await settled();
+  get(".task-sheet-scrim")!.click();
+  await until(() => get("[role=alertdialog]"));
+  expect(get<HTMLTextAreaElement>(".file-edit textarea")!.value).toBe("Mine");
+  [...document.querySelectorAll<HTMLElement>("[role=alertdialog] button")].at(-1)!.click();
+  await until(() => !get(".task-sheet"));
 });

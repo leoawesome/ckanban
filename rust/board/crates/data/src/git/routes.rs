@@ -280,6 +280,19 @@ impl GitRoutes {
         self.data().ticket_dir(slug, id).join("outputs")
     }
 
+    /// The folders a path without a "/" in front is looked up in: a ticket's own (`file_roots`), or with no `ticket` the
+    /// board's folder. None for a board or ticket that isn't there. Reads files: call it off the runtime.
+    pub fn roots_of(&self, board: &str, ticket: &str) -> Vec<files::FileRoot> {
+        let Some(profile) = Some(board).filter(|b| plain_name(b)).and_then(|b| self.profile(b)) else { return Vec::new() };
+        if ticket.is_empty() {
+            return profile.get("path").and_then(Value::as_str).map(|p| files::FileRoot { name: "project", dir: PathBuf::from(p) }).into_iter().collect();
+        }
+        match Some(ticket).filter(|t| plain_name(t)).map(|t| self.ticket(board, t)) {
+            Some(Ok(Some(t))) => files::file_roots(&profile, &t, &self.outputs_dir(board, ticket)),
+            _ => Vec::new(),
+        }
+    }
+
     async fn handle(&self, route: &Route, h: &HeaderMap, query: Option<&str>, body: Option<Result<Value, ()>>) -> Out {
         if *route == Route::VersionHistory {
             return self.version_history(query, body).await;
@@ -599,7 +612,7 @@ pub async fn changes(profile: &Value, board_path: &Path, t: &Value, w: bool) -> 
 
 /// `rawFile`: the file streamed as plain text in a sandbox (raster images as themselves), with a download name when
 /// asked. A file that can't be opened any more is a 404.
-async fn raw_file(file: &Path, download: bool) -> Response<Body> {
+pub async fn raw_file(file: &Path, download: bool) -> Response<Body> {
     let f = match tokio::fs::File::open(file).await {
         Ok(f) => f,
         Err(_) => return error(404, "output not found"),

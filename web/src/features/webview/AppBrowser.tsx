@@ -5,13 +5,10 @@ import { Modal } from "../../components/Modal";
 import { api, type BoardBrowserView, type SignInPause } from "../../lib/api";
 import { useFrameOver } from "../../app/ticketFrame";
 import { openBrowsers, useBrowsers } from "../browsers/BrowserChoice";
+import { OPEN, openInApp, type InApp } from "./openInApp";
 import { WebWindow, type WebWindowProps } from "./WebWindow";
 
-/** `sign`: the user signs in to this site ("" when they choose one), and tasks wait. Without it they look around. */
-export interface InApp { browser: string; url: string | null; sign?: string }
-
-const OPEN = "ckanban:open-in-app";
-export const openInApp = (what: InApp) => window.dispatchEvent(new CustomEvent<InApp>(OPEN, { detail: what }));
+export { openInApp };
 
 const at = (site: string | null | undefined) => (site ? `https://${site}/` : null);
 
@@ -48,13 +45,15 @@ function Shown({ what, onClose, onOther }: { what: InApp; onClose: () => void; o
   // In the ticket beside the chat it gets the whole window.
   useFrameOver("window");
   const b = useBrowsers()?.boardBrowsers.find((x) => x.id === what.browser);
+  if (!what.browser) return <ChatBrowser start={what.url} onClose={onClose} />;
   // A sign-in is for this browser: no pages of the others there.
   const signing = what.sign !== undefined;
   return <WebWindow browser={what.browser} url={what.url} sign={what.sign} pages={signing ? sitesOf(b) : []} named={signing ? undefined : b?.name} onOther={signing ? undefined : onOther} onClose={onClose} />;
 }
 
-/** The browser of the Chat page and the phone's Menu: the board's default one. Nothing opens until the user picks a page. */
-export function ChatBrowser({ pane, onClose }: Pick<WebWindowProps, "pane" | "onClose">) {
+/** The browser of the Chat page and the phone's Menu: the board's default one. Nothing opens until the user picks a page,
+ *  or before it: `start` is the address of a link. */
+export function ChatBrowser({ pane, onClose, start = null }: Pick<WebWindowProps, "pane" | "onClose"> & { start?: string | null }) {
   const state = useBrowsers();
   // The one it started with, or the one a visited page is from: another default meanwhile doesn't take the page away.
   const [on, setOn] = useState<{ id: string; url: string | null } | null>(null);
@@ -63,7 +62,7 @@ export function ChatBrowser({ pane, onClose }: Pick<WebWindowProps, "pane" | "on
   const all = state?.boardBrowsers ?? [];
   const usual = all.find((x) => x.default) ?? all[0];
   const b = all.find((x) => x.id === on?.id) ?? usual;
-  useEffect(() => { if (b && b.id !== on?.id) setOn({ id: b.id, url: null }); }, [b?.id]);
+  useEffect(() => { if (b && b.id !== on?.id) setOn({ id: b.id, url: on ? null : start }); }, [b?.id]);
   if (!b || b.id !== on?.id) return state && !b ? <NoBrowser pane={!!pane} onClose={onClose} /> : null;
   return <WebWindow key={b.id} browser={b.id} url={on.url} pages={[]} pane={pane} named={b.id === usual?.id ? undefined : b.name} onOther={(id, url) => { setOn({ id, url }); setAim(null); }} onClose={onClose}
     choice={all.length > 1 ? { all, picked: all.find((x) => x.id === aim)?.id ?? null, onPick: setAim } : undefined} />;

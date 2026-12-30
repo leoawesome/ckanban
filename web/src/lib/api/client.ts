@@ -34,7 +34,7 @@ import type { ClaudeAccounts, ClaudeSignInState } from "./types/claudeSignin";
 import type { AgentInfo, ChatSearch, ClaudeProject, ClaudeSession, QuickChat, SessionEntry, ToolDetail, WorkflowAgentDetail } from "./types/chat";
 import type { AccountBlock, FloatingAi } from "./types/floatingAis";
 import type { AgentStatus, Connection, ConnectionInput, ConnectionPatch, ConnectionsState, McpAddInput, McpConfig, McpState } from "./types/connections";
-import type { FileContent, FileEntry, FileRootName, OutputFile, TicketDiff, TicketFile } from "./types/files";
+import type { FileContent, FileEntry, FileRootName, MacPath, OutputFile, TicketDiff, TicketFile } from "./types/files";
 import type { RecapAnswer } from "./types/recap";
 import type { DroppedPushDevice, InboxItem, NotifyPatch, NotifyState, PushDevice } from "./types/helper";
 import type { GenericSquadResult, HandIn, Huddle, HuddleFinding, HuddleLearning, HuddleMessage, HuddleMode, HuddleParticipant, HuddlePreset, HuddleTemplate, LayerInfo, MeetingOptions, MeetingResult, TeammateGallery, Teammate, Teammates, TeammateNow, Handover, MemoryLine, MemoryOwn, MemoryPatch, MemoryView, Level, ParticipantSession, RosterEntry, SquadCardRef, SquadCardState, SquadDraft, TeammateCardState } from "./types/huddle";
@@ -100,6 +100,10 @@ function checkedScope(m: Teammate) {
  * never stand in line behind these. A page asks for them three times at most, which leaves a connection free.
  */
 const aiLane = lane(1);
+
+/** Whose folders a short path ("docs/plan.md") is looked up in; a full address needs neither. */
+export type FilesOf = { board?: string; ticket?: string };
+const macFile = (where: FilesOf, path: string) => `/api/mac-files/file?${new URLSearchParams({ ...where, path })}`;
 
 export const api = {
   claudeProjects: () => req<ClaudeProject[]>("GET", "/api/claude/projects"),
@@ -572,6 +576,15 @@ export const api = {
     req<TicketFile>("GET", `${t(slug, id)}/file?path=${encodeURIComponent(path)}`),
   ticketFileUrl: (slug: string, id: string, path: string, download = false) =>
     `${t(slug, id)}/file?raw=1${download ? "&download=1" : ""}&path=${encodeURIComponent(path)}`,
+  /** Any file on the Mac, for the board's owner only (contracts/api.md "Files on the Mac"). */
+  findMacFiles: (where: FilesOf, paths: string[]) => req<{ found: Record<string, MacPath> }>("POST", "/api/mac-files/find", { ...where, paths }),
+  macFile: (where: FilesOf, path: string) => req<TicketFile>("GET", macFile(where, path)),
+  macFileUrl: (where: FilesOf, path: string, download = false) => `${macFile(where, path)}&raw=1${download ? "&download=1" : ""}`,
+  /** The text as it is on the disk (nothing masked), and the version a save has to name. */
+  macFileText: (path: string) => req<{ text: string; version: string }>("GET", `${macFile({}, path)}&edit=1`),
+  /** Fails with status 409 and `body.version` when the file is no longer the one that was opened. */
+  saveMacFile: (path: string, text: string, version: string) => req<{ version: string }>("PUT", "/api/mac-files/file", { path, text, version }),
+  openMacFile: (where: FilesOf, path: string, action: "open" | "reveal") => req<{ ok: true }>("POST", "/api/mac-files/open", { ...where, path, action }),
   createTicket: (slug: string, input: {
     title: string; body: string; status: Status; sessionId?: string; mode?: TicketMode; parentId?: string; planKey?: string; dependsOn?: string[];
     needs?: string[]; tags?: string[]; proposedAs?: string; partOf?: string; kind?: TicketKind;

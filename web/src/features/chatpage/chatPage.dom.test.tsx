@@ -62,6 +62,8 @@ const boardLinks = {
   board: "east", open: (id: string, board: string) => { opened.push(`full ${board}/${id}`); },
 };
 let place: any;
+/** Told to the app, which asks before another page takes this one's place. */
+let dirty = false;
 const opened: string[] = [];
 async function open(o: { phone?: boolean; covered?: boolean } = {}) {
   opened.length = 0;
@@ -69,8 +71,9 @@ async function open(o: { phone?: boolean; covered?: boolean } = {}) {
   function Host() {
     const page = useChatPage();
     const [p, setPlace] = useState(NO_PLACE);
+    const [web, setWeb] = useState(false);
     place = p;
-    return createElement(ChatPage, { page, phone: !!o.phone, covered: !!o.covered, place: p, onPlace: setPlace, onOpenTicket: (b: string, id: string, asked?: boolean) => opened.push(`${b}/${id}${asked ? " at its card" : ""}`), onOpenTeammate: (h: string) => opened.push(h) });
+    return createElement(ChatPage, { page, phone: !!o.phone, web, onWeb: setWeb, onDirty: (d: boolean) => { dirty = d; }, covered: !!o.covered, place: p, onPlace: setPlace, onOpenTicket: (b: string, id: string, asked?: boolean) => opened.push(`${b}/${id}${asked ? " at its card" : ""}`), onOpenTeammate: (h: string) => opened.push(h) });
   }
   root.render(createElement(TicketLinkContext.Provider, { value: boardLinks }, createElement(Host), createElement(Toaster)));
   await until(() => document.querySelector(".chatp textarea"), 5000);
@@ -1814,4 +1817,75 @@ test("a chat opened at a question looks further back for it, a few pages at a ti
   button("Open Moss's chat").click();
   await until(() => document.querySelector(".chatp-chat .tk[data-tk]") && place.asks === undefined);
   expect(document.querySelector(".chatp-chat")!.getAttribute("aria-label")).toBe("Chat with Moss");
+});
+
+/** A chat that names a file; the board knows it, and its text is `text`. */
+async function withFile(o: { phone?: boolean; width?: number } = {}) {
+  entries = [said("q1", "Where are the rules?"), reply("r1", "They are in `/Users/sam/shop/rules.md`.")];
+  const was = globalThis.fetch;
+  globalThis.fetch = (async (path: string, init: RequestInit = {}) => {
+    const url = new URL(path, location.href);
+    if (url.pathname === "/api/mac-files/find") return Response.json({ found: { "/Users/sam/shop/rules.md": { root: "mac", rel: "rules.md", path: "/Users/sam/shop/rules.md", kind: "file", runs: false } } });
+    if (url.pathname === "/api/mac-files/file") return Response.json(url.searchParams.get("edit") ? { text: "Be kind.\n", version: "v1" } : { path: "rules.md", dir: "/Users/sam/shop", root: "mac", size: 9, content: "Be kind.\n", binary: false, tooLarge: false, editable: true, locked: false, runs: false });
+    return was(path as never, init);
+  }) as unknown as typeof fetch;
+  if (o.width) window.happyDOM.setInnerWidth(o.width);
+  await open(o);
+  await until(() => document.querySelector(".chat-log .path-chip"));
+}
+const openNamed = async () => { document.querySelector<HTMLElement>(".chat-log .path-chip")!.click(); await until(() => document.querySelector(".in-pane .output-body > :not(.muted)")); await settled(); };
+const filePane = () => document.querySelector(".chatp .in-pane");
+const editIt = async () => {
+  button("Edit").click();
+  await until(() => document.querySelector(".file-edit textarea"));
+  await type(document.querySelector<HTMLTextAreaElement>(".file-edit textarea")!, "Be brief.\n");
+};
+const asksToDrop = () => document.querySelector("[role=alertdialog] h3")?.textContent ?? null;
+
+test("a file named in the chat stands where the browser stands: each takes the other's place, and closing it brings the tickets back", async () => {
+  await withFile();
+  expect(document.querySelector(".chatp-web")).toBeNull();
+  await openNamed();
+  expect(filePane()!.textContent).toContain("Be kind.");
+  // The teammates and the tickets are only out of the way, not gone.
+  expect(document.querySelector(".chatp-mates")).not.toBeNull();
+  expect(document.querySelector(".chatp-side")).not.toBeNull();
+  const { openPage } = await import("../webview/openInApp");
+  openPage("http://localhost:4173/menu");
+  await until(() => document.querySelector(".chatp-web-box"));
+  await until(() => !filePane());
+  await openNamed();
+  await until(() => !document.querySelector(".chatp-web-box"));
+  button("Close").click();
+  await until(() => !filePane());
+  expect(document.querySelector(".chatp-web")).toBeNull();
+});
+
+for (const o of [{ phone: true }, { width: 900 }]) test(`${o.phone ? "on a phone" : "in a narrow window"} the file covers the chat, and its button leads back`, async () => {
+  await withFile(o);
+  await openNamed();
+  button(o.phone ? "Back to the chat" : "Close").click();
+  await until(() => !filePane());
+  expect(box()).not.toBeNull();
+});
+
+test("text that isn't saved is asked about before the browser takes the file's place", async () => {
+  await withFile();
+  await openNamed();
+  await editIt();
+  expect(dirty).toBe(true);
+  const { openPage } = await import("../webview/openInApp");
+  openPage("http://localhost:4173/menu");
+  await until(asksToDrop);
+  expect(asksToDrop()).toBe("Discard changes?");
+  document.querySelectorAll<HTMLButtonElement>("[role=alertdialog] button")[0].click();
+  await until(() => !asksToDrop());
+  expect(document.querySelector<HTMLTextAreaElement>(".file-edit textarea")!.value).toBe("Be brief.\n");
+  expect(document.querySelector(".chatp-web-box")).toBeNull();
+  openPage("http://localhost:4173/menu");
+  await until(asksToDrop);
+  [...document.querySelectorAll<HTMLButtonElement>("[role=alertdialog] button")].at(-1)!.click();
+  await until(() => document.querySelector(".chatp-web-box"));
+  expect(filePane()).toBeNull();
+  expect(dirty).toBe(false);
 });
