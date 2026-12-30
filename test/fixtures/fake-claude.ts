@@ -33,7 +33,7 @@
 // tools?: [{name, input, id?, result?, error?}] (`id`: else tu_t<n>; each emitted as a tool call and its result (`result`, else "ok"), an error result when error is set; nothing is run),
 // drafts?: string[] (the reply as it is typed: each piece as a stream event, FAKE_DRAFT_MS apart, default 100),
 // calls?: [{method, path, body?}] (sent to the board with x-ckanban-run: CKANBAN_TICKET and its live pass, `{ticket}` standing for its id; each answer appended to
-// <dir>/<name>.out.jsonl as {method, path, status, data}), waitFile?: path (waits until it exists before it ends) }.
+// <dir>/<name>.out.jsonl as {method, path, status, data}), waitFile?: path (waits until it exists before it ends, so after its calls; a call's own `waitFile` holds that call) }.
 // Side calls (`--output-format json`) never take a step. Every run that takes a step appends {name, cwd, ticket, args, prompt} to <dir>/<name>.runs.jsonl.
 // FAKE_CONTEXT_GATE=<path>: the board's check of how full a chat is (`-p /context`, started by itself after a run) waits
 // until that file exists before it is recorded, and writes <path>.waiting meanwhile (a check that starts late on a busy
@@ -254,7 +254,7 @@ if (process.env.FAKE_ARGS_FILE) {
 if (gate && args.includes("/context")) process.exit(0);
 type Step = { mode?: string; status?: string; summary?: string; text?: string; tryIt?: string; ideas?: unknown[]; way?: string; closeOnMerge?: boolean; verdict?: string; shape?: object; prUrl?: string; noiseKb?: number; files?: Record<string, string>; writes?: Record<string, string>; sh?: string[]; outputs?: Record<string, string>;
   tools?: { id?: string; name: string; input: Record<string, unknown>; result?: string; error?: string }[]; drafts?: string[];
-  calls?: { method: string; path: string; body?: unknown }[]; waitFile?: string; limitResetInS?: number };
+  calls?: { method: string; path: string; body?: unknown; waitFile?: string }[]; waitFile?: string; limitResetInS?: number };
 let scriptName: string | null = null;
 let step: Step | null = null;
 // A run on an account at its limit takes no step: the next account's run does.
@@ -431,6 +431,7 @@ if (step) {
   // `{ticket}` in a call's path or body is the run's own ticket id.
   const own = process.env.CKANBAN_TICKET!.split("/")[1];
   for (const c of (JSON.parse(JSON.stringify(step.calls ?? []).replaceAll("{ticket}", own)) as NonNullable<Step["calls"]>)) {
+    if (c.waitFile) while (!existsSync(c.waitFile)) await Bun.sleep(25);
     const res = await fetch(`http://127.0.0.1:${process.env.CKANBAN_PORT}${c.path}`, {
       method: c.method,
       // Always a JSON body on writes, like the MCP tools (the board answers 415 without one).
