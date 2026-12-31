@@ -12,9 +12,10 @@ const { createRoot } = await import("react-dom/client");
 const { App } = await import("./App");
 const { FRAME_ATTR, IN_FRAME, inTicketFrame, leaveTicketFrame } = await import("./ticketFrame");
 const { notQuiet } = await import("./newVersion");
+const { draftKey, save } = await import("../lib/drafts");
 
 window.happyDOM.setInnerWidth(440);
-const get = (s: string) => document.querySelector<HTMLElement>(s);
+const get = <T extends HTMLElement = HTMLElement>(s: string) => document.querySelector<T>(s);
 const shown = () => get(".drawer-wrap .pw-title")?.textContent ?? null;
 type Say = { do: string; n: number; [k: string]: unknown };
 const said: Say[] = [];
@@ -209,4 +210,53 @@ test("Mark done shows its Undo on the page around it, and Undo still works with 
   outside[0].undo!();
   await wait(() => saves.length === 2);
   expect([saves[1][0], saves[1][1].status, shown()]).toEqual(["east/t_one", "review", "Rose boxes"]);
+});
+
+// Ask aside opens the side chat over the ticket, in the frame itself: the page around it must not take that for a closed
+// ticket, or the answer sits unseen behind its list.
+for (const [where, width] of [["the narrow column", 440], ["the whole window", 1300]] as const) test(`Ask aside in ${where}: the side chat takes the ticket's place, its answer goes in the ticket's box, and the ticket never counts as closed`, async () => {
+  const day = new Date().toISOString();
+  Object.assign(there.east[0], { status: "in_progress", running: true, sessionId: "s" });
+  const side = { id: "side1", title: "What is left?", face: "teammate:pip", side: { ticketId: "t_one", title: "Opening hours", at: day }, createdAt: day, updatedAt: day, started: true };
+  const others = globalThis.fetch;
+  globalThis.fetch = (async (path: string, init?: RequestInit) => {
+    const url = new URL(path, location.href);
+    const at = url.pathname;
+    if (at.endsWith("/chats") && init?.method === "POST") return Response.json(side, { status: 201 });
+    if (at.endsWith("/chats")) return Response.json({ chats: [side], next: null });
+    if (at.endsWith("/chats/side1/conversation")) return Response.json({ start: 0, entries: [{ uuid: "q", role: "user", kind: "text", text: "What is left?", at: day }, { uuid: "a", role: "assistant", kind: "text", text: "Two rows.", at: day }] });
+    if (at.endsWith("/conversation")) return Response.json({ start: 0, entries: [] });
+    if (at.endsWith("/teammates")) return Response.json({ coreAgent: "pip", coreRevision: 1, boardOverride: null, default: "pip", legacyOwners: [], jobs: [], teammates: [{ name: "pip", prompt: "", isDefault: true }], needsFirst: false });
+    if (at.endsWith("/floating-ais")) return Response.json({ ais: [{ id: "teammate:pip", teammate: "pip", name: "pip", floating: true }] });
+    return others(path, init);
+  }) as unknown as typeof fetch;
+  save(localStorage, draftKey("east", "t_one"), { typed: "What is left?" });
+  window.happyDOM.setInnerWidth(width);
+  try {
+    frame(true);
+    await start();
+    await wait(() => !!get(".ask-aside"));
+    const aside = async () => {
+      get(".ask-aside")!.click();
+      await wait(() => /Two rows\./.test(get(".qc")?.textContent ?? ""));
+      await settled(50);
+      expect([shown(), !!get(".ai-stack"), last("closed")]).toEqual([null, false, undefined]);
+    };
+    await aside();
+    [...document.querySelectorAll<HTMLButtonElement>(".qc button")].find((b) => b.textContent === "Add to ticket chat")!.click();
+    await wait(() => /> Two rows\./.test(get<HTMLTextAreaElement>(".drawer-wrap .composer textarea")?.value ?? ""));
+    expect([shown(), get(".qc"), last("closed")]).toEqual(["Opening hours", null, undefined]);
+    // Closed by the page around it while the side chat shows: another ticket then opens without the chat, and closes.
+    await aside();
+    tell({ do: "close", n: 1 });
+    await wait(() => last("closed")?.n === 1);
+    tell({ do: "open", n: 2, board: "east", id: "t_two" });
+    await wait(() => shown() === "Gift wrap");
+    await settled(50);
+    expect(get(".qc")).toBeNull();
+    tell({ do: "close", n: 3 });
+    await wait(() => last("closed")?.n === 3);
+  } finally {
+    window.happyDOM.setInnerWidth(440);
+  }
 });

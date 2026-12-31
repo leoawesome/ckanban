@@ -359,7 +359,7 @@ export function App() {
     const pick = `${revision}|${id}`;
     setAskPick(pick);
     try { localStorage.setItem(ASK_AI_KEY, pick); } catch {}
-    if (phoneRef.current) setPhoneChat({ slug, id });
+    if (phoneRef.current || framed) setPhoneChat({ slug, id });
   };
   const openAiChat = (aiId?: string, pick?: boolean) => {
     const id = aiId ?? askAi;
@@ -466,7 +466,7 @@ export function App() {
   const [autoTick, setAutoTick] = useState(0);
   const phoneRef = useRef(phone);
   phoneRef.current = phone;
-  // The page showing, on both layouts ("ask", the full-screen chat, only on phones).
+  // The page showing, on both layouts ("ask", the full-screen chat, only on phones and in the frame).
   const [phoneTab, setPhoneTab] = useState<PhoneTab>(() => (isInboxAddress() ? "inbox" : startsOnChat() ? "chat" : "board"));
   const [chatPlace, setChatPlace] = useState<ChatPlace>(() => chatRoute() ?? NO_PLACE);
   // Started on the Inbox's or the Chat page's own address (a bookmark, an old link): the board goes under it, before the
@@ -568,7 +568,7 @@ export function App() {
     if (!phone) {
       setMenuOpen(false);
       setPhoneSearch(false);
-      setPhoneTab(tab => tab === "ask" ? "board" : tab);
+      if (!framed) setPhoneTab(tab => tab === "ask" ? "board" : tab);
     }
   }, [phone]);
   const [phoneAccess, setPhoneAccess] = useState<boolean | "cloudflare">(false);
@@ -1221,8 +1221,11 @@ export function App() {
   // A tapped alert opens over the board, so the search closes first (its words stay): its Back step would do nothing
   // after the alert's. Under an open ticket or message it stays, for the Back that returns to the results.
   useAlertShuts(() => setPhoneSearch(false), phoneSearch && !openId && !msgRoute);
+  /** A chat with a teammate fills the page: on a phone, and in the frame beside the Chat page, which has no floating window
+   *  and goes from a phone's width to the whole window and back. */
+  const chatFills = phone || framed;
   const phoneAi = phoneChat && phoneChat.slug === slug ? phoneChat.id : askAi;
-  const replyDots = useReplyDots(slug, phone ? (phoneTab === "ask" ? phoneAi : null) : aiOpen);
+  const replyDots = useReplyDots(slug, chatFills ? (phoneTab === "ask" ? phoneAi : null) : aiOpen);
   useEffect(() => {
     const visible = () => { if (document.visibilityState === "visible") void loadAvatars(true); };
     document.addEventListener("visibilitychange", visible);
@@ -1236,7 +1239,7 @@ export function App() {
   if (open) seenOpen.current = hashFor(slug, open.id);
   const wentAway = framed && ticketsLoaded && !open && !!openId && seenOpen.current === hashFor(slug, openId);
   const nested = useTicketFrame(framed, { board: slug, id: openId, title: open?.title ?? null, covered: paged, dirty: ticketDirty,
-    leave: ticketDiscard.leave, drop: () => dropTicketEdit.current?.(), onAnswer: setWriteIn });
+    leave: ticketDiscard.leave, drop: () => dropTicketEdit.current?.(), uncover: () => { cameFrom.current = null; setPhoneTab("board"); }, onAnswer: setWriteIn });
   // The floating panel (computers) sits just left of the open ticket panel, whose width the drawer reports.
   const windowWidth = useWindowWidth();
   const [ticketWidth, setTicketWidth] = useState(0);
@@ -1626,7 +1629,8 @@ export function App() {
     if (here && !isRoutine(page)) over ? afterBackSteps(go) : go();
     else leavePage.current(() => (over ? afterBackSteps(go) : go()));
   };
-  // Ask aside: the side chat opens in the floating window, or full screen on a phone, where Back returns to the ticket.
+  // Ask aside: the side chat opens in the floating window, or in the ticket's place (`chatFills`), where Back returns to
+  // the ticket.
   const [sideChat, setSideChat] = useState(0);
   const sideActions = useRef({ open: (_c: QuickChat) => {}, add: (_id: string, _text: string) => {} });
   sideActions.current = {
@@ -1636,17 +1640,17 @@ export function App() {
       const show = () => {
         // Also when that teammate's window is open already, on another chat.
         setSideChat((n) => n + 1);
-        if (phone) setPhoneChat({ slug, id: chat.face });
+        if (chatFills) setPhoneChat({ slug, id: chat.face });
         else setAiOpen(chat.face);
       };
-      if (phone) openPage("ask", show);
+      if (chatFills) openPage("ask", show);
       else show();
     },
     add: (id, text) => {
       if (!slug) return;
-      if (!phone) setAiOpen(null);
+      if (!chatFills) setAiOpen(null);
       quoteIntoTicket(slug, id, text);
-      if (phone && cameFrom.current?.over === hashFor(slug, id)) history.back();
+      if (chatFills && cameFrom.current?.over === hashFor(slug, id)) history.back();
       else openTicket(id);
     },
   };
@@ -1924,7 +1928,7 @@ export function App() {
     <PageTakesBack.Provider value={paged}>
     <KnownTags.Provider value={knownTags}>
     {/* A phone's message page draws its own header (‹ Inbox), so the board's top bar steps aside. */}
-    <div ref={appRef} className={`app${phone && msgRoute ? " msg-route" : ""}${phone && phoneTab === "ask" && !msgRoute ? " ask-route" : ""}${phone && phoneTab === "chat" && !msgRoute && !routine ? " chat-route" : ""}`}
+    <div ref={appRef} className={`app${phone && msgRoute ? " msg-route" : ""}${chatFills && phoneTab === "ask" && !msgRoute ? " ask-route" : ""}${phone && phoneTab === "chat" && !msgRoute && !routine ? " chat-route" : ""}`}
       style={{ "--right-cover": `${rightCover}px`, "--page-cover": `${panelOpen ? pageCover(rightCover, windowWidth) : 0}px` } as CSSProperties}>
       {discard.dialog}
       {ticketDiscard.dialog}
@@ -2158,7 +2162,7 @@ export function App() {
       )}
       </>}
       {/* Keep the routine mounted behind phone chat so Back restores its selection and scroll. */}
-      {phone && phoneTab === "ask" && !msgRoute && profile && (
+      {chatFills && phoneTab === "ask" && !msgRoute && profile && (
         !phoneAi || !availableChats?.some(a => a.id === phoneAi) ? (
           <button className="btn" onClick={() => setChooseChat(true)}>Choose a teammate</button>
         ) : (

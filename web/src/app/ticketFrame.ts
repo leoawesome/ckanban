@@ -256,6 +256,9 @@ function startAt(hash: string) {
   arrive(() => { entries = [next]; at = 0; }, next);
 }
 
+/** An address without a ticket for this long: the ticket was closed. */
+const AWAY_MS = 50;
+
 /** Closes the ticket: back to the one it was opened from, else none is left and the outer page shows its list. */
 export function closeFramedTicket(board: string | null) {
   setTimeout(() => {
@@ -268,14 +271,15 @@ export function closeFramedTicket(board: string | null) {
 /**
  * In the frame: does what the outer page asks and tells it what shows.
  * `covered`: a page over the ticket (the side chat) took its address for a while; that isn't closing.
+ * `uncover`: closes that page, when the page around the frame opens or closes a ticket.
  * `leave`: asks about unsaved edits first; `drop`: forgets them. Returns whether Back leads to another ticket.
  */
-export function useTicketFrame(on: boolean, { board, id, title, covered, dirty, leave, drop, onAnswer }: {
+export function useTicketFrame(on: boolean, { board, id, title, covered, dirty, leave, drop, uncover, onAnswer }: {
   board: string | null; id: string | null; title: string | null; covered: boolean; dirty: boolean;
-  leave: (fn: () => void, stays?: () => void) => void; drop: () => void; onAnswer: (id: string) => void;
+  leave: (fn: () => void, stays?: () => void) => void; drop: () => void; uncover: () => void; onAnswer: (id: string) => void;
 }): boolean {
-  const now = useRef({ board, id, title, dirty, leave, drop, onAnswer });
-  now.current = { board, id, title, dirty, leave, drop, onAnswer };
+  const now = useRef({ board, id, title, dirty, leave, drop, uncover, onAnswer });
+  now.current = { board, id, title, dirty, leave, drop, uncover, onAnswer };
   const first = useRef(true);
   const tell = useRef(() => {
     const { board, id, title } = now.current;
@@ -283,7 +287,14 @@ export function useTicketFrame(on: boolean, { board, id, title, covered, dirty, 
     first.current = false;
     sayOut(board && id ? { do: "shows", board, id, title, ...start } : { do: "closed", ...start });
   }).current;
-  useEffect(() => { if (on && (id || !covered)) tell(); }, [on, board, id, title, covered]);
+  useEffect(() => {
+    if (!on || (!id && covered)) return;
+    if (id) return tell();
+    // The side chat takes the ticket's address a moment before it shows, and gives it back a moment after it is gone:
+    // only a ticket that is still away then was closed.
+    const timer = setTimeout(tell, AWAY_MS);
+    return () => clearTimeout(timer);
+  }, [on, board, id, title, covered]);
   useEffect(() => { if (on) sayOut({ do: "dirty", dirty }); }, [on, dirty]);
   useEffect(() => {
     if (!on) return;
@@ -297,13 +308,17 @@ export function useTicketFrame(on: boolean, { board, id, title, covered, dirty, 
         if (say.answer) now.current.onAnswer(say.id);
         return tell();
       }
-      if (say.do === "close" && !id) return tell();
+      if (say.do === "close" && !id) {
+        now.current.uncover();
+        return tell();
+      }
       // It stays for now, and the question shows: the outer page keeps this ticket too.
       if (dirty) tell();
       leave(() => {
         if (dirty) drop();
         afterBackSteps(() => {
           startAt(say.do === "open" ? hashFor(say.board, say.id) : hashFor(now.current.board));
+          now.current.uncover();
           if (say.do === "open" && say.answer) now.current.onAnswer(say.id);
         });
       }, () => sayOut({ do: "stays" }));
