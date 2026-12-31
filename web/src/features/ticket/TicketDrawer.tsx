@@ -21,8 +21,6 @@ import { afterBackSteps, useBackEntry } from "../../app/backEntry";
 import { PANEL_LEAVE_MS, reducedMotion } from "../../lib/motion";
 import { Elapsed, finishBadge, huddleBadge, outcomeBadge, quietActivity, useFinishMark } from "../board/Card";
 import { cardNote, featureBusy, waitsForHuddle } from "../board/cardState";
-import { timeBar, timeText } from "../board/finishTime";
-import { TimeBar, TimeWords } from "../board/TimeBar";
 import { useNow } from "../../hooks/useNow";
 import { usePanelError } from "./usePanelError";
 import { clickAfterDone, doneClick } from "../../hooks/useSafeClear";
@@ -39,7 +37,7 @@ import { useStop } from "../chat/useStop";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { DeleteTicketDialog } from "./DeleteTicketDialog";
 import { DescriptionEditor, useDescriptionCommands } from "./DescriptionEditor";
-import { CheckIcon, ChevronDownIcon, ChevronLeftIcon, ChevronRightIcon, CloseIcon, ExternalIcon, LinkIcon, PinIcon, SparkIcon } from "../../components/icons";
+import { CheckIcon, ChevronDownIcon, ChevronLeftIcon, ChevronRightIcon, CloseIcon, ExternalIcon, LinkIcon, MaximizeIcon, PinIcon, RestoreIcon, SparkIcon } from "../../components/icons";
 import { useImagePaste } from "../../lib/imagePaste";
 import { isTouch } from "../../lib/enterSends";
 import { useFocusTrap, useLayer } from "../../lib/layers";
@@ -58,7 +56,7 @@ import { PrBox } from "./PrBox";
 import { FixChecksBanner } from "./FixChecks";
 import { PrList } from "./PrList";
 import { MoveBoardDialog, type MoveTo } from "./MoveBoardDialog";
-import { phoneStatus, phoneStatusRow, restText, tasksUnderWay, turnReason, turnStep } from "./phoneStatus";
+import { phoneStatus, restText, tasksUnderWay, turnReason, turnStep } from "./phoneStatus";
 import { DeskName, UNNAMED } from "./DeskName";
 import { DeskFace, EmptySeat } from "../desk/DeskFace";
 import { deskMate } from "../desk/desk";
@@ -93,7 +91,7 @@ import { FileLinksProvider, type OpenFile } from "../files/FileViewer";
 import { TicketWorkDetails } from "./TicketWorkDetails";
 import { TicketSheet, TicketExtras } from "./TicketSheet";
 import { WaitBanner, useGoalOnScreen, WhereWeAre, OldChatNote } from "./DrawerParts";
-import { frameEscape, inTicketFrame } from "../../app/ticketFrame";
+import { frameBack, frameEscape, frameFull, inTicketFrame, useFrameHead } from "../../app/ticketFrame";
 import { useWindowWidth } from "../../hooks/usePanels";
 import { asideFits, LINK_CHIPS, windowRoom, besideRoom, CHANGES_WIDTH, CHAT_ROOM, clampWidth, useSidebarWidth, usePanelWidth } from "./drawerLayout";
 import { namedStep } from "./toolTickets";
@@ -106,7 +104,7 @@ import { useDrawerTabs } from "./useDrawerTabs";
 import { timeAgo } from "../../lib/time";
 
 /** Ticket view: details on the left, the chat with Claude filling the right side. */
-export function TicketDrawer({ profile, ticket, tickets, familyHere = true, onOpenTicket, onClose: closeNow, backLabel, nav, slideIn = true, beside = null, aside = null, tabRequest, huddleSeed, onOpenTeam, jobs, onOpenJobs, moveTo, onPin, onTrack, onMove, onWidth, onDirty, top, onWrite, onOpenShared }: {
+export function TicketDrawer({ profile, ticket, tickets, familyHere = true, onOpenTicket, onClose: closeNow, backLabel, nested = false, nav, slideIn = true, beside = null, aside = null, tabRequest, huddleSeed, onOpenTeam, jobs, onOpenJobs, moveTo, onPin, onTrack, onMove, onWidth, onDirty, top, onWrite, onOpenShared }: {
   profile: Profile;
   ticket: Ticket;
   /** The board's tickets, for the planner/child links. */
@@ -118,6 +116,8 @@ export function TicketDrawer({ profile, ticket, tickets, familyHere = true, onOp
   onOpenShared: (board: string, id: string) => void;
   onClose: () => void;
   backLabel?: string;
+  /** In the frame beside the chat: it was opened from another ticket, and ‹ leads back to that. */
+  nested?: boolean;
   /** The other boards, and the move of this ticket to one (true when it moved): "Move to board" in the ticket menu. */
   moveTo?: MoveTo;
   /** The previous/next visible ticket in board order (null at the ends or when this one isn't on the board view). */
@@ -447,12 +447,26 @@ export function TicketDrawer({ profile, ticket, tickets, familyHere = true, onOp
   const headerRequest = need?.found === null && (!att || att.kind === "review")
     ? { kind: "questions", label: "Needs your answer" } : att;
   const ps = phoneStatus(ticket, finish, headerRequest, activeTasks);
-  // When it is probably finished: the header's bottom edge and the words beside its status. What needs the user wins.
-  useNow(!!(rests || ticket.finishTime?.by || ticket.familyCard?.finish || ticket.familyCard?.finishAll));
-  const timed = timeBar(ticket, Date.now(), resume || !!finish || !!questionLink || (!!headerRequest && headerRequest.kind !== "review"));
+  useNow(!!rests);
   const bodyRef = useRef<HTMLDivElement>(null);
   const side = useSidebarWidth(bodyRef);
   const headerTitle = useRef<HTMLButtonElement>(null);
+  const toggleDetails = () => {
+    // The keyboard stays on what was pressed, so the next press closes them; a kept draft takes it.
+    if (!detailsShown && editing) requestAnimationFrame(() => bodyInput.current?.focus());
+    setDetailsOpen((v) => !v);
+  };
+  // Beside the Chat page's chat, also over the whole window: the header has that page's ‹ and full screen.
+  const framed = inTicketFrame();
+  const around = useFrameHead();
+  // Another width draws another header: the keyboard stays on the button that was pressed.
+  const fullButton = useRef<HTMLButtonElement>(null);
+  const fullPressed = useRef(false);
+  useEffect(() => {
+    if (!fullPressed.current) return;
+    fullPressed.current = false;
+    fullButton.current?.focus();
+  }, [around?.full, phone]);
   const [showDetails, setShowDetails] = useState(false);
   const [briefOpen, setBriefOpen] = useState(false);
   useEffect(() => { setShowDetails(false); setBriefOpen(false); }, [ticket.id]);
@@ -815,8 +829,9 @@ export function TicketDrawer({ profile, ticket, tickets, familyHere = true, onOp
   const seated = ticket.desk?.state !== "empty" && !!settings.who;
   const modelLink = seated && (
     <button type="button" className={`ts-row model-link${phone ? "" : " model-row"}`} aria-haspopup="dialog"
-      aria-label={`Model: ${settings.known ? settings.effective.text : "loading"}`} title={phone ? undefined : "Change the teammate, model or effort"} onClick={() => setDeskPanel("switch")}>
-      {!phone && <span>Model</span>}
+      aria-label={`${framed && !phone ? `${claude}, model` : "Model"}: ${settings.known ? settings.effective.text : "loading"}`} title={phone ? undefined : "Change the teammate, model or effort"} onClick={() => setDeskPanel("switch")}>
+      {/* Over the whole window the header doesn't name the teammate. */}
+      {!phone && <span>{framed ? teammate : "Model"}</span>}
       <span className="ts-row-value">{settings.known && settings.effective.text}<ChevronRightIcon size={12} aria-hidden /></span>
     </button>
   );
@@ -1059,25 +1074,41 @@ export function TicketDrawer({ profile, ticket, tickets, familyHere = true, onOp
   const face = !settings.who ? <EmptySeat size={28} /> : <DeskFace mate={{ ...deskMate(settings.who, { ai: ai.id, saved: settings.saved }), handle: sits, gone: names.deleted?.(settings.who) !== undefined }} size={28} ai={false}
                 state={deskView(ticket, ai.id, { phone, now: Date.now(), need: need?.found === null ? need : null, found: need?.found }).state} />;
   const who = <span className="ticket-teammate">{teammate}</span>;
-  // Phones: the title on up to two lines, then only the status words (dot, words, run time or the question link), left
-  // out while the ticket's own run replies (the chat shows that); the teammate is in the details sheet the title opens.
-  const phoneDot = <span className={`pw-dot${ps.icon ? " mark" : ""}`} aria-hidden>{ps.icon}</span>;
-  const phoneWho = (
-    <div className={`phone-who tone-${questionLink ? "warn" : ps.tone}`}>
-      {profile.ofTeammate && <span className="head-board">{profile.name}</span>}
-      <button ref={headerTitle} type="button" className="ticket-title" onClick={() => setSheet("open")} aria-haspopup="dialog"
-        aria-label={`Ticket details: ${title || ticket.title}`}><b className="pw-title">{title || ticket.title}</b></button>
-      {phoneStatusRow(ps, !!questionLink, !!timed) && <span className="pw-status">
-        {questionLink ? <>{phoneDot}{questionLink}</> : (
-          <button type="button" className="pw-details" onClick={() => setSheet("open")} aria-haspopup="dialog"
-            aria-label={`${resume ? activity : `${colLabel}, ${activity}`}${timed ? `, ${timeText(timed)}` : ""}. Ticket details`}>
-            {phoneDot}
-            <span className="pw-word" role={ps.count ? "status" : undefined}>{activity}{timed && ps.own && ticket.runStartedAt && <Elapsed since={ticket.runStartedAt} />}</span>
-            {timed ? <span className="pw-time"><TimeWords bar={timed} /></span> : null}
-          </button>
-        )}
-      </span>}
-    </div>
+  // A phone and the ticket beside the chat, also in full screen: one status in the top row, a dot (a spinner while it
+  // works) and words. A press opens the details, which have Change status, or goes to the open question.
+  const headStatus = (
+    <span className={`pw-status tone-${questionLabel ? "warn" : ps.tone}`}>
+      {questionLabel ? (
+        <button type="button" className="pw-details question-link" onClick={openQuestions} aria-label={questionLabel} title="Go to the question">
+          <span className="pw-dot" aria-hidden />
+          {/* "Answer 1 question", in a narrow drawer "1 question" (styles.css). */}
+          <span className="pw-word"><span className="pw-verb">Answer </span>{questionLabel.replace(/^Answer /, "")}</span>
+        </button>
+      ) : (
+        <button type="button" className="pw-details" onClick={phone ? () => setSheet("open") : toggleDetails} aria-haspopup={phone ? "dialog" : undefined} aria-expanded={phone ? undefined : detailsShown}
+          aria-label={`${resume ? activity : `${colLabel}, ${activity}`}. Ticket details`} title={`${activity}\nTicket details and Change status`}>
+          <span className={`pw-dot${ps.icon ? " mark" : ps.busy || ps.count ? " busy" : ""}`} aria-hidden>{ps.icon}</span>
+          <span className="pw-word" role={ps.count ? "status" : undefined}>{activity}</span>
+        </button>
+      )}
+    </span>
+  );
+  const chips = <>
+    <SameFilesChip ticket={ticket} onOpenTicket={onOpenTicket} />
+    <BigChangeChip slug={slug} ticket={ticket} onError={onError} />
+    {checkOn && <span className="head-check" title={`The board runs ${profile.doneCheck!.trim()} before this ticket can end as done. Skip it in the ⋯ menu.`}>Done check on</span>}
+  </>;
+  const jobChip = <TicketJobChip jobs={jobs} ticketId={ticket.id} onOpen={onOpenJobs} />;
+  // The outer page's bar has both buttons while it shows.
+  const inFrame = !!around && !around.bar;
+  const headBack = around ? inFrame && (
+    <button type="button" className="btn ghost head-back" onClick={nested ? onClose : frameBack} title={nested ? backLabel : undefined} aria-label={nested ? backLabel : undefined}>
+      <ChevronLeftIcon size={16} /> <span>{nested ? "Back" : around.back}</span>
+    </button>
+  ) : (phone || nested) && <button className="icon-btn phone-back" onClick={onClose} aria-label={backLabel ?? "Back to the board"}><ChevronLeftIcon size={20} /></button>;
+  const headFull = inFrame && !around!.only && (
+    <button ref={fullButton} type="button" className="icon-btn head-full" aria-label={around!.full ? "Back beside the chat" : "Full screen"} title={around!.full ? "Back beside the chat (Esc)" : "Full screen"}
+      onClick={() => { fullPressed.current = true; frameFull(!around!.full); }}>{around!.full ? <RestoreIcon size={16} /> : <MaximizeIcon size={16} />}</button>
   );
   // Review follows the result on both sizes. Phone prompts that still need action stay above the composer.
   // A person's message has its own buttons in the chat, so no prompt repeats them.
@@ -1112,7 +1143,7 @@ export function TicketDrawer({ profile, ticket, tickets, familyHere = true, onOp
   const { meeting } = strip, outputs = strip.outputs + links.length;
   const tabLabel: Record<DrawerTab, React.ReactNode> = {
     ticket: "Ticket",
-    chat: <>Chat{working && <span className="dot" role="img" aria-label={`${claude} is working`} />}</>,
+    chat: <>Chat{working && !phone && !framed && <span className="dot" role="img" aria-label={`${claude} is working`} />}</>,
     family: tally.total > 0 ? (
       <>Tasks<span className={`tab-count ${ticket.plan?.state === "stuck" ? "warn" : tally.done === tally.total ? "ok" : ""}`}
         title={`${tally.done} of ${tally.total} tasks done`}>{tally.done}/{tally.total}</span></>
@@ -1143,18 +1174,19 @@ export function TicketDrawer({ profile, ticket, tickets, familyHere = true, onOp
         <div className="drawer-resize" role="separator" aria-orientation="vertical" aria-label="Resize panel" tabIndex={0}
           title="Drag to resize · double-click to reset" {...handle} />
 
-        <header className="panel-head">
+        <header className={`panel-head${phone || framed ? " slim" : ""}`}>
           {/* The page's heading for screen readers (the visible title opens details). */}
           <h2 className="sr-only">{ticket.title}</h2>
-          {/* Row 1: the title (with its status line under it), then the buttons, which line up with the title's first line. */}
+          {/* Row 1, on a phone and beside the chat: ‹, the status, then ⋯ or full screen; the title has the row below. Else the
+              title (on a computer's board with its status line under it), then the buttons, on the title's first line. */}
           <div className="head-row1">
-            {phone && <button className="icon-btn phone-back" onClick={onClose} aria-label={backLabel ?? "Back to the board"}><ChevronLeftIcon size={20} /></button>}
+            {(phone || framed) && headBack}
             {!phone && boardHidden && (
               <button className="btn ghost small icon-label board-back" onClick={onClose} title="The window is too narrow for the board beside this ticket and the side panels: close the ticket to see the board">
                 <ChevronLeftIcon size={14} /> Board
               </button>
             )}
-            {phone && phoneWho}
+            {phone && <>{headStatus}<span className="head-gap" /></>}
             {/* Keep one line for the title and leave the status controls reachable in narrow panels. */}
             {!phone && (
               <div className="head-who">
@@ -1163,11 +1195,7 @@ export function TicketDrawer({ profile, ticket, tickets, familyHere = true, onOp
                 <div className="head-title-line">
                   <span className="title-toggle">
                     <button ref={headerTitle} type="button" className="ticket-title" title={`${title || ticket.title}\n${detailsShown ? "Hide" : "Show"} details (${MOD}\\)`} aria-expanded={detailsShown}
-                      aria-label={`Ticket details: ${title || ticket.title}`} onClick={() => {
-                        // The keyboard stays on the title, so the next press closes them; a kept draft takes it.
-                        if (!detailsShown && editing) requestAnimationFrame(() => bodyInput.current?.focus());
-                        setDetailsOpen((v) => !v);
-                      }}><b className="pw-title">{title || ticket.title}</b></button>
+                      aria-label={`Ticket details: ${title || ticket.title}`} onClick={toggleDetails}><b className="pw-title">{title || ticket.title}</b></button>
                     <KeyHint keys="⌘\" />
                   </span>
                   {pinned && canPin && (
@@ -1179,7 +1207,7 @@ export function TicketDrawer({ profile, ticket, tickets, familyHere = true, onOp
                     {titleSave === "saved" && <span className="saved small"><CheckIcon size={12} /> Saved</span>}
                   </span>
                 </div>
-                <div className="head-status">
+                {framed ? <>{headStatus}{chips}</> : <div className="head-status">
                   <span className="ticket-face">{face}{who}</span>
                   {questionLink && <>· {questionLink}</>}
                   {!questionLink && ps.count && <span className="ticket-activity" role="status">· {activity}</span>}
@@ -1188,19 +1216,27 @@ export function TicketDrawer({ profile, ticket, tickets, familyHere = true, onOp
                   {(phone || !detailsOpen || editing) && <StatusPill disabled={!!underway} ticket={ticket} paused={resume} onPick={setStatus} />}
                   {finish ? finishBadge(finish) : stateText}
                   {!ps.count && !resume && !finish && !rests && !headerRequest && !restsHere && !featureBusy(ticket) && !endedWell && (ticket.huddleBusy ? huddleBadge(ticket) : outcomeBadge(ticket, false))}
-                  {timed && <TimeWords bar={timed} />}
-                  <SameFilesChip ticket={ticket} onOpenTicket={onOpenTicket} />
-                  {!phone && <BigChangeChip slug={slug} ticket={ticket} onError={onError} />}
-                  {checkOn && <span className="head-check" title={`The board runs ${profile.doneCheck!.trim()} before this ticket can end as done. Skip it in the ⋯ menu.`}>Done check on</span>}
-                </div>
+                  {chips}
+                </div>}
               </div>
             )}
-            <TicketJobChip jobs={jobs} ticketId={ticket.id} onOpen={onOpenJobs} />
-            {!phone && <ShareButton slug={slug} ticket={ticket} ai={claude} />}
-            {menu}
+            {phone && framed ? headFull : <>
+              {jobChip}
+              {!phone && <ShareButton slug={slug} ticket={ticket} ai={claude} />}
+              {menu}
+              {!phone && (framed ? headFull : <button className="icon-btn head-close" onClick={onClose} aria-label="Close" title="Close (Esc)"><CloseIcon /><KeyHint keys="Esc" /></button>)}
+            </>}
             {dialog}
-            {!phone && <button className="icon-btn head-close" onClick={onClose} aria-label="Close" title="Close (Esc)"><CloseIcon /><KeyHint keys="Esc" /></button>}
           </div>
+          {phone && <div className="head-row1 head-name">
+            {/* The title on up to two lines; it opens the details sheet, which also has the teammate and the model. */}
+            <div className="phone-who">
+              {profile.ofTeammate && <span className="head-board">{profile.name}</span>}
+              <button ref={headerTitle} type="button" className="ticket-title" onClick={() => setSheet("open")} aria-haspopup="dialog"
+                aria-label={`Ticket details: ${title || ticket.title}`}><b className="pw-title">{title || ticket.title}</b></button>
+            </div>
+            {framed && <>{jobChip}{menu}</>}
+          </div>}
           {/* Phones: the "Same files" warning gets its own slim line under the title (desktop: in the status line). */}
           {phone && (sameFilesOthers(ticket).length > 0 || !!bigChangeOf(ticket)) && (
             <div className="head-same-files">
@@ -1213,7 +1249,6 @@ export function TicketDrawer({ profile, ticket, tickets, familyHere = true, onOp
             {resume && <button className="btn primary" disabled={pending || stopping}
               title={`Resume (${MOD}⇧Enter)`} onClick={changeRun}>Resume</button>}
           </div>
-          {timed && <TimeBar bar={timed} head />}
         </header>
 
         <TicketDesk key={`${slug}/${ticket.id}`} slug={slug} profile={profile} ticket={ticket} huddle={huddle} result={meetingResult} need={need} hideFormPrompt={!!questionLabel || !!formClosed} failureShown={failed && tab === "chat"} goalLabel={goalLabel === REPLY ? "Answer" : goalLabel} onGoal={goTo}

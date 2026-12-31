@@ -163,13 +163,29 @@ test("a link opens a ticket in the same place, Back returns to the one before, t
   frame(true);
   await start();
   await wait(() => shown() === "Opening hours");
-  expect(document.documentElement.hasAttribute("data-nested")).toBe(false);
+  // Its header has no ‹ until the page around it says where that leads.
+  expect(get(".head-back")).toBeNull();
+  expect(last("head")).toBeUndefined();
+  tell({ do: "around", back: "All tickets", full: false, only: false, bar: false });
+  await wait(() => last("head")?.on);
+  expect([get(".head-back")!.textContent!.trim(), get(".head-full")!.getAttribute("aria-label")]).toEqual(["All tickets", "Full screen"]);
+  get(".head-back")!.click();
+  get(".head-full")!.click();
+  expect([!!last("back"), !!last("full"), shown()]).toEqual([true, true, "Opening hours"]);
+  tell({ do: "around", back: "Chat", full: true, only: true, bar: false });
+  await wait(() => get(".head-back")!.textContent!.trim() === "Chat");
+  expect(get(".head-full")).toBeNull();
+  tell({ do: "around", back: "Chat", full: true, only: false, bar: true });
+  await wait(() => !get(".head-back"));
+  tell({ do: "around", back: "All tickets", full: false, only: false, bar: false });
   const link = get(".panel")!.appendChild(document.createElement("a"));
   link.href = "#/west/t_one";
   link.click();
-  await wait(() => shown() === "Rose boxes" && document.documentElement.hasAttribute("data-nested"));
-  expect(get(".phone-back")!.getAttribute("aria-label")).toBe("Back to the ticket before");
-  get(".phone-back")!.click();
+  await wait(() => shown() === "Rose boxes" && get(".head-back")?.textContent!.trim() === "Back");
+  expect(get(".head-back")!.getAttribute("aria-label")).toBe("Back to the ticket before");
+  // One ticket's header after another's: the bar around it never came back.
+  expect(said.filter((s) => s.do === "head").map((s) => s.on)).toEqual([true]);
+  get(".head-back")!.click();
   await wait(() => shown() === "Opening hours");
   expect(last("closed")).toBeUndefined();
   document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));

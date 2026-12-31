@@ -3,7 +3,7 @@
 //
 // The mode comes from the element around the page: `window.frameElement` is null when a page of another site frames this
 // one, so a stranger can't switch it on, and no address does it either.
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useSyncExternalStore } from "react";
 import { hashFor, parseHash } from "./hash";
 import { afterBackSteps } from "./backEntry";
 import { watchScrolling } from "../lib/scrollLine";
@@ -31,7 +31,19 @@ export type FrameGo = { page: "team"; request?: TeamRequest } | { page: "schedul
 /** To the frame. `n` counts the outer page's wishes, and the frame's answers repeat the last one it heard. */
 export type ToFrame = { do: "open"; n: number; board: string; id: string; /** Into its form or message box, as Answer does. */ answer?: boolean } | { do: "close"; n: number }
   /** Esc: Back was pressed while something lies over the ticket. */
-  | { do: "esc" };
+  | { do: "esc" }
+  | ({ do: "around" } & Around);
+/** How the ticket stands on the outer page, for the buttons in its header. */
+export interface Around {
+  /** Where its ‹ leads: the list's name, or "Chat" over the whole window. */
+  back: string;
+  /** Over the whole window. */
+  full: boolean;
+  /** There is no smaller place for it (a low window), so no button for one. */
+  only: boolean;
+  /** The outer page's own bar stands above the frame (over a file): the header leaves both buttons to it. */
+  bar: boolean;
+}
 /** From the frame. `first`: it has just loaded. */
 export type FromFrame = { n: number; first?: boolean } & (
   | { do: "shows"; board: string; id: string; title: string | null }
@@ -41,6 +53,11 @@ export type FromFrame = { n: number; first?: boolean } & (
   | { do: "dirty"; dirty: boolean }
   /** Esc, and nothing lies over the ticket: over the whole window it goes back beside the chat. */
   | { do: "small" }
+  /** The ticket's header is there, with ‹ and full screen: the outer page's bar goes. */
+  | { do: "head"; on: boolean }
+  /** ‹ in that header. */
+  | { do: "back" }
+  | { do: "full" }
   /** What lies over the ticket now: a file, or a window (a preview, a photo). Beside the chat both get the whole window. */
   | { do: "over"; what: FrameOver | null }
   /** ⌘K in the ticket: the outer page opens its search over everything, and full screen stays. */
@@ -100,6 +117,33 @@ export function frameEscape(): boolean {
   sayOut({ do: "small" });
   return true;
 }
+
+// ---- the ticket's header, which holds the outer page's two buttons ----
+
+let around: Around | null = null;
+const aroundHeard = new Set<() => void>();
+const setAround = (to: Around | null) => { around = to; aroundHeard.forEach((f) => f()); };
+const onAround = (f: () => void) => { aroundHeard.add(f); return () => void aroundHeard.delete(f); };
+let heads = 0;
+let headSaid = false;
+/** In the ticket's header: how the ticket stands on the outer page, and that this header now has its buttons. Null: not
+ *  beside the chat, or the outer page hasn't said yet (its own bar shows until then). */
+export function useFrameHead(): Around | null {
+  const now = useSyncExternalStore(onAround, () => around);
+  const on = !!now;
+  useEffect(() => {
+    if (!on) return;
+    // After this task: the header of the next ticket isn't a header that went.
+    const tell = () => queueMicrotask(() => { if (heads > 0 !== headSaid) sayOut({ do: "head", on: headSaid = heads > 0 }); });
+    heads++;
+    tell();
+    return () => { heads--; tell(); };
+  }, [on]);
+  return now;
+}
+export const frameBack = () => sayOut({ do: "back" });
+export const frameFull = (on: boolean) => sayOut({ do: on ? "full" : "small" });
+
 const overs: FrameOver[] = [];
 let overSaid: FrameOver | null = null;
 /** In the frame: while `on`, this lies over the ticket and gets the whole window. Outside a frame it does nothing. */
@@ -188,6 +232,8 @@ export function enterTicketFrame(): boolean {
   heardN = 0;
   overs.length = 0;
   overSaid = null;
+  setAround(null);
+  headSaid = false;
   entries = [{ state: null, url: location.href }];
   at = 0;
   const resolve = (url?: string | URL | null) => (url == null ? location.href : new URL(url, location.href).href);
@@ -220,6 +266,7 @@ export function leaveTicketFrame() {
   for (const k of Object.keys(PRIVATE)) delete (history as unknown as Record<string, unknown>)[k];
   document.documentElement.removeAttribute(IN_FRAME);
   showToastsOutside(null);
+  setAround(null);
   unwatch();
   window.removeEventListener("click", onLink);
 }
@@ -290,6 +337,7 @@ export function useTicketFrame(on: boolean, { board, id, title, dirty, leave, dr
       const say = heard<ToFrame>(e, window.parent);
       if (!say) return;
       if (say.do === "esc") return void document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+      if (say.do === "around") return setAround({ back: say.back, full: say.full, only: say.only, bar: say.bar });
       heardN = say.n;
       const { board, id, dirty, leave, drop } = now.current;
       if (say.do === "open" && say.board === board && say.id === id) {
@@ -311,7 +359,5 @@ export function useTicketFrame(on: boolean, { board, id, title, dirty, leave, dr
     return () => window.removeEventListener("message", onMessage);
   }, [on]);
   const nested = on && !!id && before() >= 0;
-  // The ticket's own ‹ shows only then: "‹ All tickets" stands above the frame (styles.css).
-  useEffect(() => { if (on) document.documentElement.toggleAttribute("data-nested", nested); }, [on, nested]);
   return nested;
 }

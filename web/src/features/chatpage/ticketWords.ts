@@ -79,14 +79,6 @@ export function rowWho(t: PageTicket, mates: readonly Mate[], here?: string): st
 export const asksElsewhere = (t: PageTicket, mates: readonly Mate[], here: string): Mate | null =>
   (t.state === "asks" && t.asksIn && t.asksIn !== here && mates.find((m) => m.bot === t.asksIn)) || null;
 
-/** Over the open ticket: its teammate, and the model that answers there. */
-export function openWho(t: PageTicket | undefined, mates: readonly Mate[]): { name: string; model: string | null } | null {
-  const m = t && mates.find((x) => x.bot === t.who);
-  // The teammate's default is the one of the chats' home board; a ticket's own board can have another.
-  const on = t?.runsOn ?? (m?.runsOn?.modelDefault ? { ...m.runsOn, model: null, modelLabel: null } : m?.runsOn);
-  return m ? { name: m.label, model: on ? modelWords(on) : null } : null;
-}
-
 /** What a usage limit means for it: "Paused until 5:05, goes on by itself", "Limit hit, over at 5:05". Null: no limit, or no time to add. */
 function restWords(t: PageTicket): string | null {
   if (!t.rests) return null;

@@ -872,11 +872,6 @@ body.show-hints .sortable-card:not(:focus) .key-hint.card-keys { display: none; 
 .time-bar::-moz-progress-bar { background: var(--time-fill); border-radius: var(--r-pill); }
 .time-words { font-variant-numeric: tabular-nums; }
 .time-words b { font-weight: 600; color: var(--text); white-space: nowrap; }
-/* The same bar as the bottom edge of the open ticket's header, over its line: it takes no room. */
-.panel-head:has(> .head-time) { position: relative; }
-.head-time { position: absolute; left: 0; right: 0; bottom: -1px; margin: 0; border-radius: 0; }
-.head-time::-webkit-progress-value { border-radius: 0 var(--r-pill) var(--r-pill) 0; }
-.head-time::-moz-progress-bar { border-radius: 0 var(--r-pill) var(--r-pill) 0; }
 .card-state { min-width: 0; overflow-wrap: anywhere; }
 .card-state.card-working { color: var(--info); font-weight: 600; }
 .card-state.warn, .card.is-quiet .card-state.card-working { color: var(--warn); font-weight: 600; }
@@ -2380,8 +2375,6 @@ p.waiting-jobs-note { margin: 0; font-size: var(--fs-sm); }
 .head-state.tone-warn { color: var(--warn); font-weight: 600; }
 .head-state.tone-err { color: var(--err); font-weight: 600; }
 .head-status { overflow-x: auto; }
-/* A finish time is never cut off: in a narrow panel it goes on a second line. */
-.head-status:has(.time-words) { flex-wrap: wrap; row-gap: 0; overflow-x: visible; }
 /* The tag editor at the top of Ticket details: under the title (desktop) or the teammate line (phone sheet), above Change status. */
 .details-tags-top { margin: var(--sp-3) 0; }
 .details-tags-top .tag-editor, .ts-tags .tag-editor { min-width: 0; }
@@ -2411,6 +2404,64 @@ p.waiting-jobs-note { margin: 0; font-size: var(--fs-sm); }
 .head-row2 .tabs .tab-count.warn { color: var(--warn); }
 .head-row2 .tabs .for-you-pill { margin-left: 0; }
 .head-row2 .tabs .dot { margin-left: 0; vertical-align: 0; }
+/* The slim header (mockup a-status-on-top): a phone, and the ticket beside the chat, also over the whole window. ‹, the
+   status and the last button in one row, then the title, then the tabs as words from the left. --head-tap is what a
+   press gets: 36px with a mouse, --tap on touch. */
+.panel-head.slim, .chatp-bar { --head-tap: 36px; }
+@media (pointer: coarse) { .panel-head.slim, .chatp-bar { --head-tap: var(--tap); } }
+.panel-head.slim { padding: calc(var(--sp-3) + var(--safe-top)) 0 0; }
+.slim .head-row1 { gap: var(--sp-1); min-height: var(--head-tap); align-items: center; padding: 0 max(var(--sp-3), env(safe-area-inset-right)) 0 max(var(--sp-3), env(safe-area-inset-left)); }
+.slim .head-row1.head-name { align-items: flex-start; padding-left: max(var(--sp-5), env(safe-area-inset-left)); }
+.slim .head-gap { flex: 1; }
+.slim .head-row1 > .icon-btn, .slim .head-row1 .ticket-menu-wrap > .icon-btn, .chatp-bar .icon-btn { width: var(--head-tap); height: var(--head-tap); }
+.btn.head-back { display: inline-flex; align-items: center; gap: var(--sp-2h); flex: 0 3 auto; min-width: 72px; min-height: var(--head-tap); padding: 0 var(--sp-3); font-weight: 600; }
+.head-back > svg { flex: none; }
+.head-back > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pw-status { --pw-c: var(--muted); display: flex; flex: 0 1 auto; min-width: 0; font-size: var(--fs-sm); line-height: 1.3; }
+.pw-status.tone-ok { --pw-c: var(--ok); }
+.pw-status.tone-warn { --pw-c: var(--warn); }
+.pw-status.tone-err { --pw-c: var(--err); }
+.pw-status.tone-info { --pw-c: var(--info); }
+.pw-details {
+  display: flex; align-items: center; gap: var(--sp-2h); min-width: 0; min-height: var(--head-tap, var(--tap)); padding: 0 var(--sp-3);
+  border: 0; border-radius: var(--r-sm); background: none; color: var(--pw-c); font: inherit; font-weight: 500; text-decoration: none; cursor: pointer;
+}
+.pw-details.question-link { font-weight: 600; }
+.question-link > .pw-word { text-decoration: underline; text-underline-offset: 3px; }
+@media (hover: hover) { .pw-details:hover, .phone-who > .ticket-title:hover { background: var(--surface-2); } }
+.pw-details:active, .phone-who > .ticket-title:active { background: var(--border); }
+.slim .head-row1 button:focus-visible, .pw-details:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.pw-word { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pw-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
+/* Reduced motion keeps the open ring: it still says that something works. */
+.pw-dot.busy { width: 12px; height: 12px; background: none; border: 2px solid currentColor; border-right-color: transparent; animation: spin 0.8s linear infinite; }
+.pw-dot.mark { width: auto; height: auto; background: none; font-weight: 700; animation: finish-pop var(--dur-slow) var(--ease-out); }
+@media (prefers-reduced-motion: reduce) { .pw-dot.busy, .pw-dot.mark { animation: none; } }
+@media (max-width: 340px) { :root[data-in-ticket-frame] .pw-verb { display: none; } }
+/* The title on up to two lines, then "…"; the whole of it is one press that opens the details sheet. */
+.head-row1 > .phone-who { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; }
+.phone-who > .ticket-title { display: block; min-height: var(--head-tap); margin-left: calc(-1 * var(--sp-3)); padding: var(--sp-2) var(--sp-3); border-radius: var(--r-sm); }
+.phone-who .pw-title {
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+  overflow-wrap: anywhere; font-size: var(--fs-lg); font-weight: 600; line-height: 1.3;
+}
+.slim .head-same-files { padding: var(--sp-2) var(--sp-5); }
+.slim .head-row2 { padding: 0 var(--sp-5); }
+.panel-head.slim .ticket-strip { flex: 1; align-self: flex-end; margin: 0 calc(-1 * var(--sp-3h)); }
+.slim .ticket-strip .tabs { gap: 0; padding: 0; }
+.slim .ticket-strip .tabs button { flex: none; min-height: var(--head-tap); padding: 0 var(--sp-3h); gap: var(--sp-2); }
+.slim .ticket-strip .tabs button.active::before { inset: auto var(--sp-3h) 0; }
+.slim .head-row2 .tabs .tab-count { padding: 0; background: none; font-weight: 500; }
+.slim .head-row2 > .btn { min-height: var(--head-tap); margin-bottom: var(--sp-3); padding-block: 0; }
+.slim .head-row1 button.badge.job-chip { min-height: var(--head-tap); }
+/* Over the whole window: all of it in one row, then the tabs. */
+.slim .head-row1 > .head-who { flex-direction: row; align-items: center; gap: var(--sp-2); }
+.slim .head-who > * { flex-shrink: 0; }
+.slim .head-who > .head-board { max-width: 160px; }
+.slim .head-who > .head-title-line { flex: 0 1 auto; }
+.slim .head-title-line > .title-toggle { margin-left: 0; }
+.slim .title-toggle > .ticket-title { min-height: var(--head-tap); font-size: var(--fs-lg); }
+.slim .title-toggle .pw-title { font-weight: 600; }
 /* The sidebar's main-ticket parts: "Where we are" first, the original brief folded, the old-chat note. */
 .where-we-are .section-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: var(--sp-2); }
 .where-we-are h4 { margin: 0; }
@@ -6021,42 +6072,9 @@ a.btn.pa-link { align-self: flex-start; color: var(--text); text-decoration: non
 
   /* ticket: full screen */
   .panel { border-left: 0; animation: none; }
-  .panel-head { padding: calc(var(--sp-3h) + var(--safe-top)) max(var(--sp-2), env(safe-area-inset-right)) var(--sp-3h) max(var(--sp-2), env(safe-area-inset-left)); }
-  .head-row1 { gap: var(--sp-1); min-height: 0; align-items: center; }
-  .head-row2 { padding-inline: var(--sp-2h); }
-  .ticket-strip { flex: 1; }
-  .ticket-strip .tabs button { flex: 1 0 auto; padding-inline: var(--sp-3); }
   .panel-head .save-state { display: none; }
   .panel-head .job-chip .job-chip-word { display: none; }
-  .panel-head .phone-back, .panel-head .more-btn { width: var(--tap); height: var(--tap); }
-  .panel-head button.badge.job-chip { min-height: var(--tap); padding: 0 var(--sp-3h); border-radius: var(--r-pill); font-size: var(--fs-sm); margin: 0; }
-  .head-row1 > .phone-who { flex: 1 1 auto; min-width: 0; }
-  .phone-who { display: flex; flex-direction: column; min-width: 0; }
-  .head-row1:has(.phone-who) { align-items: flex-start; }
-  .pw-details {
-    display: flex; align-items: center; gap: var(--sp-2h); min-width: 0; min-height: var(--tap);
-    padding: 0; border: 0; background: none; color: inherit; font: inherit; cursor: pointer;
-  }
   .pw-details .ticket-teammate { max-width: none; }
-  .pw-details:active, .phone-who > .ticket-title:active { background: var(--surface-2); }
-  /* Up to two lines, then "…"; the whole title stays one tap target that opens the details sheet. */
-  .phone-who > .ticket-title { display: block; }
-  .phone-who .pw-title {
-    display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
-    overflow-wrap: anywhere; font-size: var(--fs-lg); font-weight: 600; line-height: 1.3;
-  }
-  .pw-status { --pw-c: var(--muted); display: flex; align-items: center; gap: var(--sp-2h); min-width: 0; font-size: var(--fs-sm); line-height: 1.3; }
-  .pw-word { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--pw-c); font-weight: 500; }
-  /* A finish time beside the status word goes under it when both don't fit on one line. */
-  .pw-details:has(> .pw-time) { flex-wrap: wrap; align-content: center; row-gap: 0; }
-  .pw-time { text-align: left; color: var(--muted); }
-  .pw-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: currentColor; color: var(--pw-c); }
-  .pw-dot.busy { width: 10px; height: 10px; background: none; border: 2px solid currentColor; border-right-color: transparent; animation: spin 0.8s linear infinite; }
-  .pw-dot.mark { width: auto; height: auto; background: none; font-weight: 700; animation: finish-pop var(--dur-slow) var(--ease-out); }
-  .phone-who.tone-ok .pw-status { --pw-c: var(--ok); }
-  .phone-who.tone-warn .pw-status { --pw-c: var(--warn); }
-  .phone-who.tone-err .pw-status { --pw-c: var(--err); }
-  .phone-who.tone-info .pw-status { --pw-c: var(--info); }
   /* The title sheet's details (phones, TicketSheet.tsx): the details sidebar as one page that scrolls as a whole */
   .panel-ticket { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; }
   .panel-ticket .panel-details { flex: 1 0 auto; max-height: none; overflow: visible; border: 0; }
@@ -9893,8 +9911,6 @@ button.tp-ln:focus-visible { outline-offset: -2px; }
 .card-face { display: inline-flex; flex: none; }
 .question-link { border: 0; background: none; padding: 0; color: var(--warn); font: inherit; font-weight: 600; text-decoration: underline; cursor: pointer; }
 .head-status .question-link { min-height: 24px; }
-div.phone-who > .ticket-title, .pw-status .question-link { min-height: var(--tap); }
-.pw-status .question-link { flex: none; }
 .head-row1 .ticket-face { display: inline-flex; align-items: center; justify-content: center; flex: none; gap: var(--sp-2); }
 .head-row1 .ticket-face svg.av { width: var(--av); height: var(--av); }
 
@@ -11034,7 +11050,7 @@ button.tk-go:active { opacity: 0.75; }
 }
 .chatp-go:active, .chatp-line:active, .chatp-other-boards:active { opacity: 0.75; }
 /* The open ticket fills the column. */
-.chatp-side > .chatp-ticket { background: var(--surface); overflow: hidden; }
+.chatp-side > .chatp-ticket { position: relative; background: var(--surface); overflow: hidden; }
 /* Full screen: the same box and frame over the whole window, so nothing in the ticket loads again. */
 .chatp-side > .chatp-ticket[data-full] { position: fixed; inset: var(--share-bar) 0 0; z-index: var(--z-modal); }
 /* A preview or a photo has its own × and dims all of the window. */
@@ -11070,26 +11086,20 @@ button.tk-go:active { opacity: 0.75; }
 .chatp-alone .quick-row { justify-content: flex-end; margin: 0; }
 .chatp-alone .quick-row > button { min-height: 36px; }
 @media (max-width: 720px), (pointer: coarse) { .chatp-alone .quick-row > button { min-height: var(--tap); } }
-.chatp-bar { flex: none; display: flex; align-items: center; gap: var(--sp-2); min-height: 56px; padding: 0 var(--sp-3); border-bottom: 1px solid var(--border); }
-.chatp-bar .btn { flex: 0 1 auto; min-width: 0; min-height: var(--tap-desk); }
-.chatp-bar .btn > svg { flex: none; }
-.chatp-bar .btn > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.chatp-bar .icon-btn { flex: none; width: var(--tap-desk); height: var(--tap-desk); margin-left: auto; }
-.chatp-bar small { flex: 1; min-width: 0; text-align: right; font-size: var(--fs-xs); color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.chatp-bar small b { font-weight: 600; color: var(--text); }
+/* Until the ticket's own header is there it lies over the frame's top, where that header's first row comes, so nothing moves. */
+.chatp-bar { position: absolute; inset: 0 0 auto; z-index: 1; display: flex; align-items: center; justify-content: space-between; gap: var(--sp-2); padding: var(--sp-3) var(--sp-3) 0; background: var(--surface); }
+/* Over an open file it only has the button that makes the ticket small again, in a row of its own. */
+.chatp-bar.over-file { position: static; flex: none; justify-content: flex-end; padding-bottom: var(--sp-3); }
+.chatp-bar .icon-btn { flex: none; }
 .chatp-frame { position: relative; flex: 1; min-height: 0; }
 .chatp-frame iframe { display: block; width: 100%; height: 100%; border: 0; background: var(--surface); }
-.chatp-frame-wait { position: absolute; inset: 0; padding: var(--sp-5); background: var(--surface); }
-/* Inside that frame (app/ticketFrame.ts): the ticket fills it at once. "‹ All tickets" stands above the frame, so the
-   ticket's own ‹ shows only when it leads back to another ticket. */
+.chatp-frame-wait { position: absolute; inset: 0; padding: calc(var(--tap) + var(--sp-5)) var(--sp-5) var(--sp-5); background: var(--surface); }
+/* Inside that frame (app/ticketFrame.ts): the ticket fills it at once, with no edge to drag. */
 :root[data-in-ticket-frame] .drawer-wrap { animation: none; }
-:root[data-in-ticket-frame]:not([data-nested]) .panel-head .phone-back { display: none; }
-:root[data-in-ticket-frame]:not([data-nested]) .panel-head { padding-left: var(--sp-5); }
-/* On a computer's width (full screen) it has no edge to drag and no × of its own: the bar above the frame closes it. */
 :root[data-in-ticket-frame] .drawer-resize { display: none; }
-:root[data-in-ticket-frame]:not([data-nested]) .panel-head .head-close { display: none; }
 :root[data-in-ticket-frame] .drawer-wrap > .panel { border: 0; box-shadow: none; animation: none; }
-:root[data-in-ticket-frame] .app-col > .load-state { padding: var(--sp-5); }
+/* Without a ticket the outer page's bar lies over the top. */
+:root[data-in-ticket-frame] .app-col > :is(.load-state, .framed-gone) { padding: calc(var(--tap) + var(--sp-5)) var(--sp-5) var(--sp-5); }
 /* Phones: the tickets in the row over the chat, and the list as a sheet. */
 .chatp-line { flex: none; display: flex; align-items: center; min-height: var(--tap); padding: 0 var(--sp-4); border: 1px solid var(--border); border-radius: var(--r-pill); background: var(--surface); color: var(--text); font: inherit; font-size: var(--fs-sm); font-weight: 600; cursor: pointer; }
 .chatp-line:has(> .is-needs) { background: color-mix(in srgb, var(--warn) var(--tile-mix), var(--surface)); }

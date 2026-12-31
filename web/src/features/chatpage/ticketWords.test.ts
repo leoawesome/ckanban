@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import type { PageTicket } from "../../lib/api";
-import { askWords, checkWords, countGroups, groupOf, needsText, openWho, rowWho, worksOn } from "./ticketWords";
+import { askWords, checkWords, countGroups, groupOf, needsText, rowWho, worksOn } from "./ticketWords";
 
 const t = (state: PageTicket["state"], by: string | null = null) => ({ state, by }) as PageTicket;
 
@@ -64,8 +64,6 @@ test("a row names its teammate only when it isn't the main one, and a model only
   const mates = [{ bot: "p", label: "Pip", main: true, runsOn: on("opus", "Opus 5.6") }, { bot: "o", label: "Olive", main: false, runsOn: on(null, null, "Codex") }, { bot: "m", label: "Moss", main: false }];
   const by = (who: string | null, runsOn?: PageTicket["runsOn"]) => ({ ...t("asks"), who, runsOn });
   expect([by("p"), by("o"), by("p", on("sonnet", "Sonnet 5.6")), by("gone"), by(null)].map((x) => rowWho(x, mates))).toEqual([null, "Olive", "Pip on Sonnet 5.6", null, null]);
-  expect([by("p"), by("o"), by("p", on("sonnet", "Sonnet 5.6")), by("m"), by("gone"), undefined].map((x) => openWho(x, mates)))
-    .toEqual([{ name: "Pip", model: "Opus 5.6" }, { name: "Olive", model: "Codex default" }, { name: "Pip", model: "Sonnet 5.6" }, { name: "Moss", model: null }, null, null]);
 });
 
 test("a row leaves out the teammate whose chat it is, and names one who asks without a chat here", () => {
@@ -73,14 +71,6 @@ test("a row leaves out the teammate whose chat it is, and names one who asks wit
   expect(rowWho({ ...t("asks"), who: "o" }, mates, "o")).toBeNull();
   expect(rowWho({ ...t("asks"), who: "o" }, mates, "p")).toBe("Olive");
   expect(rowWho({ ...t("asks"), who: "gone", whoName: "Fern" }, mates, "p")).toBe("Fern");
-});
-
-test("over an open ticket a teammate's default model isn't named: the ticket's own board can have another", () => {
-  const on = { ai: "claude" as const, aiName: "Claude", model: "opus", modelLabel: "Claude Opus 5.6", effort: null };
-  const mates = [{ bot: "p", label: "Pip", main: true, runsOn: { ...on, modelDefault: true as const } }];
-  const elsewhere = { ...t("asks"), board: "flowers", who: "p" };
-  expect(openWho(elsewhere, mates)).toEqual({ name: "Pip", model: "Claude default" });
-  expect(openWho({ ...elsewhere, runsOn: { ...on, model: "sonnet", modelLabel: "Claude Sonnet 5.6" } }, mates)).toEqual({ name: "Pip", model: "Sonnet 5.6" });
 });
 
 test("a next check is said in the words of the card's badge", () => {

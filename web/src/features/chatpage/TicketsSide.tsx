@@ -1,4 +1,4 @@
-import { useContext, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import { useBackEntry } from "../../app/backEntry";
 import { FULL_ATTR, type FrameOver } from "../../app/ticketFrame";
 import { ChevronLeftIcon, MaximizeIcon, RestoreIcon } from "../../components/icons";
@@ -9,7 +9,6 @@ import type { ChatPlace } from "./place";
 import { TicketFrame, type FrameHandle } from "./TicketFrame";
 import { listTitle, startedElsewhere, type HomeView } from "./homeView";
 import { TicketList } from "./TicketList";
-import { MatesContext, openWho } from "./ticketWords";
 import { keyOf, type AllTickets } from "./useAllTickets";
 import type { TicketToOpen } from "./place";
 
@@ -43,7 +42,6 @@ export function TicketsSide({ all, view, ticket, asked, away, onOpen, onBack }: 
 }) {
   const side = useRef<HTMLElement>(null);
   const list = useRef<HTMLDivElement>(null);
-  const mates = useContext(MatesContext);
   const frame = useRef<FrameHandle | null>(null);
   /** The ticket opened with Answer; the frame puts the keyboard in its form. */
   const [answer, setAnswer] = useState<string | null>(null);
@@ -64,6 +62,8 @@ export function TicketsSide({ all, view, ticket, asked, away, onOpen, onBack }: 
   const lent = useRef(false);
   /** Opened in a low window: it has the whole window until it closes. Decided once, since a tablet's keyboard makes the window low too. */
   const [whole, setWhole] = useState(() => !!ticket && isLow());
+  /** The ticket's own header has ‹ and full screen. Until it is there, and when it never comes, the bar here has them. */
+  const [head, setHead] = useState(false);
   const small = () => { lent.current = false; setFull(false); };
   const onOver = (what: FrameOver | null) => {
     setOver(what);
@@ -137,9 +137,11 @@ export function TicketsSide({ all, view, ticket, asked, away, onOpen, onBack }: 
   useBackEntry(full && open, shrink, { keep: true });
   const box = useRef<HTMLDivElement>(null);
   useEffect(() => (big && box.current ? quietOutside(box.current) : undefined), [big]);
-  const shows = ticket ?? last.current;
-  const who = openWho(shows ? all.tickets?.find((t) => keyOf(t) === keyOf(shows)) : undefined, mates);
   const title = listTitle(view), under = startedElsewhere(all.tickets, view);
+  const back = () => { if (big && !whole) return small(); keys.current = true; leave(); };
+  // An open file covers the ticket's header and has its own way back on its line; the bar then only makes it small.
+  const overFile = big && over === "file";
+  const around = { back: big ? "Chat" : title, full: big, only: whole, bar: overFile };
   return (
     <aside className="chatp-side" aria-label={open ? "Ticket" : title} hidden={away} ref={side}>
       {/* Hidden, not taken away: the list keeps its scroll place and the frame its page. */}
@@ -152,14 +154,12 @@ export function TicketsSide({ all, view, ticket, asked, away, onOpen, onBack }: 
       </div>
       {framed && (ticket || last.current) && (
         <div className="chatp-ticket" data-off={!open || undefined} {...{ [FULL_ATTR]: big || undefined }} data-over={(big && over) || undefined} onKeyDown={onKeyDown} ref={box}>
-          <div className="chatp-bar">
-            {/* An open file has its own way back on its line. */}
-            {!(big && over) && <button type="button" className="btn ghost icon-label" onClick={() => { if (big && !whole) return small(); keys.current = true; leave(); }}><ChevronLeftIcon size={14} /> <span>{big ? "Chat" : title}</span></button>}
-            {who && <small>with <b>{who.name}</b>{who.model && ` · ${who.model}`}</small>}
+          {(!head || overFile) && <div className={`chatp-bar${overFile ? " over-file" : ""}`}>
+            {!(big && over) && <button type="button" className="btn ghost head-back" onClick={back}><ChevronLeftIcon size={16} /> <span>{around.back}</span></button>}
             {!whole && <button type="button" className="icon-btn" aria-label={big ? "Back beside the chat" : "Full screen"} title={big ? "Back beside the chat (Esc)" : "Full screen"}
               onClick={() => (big ? small() : setFull(true))}>{big ? <RestoreIcon size={16} /> : <MaximizeIcon size={16} />}</button>}
-          </div>
-          <TicketFrame ticket={ticket} answer={answer} handle={frame} onShows={onOpen} onClosed={onBack} onSmall={(going) => (whole && !going ? leave() : small())} onOver={onOver} />
+          </div>}
+          <TicketFrame ticket={ticket} answer={answer} around={around} handle={frame} onHead={setHead} onBack={back} onFull={() => setFull(true)} onShows={onOpen} onClosed={onBack} onSmall={(going) => (whole && !going ? leave() : small())} onOver={onOver} />
         </div>
       )}
     </aside>

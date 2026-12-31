@@ -2316,7 +2316,7 @@ export function App() {
       })()}
       {findLinksOpen && profile && <FindLinksDialog slug={profile.slug} tickets={tickets} onClose={() => setFindLinksOpen(false)} />}
       {open && profile && <TicketDrawer key={profile.slug + "/" + open.id} profile={profile} ticket={open} tickets={tickets} familyHere={familyHere(tickets, open.id, whole.current)} onOpenTicket={openTicket} onOpenShared={openShared} onClose={closeTicket} moveTo={moveTo}
-        backLabel={nested ? "Back to the ticket before" : history.state?.ckTicketFrom === "inbox" ? "Back to Inbox" : history.state?.ckTicketFrom === "message" ? "Back to message" : routineBackLabel}
+        nested={nested} backLabel={nested ? "Back to the ticket before" : history.state?.ckTicketFrom === "inbox" ? "Back to Inbox" : history.state?.ckTicketFrom === "message" ? "Back to message" : routineBackLabel}
         jobs={jobs} onOpenJobs={openSchedules}
         onWrite={writeIn === open.id ? () => setWriteIn(null) : undefined}
         nav={framed ? undefined : { prev: prevId, next: nextId, go: stepTicket, afterDone }} slideIn={!stepped.current && !framed}

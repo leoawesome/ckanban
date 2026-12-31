@@ -1,10 +1,9 @@
-// The time bar (design system, "Time bar"): on a working card in place of the step bar, and as the bottom edge of the
-// open ticket's header. It has no animation: it grows a little every 30 seconds.
+// The time bar (design system, "Time bar"): on a working card in place of the step bar. It has no animation: it grows a little every 30 seconds.
 import { timeText, type TimeBar as Bar } from "./finishTime";
 
 /** The bar alone. Screen readers hear the words shown beside it, not a percentage. */
-export function TimeBar({ bar, head = false }: { bar: Bar; head?: boolean }) {
-  return <progress className={`card-progress time-bar${bar.late ? " late" : ""}${head ? " head-time" : ""}`} value={bar.share} max={1}
+export function TimeBar({ bar }: { bar: Bar }) {
+  return <progress className={`card-progress time-bar${bar.late ? " late" : ""}`} value={bar.share} max={1}
     aria-label="Finish time" aria-valuetext={timeText(bar)} />;
 }
 

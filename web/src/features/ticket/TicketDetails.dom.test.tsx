@@ -401,13 +401,15 @@ test("phone: Escape in the title's edit box cancels the edit and keeps the sheet
   expect(writes).toEqual([]);
 });
 
-test("phone header: two-line title, no status row while its own run works; ⋯ is in the top bar; the sheet has only × above the title and the teammate's activity", async () => {
-  const running = { ...ticket, status: "in_progress", runStartedAt: new Date(Date.now() - 180_000).toISOString(), lastActivity: "Editing Chat.tsx" } as Ticket;
+test("phone header: ‹, a spinner with Running and ⋯ in one row, the title below; no finish time; the sheet has only × above the title and the teammate's activity", async () => {
+  const running = { ...ticket, status: "in_progress", runStartedAt: new Date(Date.now() - 180_000).toISOString(), lastActivity: "Editing Chat.tsx",
+    finishTime: { from: new Date(Date.now() - 180_000).toISOString(), by: new Date(Date.now() + 600_000).toISOString(), late: new Date(Date.now() + 900_000).toISOString(), guess: new Date(Date.now() + 999_000).toISOString() } } as unknown as Ticket;
   await mount(390, undefined, running);
   expect(find(".phone-who .ticket-face")).toBeNull();
   expect(find(".phone-who").textContent).not.toContain("@claude");
-  // The chat shows the run working, so the header has no status row under the title.
-  expect(find(".phone-who .pw-status")).toBeNull();
+  expect([find(".head-row1 .pw-word").textContent, !!find(".pw-dot.busy"), find(".head-name .pw-status")]).toEqual(["Running", true, null]);
+  // The status says it, so Chat has no dot; and nothing guesses when it is done.
+  expect([find("#ticket-tab-chat .dot"), find(".panel-head progress"), find(".time-words")]).toEqual([null, null, null]);
   expect([...document.querySelectorAll(".head-row1 > .icon-btn, .head-row1 .ticket-menu-wrap > button")].map((b) => b.getAttribute("aria-label"))).toEqual(["Back to the board", "Ticket actions"]);
   expect(find(".head-row1 .more-btn svg").getAttribute("width")).toBe("20");
   await click(".phone-who .ticket-title");
@@ -602,7 +604,7 @@ const reply: Ticket = { ...ticket, id: "reply", desk: { who: "claude", state: "n
 
 test("phone keeps ordinary replies in the header and the desk in details", async () => {
   await mount(390, undefined, reply);
-  expect(find(".phone-who").textContent).toContain("New reply");
+  expect(find(".pw-word").textContent).toBe("New reply");
   expect(document.querySelectorAll(".dk-strip")).toHaveLength(0);
   await click(".phone-who .ticket-title");
   expect(find(".ticket-sheet .dk-strip").textContent).toContain("@claude answered");

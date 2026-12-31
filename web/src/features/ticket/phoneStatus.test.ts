@@ -1,6 +1,6 @@
 // The phone ticket header's one status button (web/src/features/ticket/phoneStatus.ts): its label and colour.
 import { expect, test } from "bun:test";
-import { headerShowsTurn, phoneStatus, phoneStatusRow, tasksUnderWay, turnStep } from "./phoneStatus";
+import { headerShowsTurn, phoneStatus, tasksUnderWay, turnStep } from "./phoneStatus";
 
 const t = (o: Record<string, unknown> = {}) => ({ status: "backlog" as const, outcome: null, ...o }) as Parameters<typeof phoneStatus>[0];
 
@@ -127,22 +127,6 @@ test("a saved pause takes precedence over the Review column until work resumes",
   expect(phoneStatus({ ...paused, running: true }, null, null).label).toBe("Replying");
   expect(phoneStatus({ ...paused, status: "done" }, null, null).label).toBe("Done");
   expect(phoneStatus({ ...paused, outcome: "done" }, null, review).label).toBe("Ready for review");
-});
-
-test("the phone header drops its status row while the ticket's own run replies, and keeps it otherwise", () => {
-  const replying = phoneStatus(t({ status: "planning", running: true }), null, null);
-  expect(replying.label).toBe("Replying");
-  expect(phoneStatusRow(replying, false)).toBe(false);
-  // An open question's "Your turn" link still shows.
-  expect(phoneStatusRow(replying, true)).toBe(true);
-  // A run with a finish time shows its status and that time.
-  expect(phoneStatusRow(phoneStatus(t({ status: "in_progress" }), null, null), false)).toBe(false);
-  expect(phoneStatusRow(phoneStatus(t({ status: "in_progress" }), null, null), false, true)).toBe(true);
-  expect(phoneStatusRow(phoneStatus(t({ ticketPaused: true, desk: { state: "paused" } }), null, null), false)).toBe(true);
-  expect(phoneStatusRow(phoneStatus(t({ status: "ready" }), null, null), false)).toBe(true);
-  expect(phoneStatusRow(phoneStatus(t({ huddleBusy: true }), null, null), false)).toBe(true);
-  expect(phoneStatusRow(phoneStatus(t(), null, null, 2), false)).toBe(true);
-  expect(phoneStatusRow(phoneStatus(t({ running: true }), { label: "Done", tone: "ok", icon: "✓" } as never, null), false)).toBe(true);
 });
 
 const snoozed = (kind: string, until = "9999-12-31T23:59:59.000Z") => ({ snoozed: { attention: { kind, label: "l", since: "x" }, until } });

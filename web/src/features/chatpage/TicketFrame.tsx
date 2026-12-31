@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { FRAME_ATTR, FRAME_GO, FRAME_SEARCH, heardFromFrame, sayToFrame, type FrameOver, type ToFrame } from "../../app/ticketFrame";
+import { FRAME_ATTR, FRAME_GO, FRAME_SEARCH, heardFromFrame, sayToFrame, type Around, type FrameOver, type ToFrame } from "../../app/ticketFrame";
 import { hashFor } from "../../app/hash";
 import { LoadState } from "../../components/formParts";
 import { frameToasts, type ToastHost } from "../../components/toast";
@@ -24,13 +24,19 @@ export interface FrameHandle {
  * The board's own page in a frame, in the mode that shows one ticket (app/ticketFrame.ts). It stays loaded while the list
  * shows, so the next ticket opens in it at once. `ticket` is what the page wants to see; the frame says what it shows.
  */
-export function TicketFrame({ ticket, answer, handle, onShows, onClosed, onSmall, onOver }: {
+export function TicketFrame({ ticket, answer, around, handle, onShows, onClosed, onHead, onBack, onFull, onSmall, onOver }: {
   ticket: Ticket | null;
   /** The ticket opened with Answer, as "<board>/<id>". */
   answer: string | null;
+  /** For the buttons in the ticket's header. */
+  around: Around;
   handle: { current: FrameHandle | null };
   onShows: (t: Ticket) => void;
   onClosed: () => void;
+  /** The ticket's header is there and has ‹ and full screen. */
+  onHead: (on: boolean) => void;
+  onBack: () => void;
+  onFull: () => void;
   /** Beside the chat again. `going`: the ticket leads to another page. */
   onSmall: (going?: boolean) => void;
   /** What lies over the ticket now. */
@@ -48,8 +54,8 @@ export function TicketFrame({ ticket, answer, handle, onShows, onClosed, onSmall
   /** The wish the frame hasn't answered yet: it isn't sent twice. */
   const waits = useRef("");
   const dirty = useRef(false);
-  const now = useRef({ ticket, answer, onShows, onClosed, onSmall, onOver });
-  now.current = { ticket, answer, onShows, onClosed, onSmall, onOver };
+  const now = useRef({ ticket, answer, around, onShows, onClosed, onHead, onBack, onFull, onSmall, onOver });
+  now.current = { ticket, answer, around, onShows, onClosed, onHead, onBack, onFull, onSmall, onOver };
 
   const send = (say: { do: "open"; board: string; id: string; answer?: boolean } | { do: "close" }) => {
     if (frame.current) sayToFrame(frame.current, { ...say, n: ++sent.current } as ToFrame);
@@ -65,11 +71,16 @@ export function TicketFrame({ ticket, answer, handle, onShows, onClosed, onSmall
     else send({ do: "close" });
   };
   useEffect(() => { if (state === "ready") sync(); }, [state, ticket?.board, ticket?.id, answer]);
+  const tellAround = () => { if (frame.current) sayToFrame(frame.current, { do: "around", ...now.current.around }); };
+  useEffect(() => { if (state === "ready") tellAround(); }, [around.back, around.full, around.only, around.bar]);
 
   useEffect(() => {
     const onMessage = (e: MessageEvent) => {
       const say = heardFromFrame(e, frame.current);
       if (!say) return;
+      if (say.do === "head") return now.current.onHead(say.on);
+      if (say.do === "back") return now.current.onBack();
+      if (say.do === "full") return now.current.onFull();
       if (say.do === "small") return now.current.onSmall();
       if (say.do === "over") return now.current.onOver(say.what);
       if (say.do === "search") return void window.dispatchEvent(new Event(FRAME_SEARCH));
@@ -86,6 +97,8 @@ export function TicketFrame({ ticket, answer, handle, onShows, onClosed, onSmall
       // Loaded, by itself or again: the page's wish counts, not what the frame happens to start with.
       if (say.first) {
         setState("ready");
+        now.current.onHead(false);
+        tellAround();
         return sync();
       }
       if (say.do === "closed") { if (now.current.ticket) now.current.onClosed(); }
@@ -117,7 +130,7 @@ export function TicketFrame({ ticket, answer, handle, onShows, onClosed, onSmall
       <iframe key={load} ref={hold} src={src} title={title ? `Ticket: ${title}` : "Ticket"} {...{ [FRAME_ATTR]: "" }} />
       {state !== "ready" && (
         <div className="chatp-frame-wait">
-          <LoadState error={state === "lost" ? "the ticket’s page didn’t load." : null} rows={4} onRetry={() => { setLoad((n) => n + 1); setState("loading"); }} />
+          <LoadState error={state === "lost" ? "the ticket’s page didn’t load." : null} rows={4} onRetry={() => { onHead(false); setLoad((n) => n + 1); setState("loading"); }} />
         </div>
       )}
     </div>

@@ -22,7 +22,9 @@ const { FRAME_ATTR, FRAME_GO, FRAME_SEARCH } = await import("../../app/ticketFra
 /** The page in the frame: what it is told, and what it says. */
 type Told = { do: string; n: number; board?: string; id?: string; answer?: boolean };
 const told: Told[] = [];
-const inner = { postMessage: (m: { say: Told }) => { told.push(m.say); } };
+/** How the ticket stands here, for the buttons in its header: the last it was told. */
+let around: Record<string, unknown> = {};
+const inner = { postMessage: (m: { say: Told }) => { if (m.say.do === "around") around = m.say as never; else told.push(m.say); } };
 Object.defineProperty(HTMLIFrameElement.prototype, "contentWindow", { configurable: true, get: () => inner });
 const say = (what: object, source: unknown = inner) => window.dispatchEvent(new MessageEvent("message", { data: { ckanban: "ckanban-ticket", say: what }, origin: location.origin, source: source as Window }));
 /** The ticket beside the chat is what shows, not the list. */
@@ -503,6 +505,43 @@ test("full screen is the same ticket in the same frame, also with unsaved edits;
   say({ do: "small", n: 0 });
   await wait(() => !big());
   expect([beside(), told, get("iframe") === frame]).toEqual([true, [], true]);
+});
+
+test("the ticket's header has the bar's two buttons once it is there; the bar is back while the next one loads and over a file", async () => {
+  start(Side);
+  (await wait(() => row("east/t_one"))).click();
+  await wait(() => get("iframe"));
+  // It loads, or never comes: back to the list and full screen are here.
+  expect(all(".chatp-bar button").map((b) => b.textContent!.trim() || b.getAttribute("aria-label"))).toEqual(["All tickets", "Full screen"]);
+  say({ do: "shows", board: "east", id: "t_one", title: "Opening hours", n: 0, first: true });
+  await wait(() => around.back);
+  expect(around).toEqual({ do: "around", back: "All tickets", full: false, only: false, bar: false });
+  say({ do: "head", on: true, n: 0 });
+  await wait(() => !get(".chatp-bar"));
+  say({ do: "full", n: 0 });
+  await wait(() => get(".chatp-ticket[data-full]") && around.full);
+  expect(around).toMatchObject({ back: "Chat", full: true });
+  say({ do: "over", what: "file", n: 0 });
+  await wait(() => get(".chatp-bar.over-file"));
+  expect([all(".chatp-bar button").map((b) => b.getAttribute("aria-label")), around.bar]).toEqual([["Back beside the chat"], true]);
+  say({ do: "over", what: null, n: 0 });
+  await wait(() => !get(".chatp-bar") && !around.bar);
+  // ‹ first makes it small, then goes to the list.
+  say({ do: "back", n: 0 });
+  await wait(() => !get(".chatp-ticket[data-full]"));
+  expect(beside()).toBe(true);
+  say({ do: "head", on: false, n: 0 });
+  await wait(() => get(".chatp-bar"));
+  say({ do: "head", on: true, n: 0 });
+  say({ do: "dirty", dirty: true, n: 0 });
+  say({ do: "back", n: 0 });
+  await wait(() => told.length);
+  // Unsaved edits: the ticket asks first.
+  expect([told, beside()]).toEqual([[{ do: "close", n: 1 }], true]);
+  say({ do: "dirty", dirty: false, n: 1 });
+  say({ do: "back", n: 1 });
+  await wait(() => !beside());
+  expect(document.activeElement).toBe(row("east/t_one"));
 });
 
 test("on a phone on its side a ticket opens over the whole window, and one step back closes it", async () => {
