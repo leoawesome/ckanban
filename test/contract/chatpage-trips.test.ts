@@ -269,7 +269,7 @@ test("a visit runs on each AI, as the teammate's own", async () => {
     };
     // Codex's stand-in is slow by a word; the others work until their file ends.
     const [g, hold] = [gate(), join(dir, `${ai}.sh`)];
-    writeFileSync(hold, `until [ -e ${g.file} ]; do sleep 0.1; done\necho Fine.\n`);
+    writeFileSync(hold, `until [ -e ${g.file} ]; do kill -0 ${process.pid} 2>/dev/null || exit 1; sleep 0.1; done\necho Fine.\n`);
     expect((await user("POST", `${path}/messages`, { text: `SLOW RUN-FILE ${hold}`, typed: true })).status).toBe(202);
     const line = await until(() => passOf(`one/home${bot}`), 20_000, `${ai}'s pass`);
     const token = /CKANBAN_TEAM_TOKEN"(?:,"value")?:"([^"]+)"/.exec(line)?.[1] ?? "";

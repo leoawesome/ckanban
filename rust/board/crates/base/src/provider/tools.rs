@@ -941,7 +941,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let f = dir.path().join("rolled-back");
         let mut c = tokio::process::Command::new("/bin/sh");
-        c.arg("-c").arg(format!("trap 'echo x > {}; exit 1' TERM; echo ready; while :; do sleep 0.1; done", f.display())).process_group(0).stdout(Stdio::piped());
+        c.arg("-c").arg(format!("trap 'echo x > {}; exit 1' TERM; echo ready; while kill -0 $PPID 2>/dev/null; do sleep 0.1; done", f.display())).process_group(0).kill_on_drop(true).stdout(Stdio::piped());
         let mut c = c.spawn().unwrap();
         let pid = c.id().unwrap() as i32;
         let mut b = [0u8; 5];

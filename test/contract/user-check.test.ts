@@ -75,7 +75,7 @@ describe("the only-the-user check on a busy Mac", () => {
     const url = `http://127.0.0.1:${new URL(d.url).port}`;
     // The inner shell ends at once, so curl's parent is launchd; the job's shell waits meanwhile (a live job).
     const curl = `curl -s -m 60 -o /dev/null -w '%{http_code}' -X POST -H 'content-type: application/json' -d '{\\\"auto\\\":false}' ${url}${P}/tickets/${t.id}/limit`;
-    const command = `f=$(mktemp); /bin/sh -c "(${curl} > $f) &"; sleep 1; while [ ! -s $f ]; do sleep 1; done; cat $f`;
+    const command = `f=$(mktemp); /bin/sh -c "(${curl} > $f) &"; sleep 1; while kill -0 ${process.pid} 2>/dev/null && [ -e $f ] && [ ! -s $f ]; do sleep 1; done; cat $f`;
     expect(await job("Detached", command)).toEqual(["403"]);
     expect((await d.api("GET", `${P}/tickets/${t.id}`)).data.autoContinue).not.toBe(false);
   }, 180_000);
@@ -132,7 +132,7 @@ describe("a caller that proves nothing can't change \"Who does tasks\" or the AI
     await unchanged();
     // A program a live job detached from itself.
     const detached = `curl -s -m 60 -o /dev/null -w '%{http_code}' -X PATCH -H 'content-type: application/json' -d '{\\\"huddleProvider\\\":\\\"codex\\\"}' ${url}${P}`;
-    expect(await job("Detached tasks", `f=$(mktemp); /bin/sh -c "(${detached} > $f) &"; sleep 1; while [ ! -s $f ]; do sleep 1; done; cat $f`)).toEqual(["403"]);
+    expect(await job("Detached tasks", `f=$(mktemp); /bin/sh -c "(${detached} > $f) &"; sleep 1; while kill -0 ${process.pid} 2>/dev/null && [ -e $f ] && [ ! -s $f ]; do sleep 1; done; cat $f`)).toEqual(["403"]);
     // The header of a run that isn't working and a made-up meeting seat.
     for (const h of <Record<string, string>[]>[{ "x-ckanban-run": `${SLUG}/${t.id}` }, { "x-ckanban-huddle-agent": "qa" }]) {
       for (const body of changes) expect((await d.api("PATCH", P, body, h)).status).toBe(403);

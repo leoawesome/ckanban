@@ -233,7 +233,7 @@ describe("runs cut off by a daemon stop resume after the next start", () => {
 });
 
 // A stand-in Chrome that stays open as a window without a port, with Chrome's lock on its folder; the browser's own
-// start (with a port) exits at once.
+// start (with a port) exits at once. It closes by itself once this test process is gone.
 const WINDOW_CHROME = `#!/bin/sh
 for a in "$@"; do
   case "$a" in
@@ -243,7 +243,7 @@ for a in "$@"; do
 done
 ln -sfn "mac-$$" "$dir/SingletonLock"
 echo $$ > "$dir/window-pid"
-while :; do sleep 0.2; done
+while kill -0 ${process.pid} 2>/dev/null; do sleep 0.2; done
 `;
 
 describe("a sign-in window and the restart", () => {

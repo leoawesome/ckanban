@@ -24,7 +24,7 @@ beforeAll(async () => {
 echo $$ > ${f("log.pid")}
 echo "$*" > ${f("log.args")}
 board=$(ps -o ppid= -p $PPID | tr -d ' ')
-while [ ! -e ${f("popup")} ]; do sleep 0.1; done
+while [ ! -e ${f("popup")} ]; do kill -0 ${process.pid} 2>/dev/null || exit 1; sleep 0.1; done
 echo "tccd[703:1] [com.apple.TCC:access] AUTHREQ_PROMPTING: msgID=1.1, service=kTCCServiceSystemPolicyAppData, subject=Sub:{/k/ckanban-rs}Resp:{TCCDProcess: identifier=io.ckanban.rs, pid=$board, auid=501, euid=501, responsible_path=/k/ckanban-rs, binary_path=/k/ckanban-rs},"
 exec sleep 600
 `);

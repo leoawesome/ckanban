@@ -169,7 +169,9 @@ mod tests {
         std::fs::write(d.path().join("profiles/b/profile.json"), profile.to_string()).unwrap();
         let bin = d.path().join("claude");
         let line = json!({ "type": "result", "subtype": "success", "is_error": false, "result": result });
-        std::fs::write(&bin, format!("#!/bin/sh\necho x >> '{0}/started'\nwhile [ ! -e '{0}/go' ]; do sleep 0.05; done\ncat <<'END'\n{line}\nEND\n", d.path().display())).unwrap();
+        // It waits for `go`, and ends by itself once the test's folder or the test is gone: a test that returned right after
+        // writing `go` deleted both before the script looked, and it looped for days.
+        std::fs::write(&bin, format!("#!/bin/sh\necho x >> '{0}/started'\nwhile [ ! -e '{0}/go' ]; do [ -d '{0}' ] && kill -0 $PPID 2>/dev/null || exit 1; sleep 0.05; done\ncat <<'END'\n{line}\nEND\n", d.path().display())).unwrap();
         std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
         let opts = RunLoopOptions { room_wait_ms: 50, ..RunLoopOptions::new(bin.to_string_lossy()) };
         let mem = Arc::new(MemBoard::default());
@@ -182,6 +184,17 @@ mod tests {
         let commented = |file: &std::path::Path| std::fs::read_to_string(file.with_file_name("comments.jsonl")).is_ok_and(|t| t.contains("Built it."));
         core.tickets.stand_in_disk(Arc::new(move |file| if f.load(SeqCst) || o.swap(false, SeqCst) || (c.load(SeqCst) && commented(file)) { Err(std::io::Error::from_raw_os_error(libc::ENOSPC)) } else { Ok(()) }));
         Full { d, mem, core, runs, full, after_comment, full_once }
+    }
+
+    /// The stand-in's loop never outlives its test, also one that ends without writing `go`.
+    #[tokio::test]
+    async fn the_stand_in_ends_once_its_folder_is_gone() {
+        let b = board(DONE);
+        let mut c = tokio::process::Command::new("/bin/sh").arg(b.d.path().join("claude")).kill_on_drop(true).spawn().unwrap();
+        until(|| b.d.path().join("started").exists()).await;
+        assert!(c.try_wait().unwrap().is_none(), "it waits");
+        drop(b);
+        tokio::time::timeout(Duration::from_secs(10), c.wait()).await.expect("it ends by itself").unwrap();
     }
 
     impl Full {
@@ -379,6 +392,7 @@ mod tests {
         let sent = b.get(&id).get("queued").and_then(Value::as_array).cloned().unwrap_or_default();
         assert_eq!(sent.iter().filter(|m| m["text"] == other.as_str()).count(), 1, "{sent:?}");
         std::fs::write(b.d.path().join("go"), "").unwrap();
+        until(|| !b.runs.is_running("b", &id)).await;
     }
 
     /// The start failed but the answer was kept in the queue: sent again, it starts the run and is there once.

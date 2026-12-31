@@ -13,10 +13,10 @@ const OPEN = { id: "t_20261212_term", session: "bbbbbbbb-1111-4111-8111-00000000
 const HEADLESS = { id: "t_20261212_head", session: "bbbbbbbb-2222-4222-8222-00000000t0p2" };
 
 let d: Daemon;
-// A `claude` that only waits: its command line is what `ps` would show for a terminal's `claude --resume <id>`.
+// A `claude` that only waits (until this test process is gone): its command line is what `ps` would show for a terminal's `claude --resume <id>`.
 const bin = mkdtempSync(join(tmpdir(), "ck-contract-terminal-"));
 const claude = join(bin, "claude");
-writeFileSync(claude, "#!/bin/sh\nwhile :; do sleep 1; done\n");
+writeFileSync(claude, `#!/bin/sh\nwhile kill -0 ${process.pid} 2>/dev/null; do sleep 1; done\n`);
 chmodSync(claude, 0o755);
 const procs: { kill(): void }[] = [];
 

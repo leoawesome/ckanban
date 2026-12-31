@@ -14,7 +14,8 @@ fn at_work(end: &str) -> (Board, Arc<Mutex<Vec<String>>>, String) {
     let told = Arc::new(Mutex::new(Vec::new()));
     let t = told.clone();
     b.s.set_alert(Arc::new(move |title: &str, _: &str, _: &str| t.lock().push(title.to_string())));
-    let command = format!("while [ ! -f ../go ]; do sleep 0.02; done; {end}");
+    // It ends by itself once the test's folder or the test is gone, so a cut-off test leaves no loop behind.
+    let command = format!("while [ ! -f '{0}/go' ]; do [ -d '{0}' ] && kill -0 $PPID 2>/dev/null || exit 1; sleep 0.02; done; {end}", b.d.path().display());
     // Scheduled by a ticket that is gone: its failure is an alert.
     let input = json!({ "name": "Sanding", "at": "2099-01-01 10:00", "action": { "kind": "command", "command": command } });
     let j = b.s.create_job("b", input.as_object().unwrap(), Some("t_gone"), None, None).unwrap();

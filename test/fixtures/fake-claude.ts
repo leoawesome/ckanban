@@ -45,6 +45,21 @@
 // arrive mid-run are picked up at the next step (replayed with --replay-user-messages), later ones
 // get their own turn, and it exits at end of input.
 import { appendFileSync, existsSync, readFileSync } from "node:fs";
+import { dirname } from "node:path";
+
+// The board that started it is gone (a test run that was killed): it ends too, whatever it was waiting for.
+const startedBy = process.ppid;
+setInterval(() => { if (process.ppid !== startedBy) process.exit(1); }, 500).unref();
+
+/** Waits until `file` exists. The test's folder being deleted ends this process: the file can't come any more. No time
+ * limit, since a practice board's sample runs wait for as long as the board is open. */
+async function fileThere(file: string): Promise<void> {
+  const known = existsSync(dirname(file));
+  while (!existsSync(file)) {
+    if (known && !existsSync(dirname(file))) process.exit(1);
+    await Bun.sleep(25);
+  }
+}
 
 const args = process.argv.slice(2);
 // `claude auth status|login` (the board's sign-in strip and sheet), answered before anything is recorded so other tests
@@ -153,7 +168,7 @@ if (process.env.FAKE_SIDE_JSON && args.includes("--output-format") && (sideStrea
     const env = recordedEnv();
     appendFileSync(process.env.FAKE_ARGS_FILE, JSON.stringify({ args, cwd: process.cwd(), prompt: asked, side: true, ...(env ? { env } : {}) }) + "\n");
   }
-  while (pick?.waitFile && !existsSync(pick.waitFile)) await Bun.sleep(20);
+  if (pick?.waitFile) await fileThere(pick.waitFile);
   if (pick?.limit) {
     process.stdout.write(JSON.stringify({ type: "result", subtype: "success", is_error: true, api_error_status: 429, result: "You've hit your weekly limit · resets 5am", total_cost_usd: 0, session_id: "side" }) + "\n");
     process.exit(1);
@@ -237,7 +252,7 @@ const merge = Number(process.env.FAKE_MERGE ?? /\[merge:(\d+)\]/.exec(first ?? "
 const gate = process.env.FAKE_CONTEXT_GATE;
 if (gate && args.includes("/context") && !existsSync(gate)) {
   appendFileSync(`${gate}.waiting`, "1\n");
-  while (!existsSync(gate)) await Bun.sleep(20);
+  await fileThere(gate);
 }
 // Side calls (`--output-format json`, e.g. the context check) never take a step, and are recorded with `side: true`: the
 // context check has its ticket in its environment, so a test looking for the ticket's run would else take it for one.
@@ -384,7 +399,7 @@ if (accountCredit) {
 
 if (process.env.CKANBAN_QUICK_CHAT && !sideCall) {
   for (const c of plan?.calls ?? []) {
-    if (c.waitFile) while (!existsSync(c.waitFile)) await Bun.sleep(25);
+    if (c.waitFile) await fileThere(c.waitFile);
     const res = await fetch(`http://127.0.0.1:${process.env.CKANBAN_PORT}${c.path}`, {
       method: c.method,
       headers: { "x-ckanban-quick-chat": process.env.CKANBAN_QUICK_CHAT, "x-ckanban-team-pass": process.env.CKANBAN_TEAM_TOKEN ?? "", "content-type": "application/json" },
@@ -431,7 +446,7 @@ if (step) {
   // `{ticket}` in a call's path or body is the run's own ticket id.
   const own = process.env.CKANBAN_TICKET!.split("/")[1];
   for (const c of (JSON.parse(JSON.stringify(step.calls ?? []).replaceAll("{ticket}", own)) as NonNullable<Step["calls"]>)) {
-    if (c.waitFile) while (!existsSync(c.waitFile)) await Bun.sleep(25);
+    if (c.waitFile) await fileThere(c.waitFile);
     const res = await fetch(`http://127.0.0.1:${process.env.CKANBAN_PORT}${c.path}`, {
       method: c.method,
       // Always a JSON body on writes, like the MCP tools (the board answers 415 without one).
@@ -447,7 +462,7 @@ if (step) {
     appendFileSync(`${process.env.FAKE_SCRIPT_DIR}/${scriptName}.out.jsonl`, JSON.stringify({ method: c.method, path: c.path, status: res.status, data }) + "\n");
   }
   for (let i = 0; i < (step.noiseKb ?? 0); i++) emit({ type: "assistant", message: { content: [{ type: "text", text: `note ${i} ${"x".repeat(1000)}` }] } });
-  if (step.waitFile) while (!existsSync(step.waitFile)) await Bun.sleep(25);
+  if (step.waitFile) await fileThere(step.waitFile);
 }
 
 // The real CLI when the account's spend limit is hit: a synthetic API-error message, an is_error result, exit 1.
@@ -458,7 +473,7 @@ if (mode === "limit") {
   const used = process.env.FAKE_LIMIT_TOOL;
   if (used) emit({ type: "assistant", message: { role: "assistant", content: [{ type: "tool_use", id: "tu_limit", name: used, input: {} }] } });
   // FAKE_LIMIT_RESET_IN_S=<n> (or a step's limitResetInS): the limit resets n seconds from now ("resets |<epoch seconds>").
-  if (accountLimit && process.env.FAKE_LIMIT_WAIT_FILE) while (!existsSync(process.env.FAKE_LIMIT_WAIT_FILE)) await Bun.sleep(25);
+  if (accountLimit && process.env.FAKE_LIMIT_WAIT_FILE) await fileThere(process.env.FAKE_LIMIT_WAIT_FILE);
   const resetIn = accountLimit ? accountLimit - Math.floor(Date.now() / 1000) : step?.limitResetInS ?? limitToken ?? process.env.FAKE_LIMIT_RESET_IN_S;
   const text = resetIn !== undefined && resetIn !== "" ? `You've hit your session limit · resets |${Math.floor(Date.now() / 1000) + Number(resetIn)}` : process.env.FAKE_LIMIT_TEXT ?? "You've hit your individual spend limit · run /usage-credits to raise it, or visit claude.ai/admin-settings/usage · your session limit resets 4am (Asia/Kuala_Lumpur)";
   emit({ type: "assistant", message: { model: "<synthetic>", role: "assistant", content: [{ type: "text", text }] }, error: "rate_limit", is_api_error_message: true });
@@ -554,7 +569,7 @@ if (mode === "call" && process.env.FAKE_CALLS_FILE && process.env.FAKE_CALL_OUT)
   const { readFileSync } = await import("node:fs");
   const calls: { method: string; path: string; headers?: Record<string, string>; body?: unknown; waitFile?: string; noPass?: boolean }[] = JSON.parse(readFileSync(process.env.FAKE_CALLS_FILE, "utf8"));
   for (const c of calls) {
-    if (c.waitFile) while (!existsSync(c.waitFile)) await Bun.sleep(25);
+    if (c.waitFile) await fileThere(c.waitFile);
     const res = await fetch(`http://127.0.0.1:${process.env.CKANBAN_PORT}${c.path}`, {
       method: c.method,
       // A header value "$CKANBAN_ASK" stands for this run's ask_ticket pass.

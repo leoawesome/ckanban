@@ -169,6 +169,9 @@ bun run test                        # related Rust package and contract tests
   themselves. Otherwise use `cd rust && ~/.cargo/bin/cargo build` (shared with `cargo test`).
 - One test file: `bun test <file>`. A plain one looks for the release binary, so point it at the quick build:
   `B=$PWD/rust/target/debug/ckanban-rs; CKANBAN_CONTRACT_DAEMON="[\"$B\",\"dev\"]" CKANBAN_CONTRACT_CLI="[\"$B\"]" bun test test/contract/<file>`.
+- A stand-in script that waits for a file or loops must end by itself when its test is cut off: in the loop, check that the
+  test's folder and its process are still there (`[ -d '<folder>' ] && kill -0 <test's pid> 2>/dev/null || exit 1`), and end
+  the test only after the run is over. Loops without this once ran for days.
 - After changing code while the daemon runs from source: `bun run build:web && scripts/build-rust.sh &&
   rust/target/release/ckanban-rs restart`.
 
