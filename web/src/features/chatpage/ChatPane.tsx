@@ -13,7 +13,8 @@ import { ChatSearch } from "./ChatSearch";
 import { LiveChat } from "./LiveChat";
 import { makeMain } from "./makeMain";
 import { PastChat } from "./PastChat";
-import type { ChatPlace } from "./place";
+import type { AskedAt, ChatPlace } from "./place";
+import { sinceFresh } from "./chatRows";
 import { defaultTitle, modelWords } from "./modelWords";
 import { MateFace } from "./TicketRows";
 import type { ChatPageData } from "./useChatPage";
@@ -39,6 +40,9 @@ export interface ChatPaneProps {
   asks?: ChatPlace["asks"];
   onAsked: () => void;
   onAsks: (bot: string, t: TicketToOpen) => void;
+  /** The message to show, where a teammate asked a saved question, and `onAskedAt` once it stands there. */
+  askedAt?: AskedAt | null;
+  onAskedAt?: () => void;
   /** By its permanent id (`bot`), as Team knows it; "": the Team page. */
   onOpenTeammate: (bot: string) => void;
 }
@@ -69,7 +73,7 @@ export function ChatPane(props: ChatPaneProps) {
   );
 }
 
-function MateChat({ page, chat, home, phone, top, side, ticket, covered, onOpenTicket, asks, onAsked, onAsks, onOpenTeammate }: ChatPaneProps & { chat: PageChat; home: string }) {
+function MateChat({ page, chat, home, phone, top, side, ticket, covered, onOpenTicket, asks, onAsked, onAsks, askedAt, onAskedAt, onOpenTeammate }: ChatPaneProps & { chat: PageChat; home: string }) {
   const data = usePageChat(chat.bot, home);
   // Kept here, so the "New" line is still there after a look at a found message.
   const newFrom = useNewFrom(chat);
@@ -77,6 +81,17 @@ function MateChat({ page, chat, home, phone, top, side, ticket, covered, onOpenT
   const [hit, setHit] = useState<ChatSearchHit | null>(null);
   // The question stands in the chat as it goes on.
   useEffect(() => { if (asks) setHit(null); }, [asks]);
+  /** Marked in the chat as it goes on. */
+  const [spot, setSpot] = useState<{ uuid: string } | null>(null);
+  useEffect(() => {
+    if (!askedAt || askedAt.bot !== chat.bot || !(data.view || data.failed)) return;
+    const { hit: at } = askedAt;
+    onAskedAt?.();
+    // Among the newest messages the box stays under it; further up, or before a fresh start, it opens like a search's hit.
+    const near = !at || sinceFresh(data.view?.entries ?? NONE, false).shown.some((e) => e.uuid === at.uuid);
+    setHit(near ? null : at);
+    setSpot(near && at ? { uuid: at.uuid } : null);
+  }, [askedAt, data.view, data.failed]);
   const current = ticket && !phone ? `${ticket.board}/${ticket.id}` : null;
   // A ticket named in a message opens as its rows do. The value stays the same while the page redraws, so the messages don't.
   const all = useContext(TicketLinkContext);
@@ -110,7 +125,7 @@ function MateChat({ page, chat, home, phone, top, side, ticket, covered, onOpenT
         )}
         <TicketLinkContext.Provider value={links}><div className="chatp-body">
           {hit ? <PastChat key={hit.uuid} chat={chat} home={home} hit={hit} newer={data.view?.entries ?? NONE} current={current} onOpenTicket={onOpenTicket} onAsks={onAsks} onChange={change} onNewest={() => setHit(null)} />
-            : <LiveChat chat={chat} home={home} data={data} newFrom={newFrom} phone={phone} covered={covered} current={current} onOpenTicket={onOpenTicket} asks={asks} onAsked={onAsked} onAsks={onAsks} onChange={change} freshen={freshen} />}
+            : <LiveChat chat={chat} home={home} data={data} newFrom={newFrom} phone={phone} covered={covered} current={current} onOpenTicket={onOpenTicket} asks={asks} onAsked={onAsked} onAsks={onAsks} onChange={change} freshen={freshen} spot={spot} onSpotEnd={() => setSpot(null)} />}
         </div></TicketLinkContext.Provider>
       </ChatTeammate.Provider>
       {dialog === "menu" && <MoreSheet label={chat.label} items={items} onClose={() => setDialog(null)} />}

@@ -645,7 +645,7 @@ impl QuickChats {
         let run = self.runs.lock().get(&key(slug, id)).cloned();
         let mut out = Map::new();
         for (k, v) in c {
-            if !["homeBot","homeStamp","homeSourceMs","homePending","pending", "held", "interrupted", "titleState", "title", "accountSwaps", "claudeAccount", "sideRun","homeQueue","homeSize","homePageTurns","homeWoke","homeWakeAfter","homeRetryNext","homeFresh","homeMissed","homeTrips","tripBack","tripTurn","tripAnswers","tripOver","tripUnsent","halted","homeHalted"].contains(&k.as_str()) {
+            if !["homeBot","homeStamp","homeSourceMs","homePending","pending", "held", "interrupted", "titleState", "title", "accountSwaps", "claudeAccount", "sideRun","homeQueue","homeSize","homePageTurns","homeWoke","homeWakeAfter","homeRetryNext","homeFresh","homeMissed","homeTrips","homeAsked","tripBack","tripTurn","tripAnswers","tripOver","tripUnsent","halted","homeHalted"].contains(&k.as_str()) {
                 out.insert(k.clone(), v.clone());
             }
         }
@@ -867,6 +867,7 @@ impl QuickChats {
         let Some(profile) = self.profile(slug) else { return fail(404, format!("board {slug} not found")) };
         let retry = with.as_ref().and_then(|m| s(m,"homeRetry")).map(str::to_owned);
         let answers = with.as_mut().and_then(|m| m.shift_remove("homeAnswers"));
+        let question = with.as_mut().and_then(|m| m.shift_remove("homeQuestion"));
         let mut msg = js::trim(text_in).to_string();
         if msg.is_empty() {
             return fail(400, "message is empty");
@@ -946,7 +947,7 @@ impl QuickChats {
             let busy = run.is_some() || needs_recovery(&c);
             // On the Chat page a message waits its turn: behind a reply, and behind what waits already.
             if retry.is_none() && !next_run && !command && self.on_page(slug)
-                && let Some(saved) = self.line_up(slug, &cid, text_in, &writer, busy)?
+                && let Some(saved) = self.line_up(slug, &cid, text_in, &writer, busy, question.as_ref())?
             {
                 if let Some(run) = &run {
                     self.yield_wake(run);
@@ -994,6 +995,9 @@ impl QuickChats {
                 self.begin_question(slug, &cid, &mut c, &msg, retry.as_deref()).map_err(conflict)?;
                 if retry.is_none() && let Some(p) = c.get_mut("homePending").and_then(Value::as_object_mut) {
                     writer.mark(p);
+                    if let Some(q) = question {
+                        p.insert(page::ANSWERED.into(), q);
+                    }
                 }
             }
         }
@@ -1196,8 +1200,13 @@ impl QuickChats {
             let mut home_memory=None;
             let mut page_note=None;
             if let Some(bot)=s(&c,"botId").map(str::to_owned) {
-                let (me,sl,at,cid,c0)=(self.clone(),slug.clone(),run.at.clone(),id.clone(),c.clone());
-                let (saved,memory,note)=tokio::task::spawn_blocking(move || me.prepare_home(&sl,&at,&cid,&bot,&c0)).await.map_err(|e|e.to_string())?.map_err(|e|e.to_string())?;
+                let (me,sl,at,cid,c0,asked)=(self.clone(),slug.clone(),run.at.clone(),id.clone(),c.clone(),run.question.is_some());
+                let (saved,memory,note)=tokio::task::spawn_blocking(move || {
+                    me.prepare_home(&sl,&at,&cid,&bot,&c0).map(|(c,memory,note)| {
+                        let note=note.map(|n| if asked { n + &me.message_note(&sl,&bot,&c) } else { n });
+                        (c,memory,note)
+                    })
+                }).await.map_err(|e|e.to_string())?.map_err(|e|e.to_string())?;
                 c=saved;
                 home_memory=Some(memory);
                 page_note=note.map(|n| if run.question.is_some() && page::acted(&c) { format!("{n}\n\n{}", page::sent_again()) } else { n });

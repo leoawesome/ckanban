@@ -1,12 +1,13 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { afterBackSteps } from "../../app/backEntry";
 import { Modal } from "../../components/Modal";
-import type { PageTicket } from "../../lib/api";
+import type { PageQuestion, PageTicket } from "../../lib/api";
 import { listTitle, startedElsewhere, type HomeView } from "./homeView";
 import { TicketList } from "./TicketList";
 import { countGroups, needsText, pausedItself } from "./ticketWords";
 import type { AllTickets } from "./useAllTickets";
 import type { TicketToOpen } from "./place";
+import { asking, useQuestionList } from "./useQuestions";
 
 /**
  * Phones: what matters most of all tickets ("1 needs you") in the row on top; a tap opens the list as a sheet. A ticket
@@ -38,7 +39,11 @@ export function TicketsLine({ all, view, covered, onOpen }: {
     if (back.current !== null) el.scrollTop = back.current;
     back.current = null;
   }, [open]);
-  const n = countGroups(all.tickets ?? []);
+  const questions = useQuestionList(), n = countGroups(all.tickets ?? []), asked = asking(questions.list).length;
+  n.needs += asked;
+  n.snoozed += questions.list.length - asked;
+  // The sheet's Back step goes first here too. The user stays in the chat then: the sheet doesn't come back.
+  const show = (q: PageQuestion) => { back.current = null; setOpen(false); afterBackSteps(() => questions.show(q)); };
   const parts = [
     { id: "needs", n: n.needs, text: needsText(n.needs) },
     { id: "check", n: n.check, text: `${n.check} to check` },
@@ -61,7 +66,7 @@ export function TicketsLine({ all, view, covered, onOpen }: {
       {open && (
         <Modal title={listTitle(view)} subtitle={view && !view.all ? startedElsewhere(all.tickets, view) : "Every board"} onClose={() => setOpen(false)} focusDialog className="chatp-sheet">
           {/* The sheet's Back step goes first, so the ticket opens over the chat. */}
-          <div ref={list}><TicketList all={all} view={view} onOpen={(t, asked) => { back.current = scroller()?.scrollTop ?? 0; setOpen(false); afterBackSteps(() => onOpen({ board: t.board, id: t.id, asked })); }} /></div>
+          <div ref={list}><TicketList all={all} view={view} onShow={show} onOpen={(t, asked) => { back.current = scroller()?.scrollTop ?? 0; setOpen(false); afterBackSteps(() => onOpen({ board: t.board, id: t.id, asked })); }} /></div>
         </Modal>
       )}
     </>

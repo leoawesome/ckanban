@@ -88,6 +88,25 @@ export interface ChatSaid {
   uuid: string; at: string; kind: "user"; text: string;
   /** Sent while a reply was on its way: it goes when that one is done. */
   queued?: true;
+  /** The title of the saved question it answers. */
+  answered?: string;
+}
+/** A teammate's own question that waits for the user, without a ticket (contracts/api.md, "Saved questions"). */
+export interface PageQuestion {
+  id: string;
+  bot: string;
+  /** Goes up when the teammate changes it: an answer names the one the user saw. */
+  rev: number;
+  at: string;
+  title: string;
+  question: string;
+  choices: string[];
+  /** What it is about, such as the draft of a mail; "": nothing. */
+  background: string;
+  /** The uuid of the reply that asked it. */
+  reply: string;
+  /** Null: it waits for the user now. */
+  snoozedUntil: string | null;
 }
 export interface ChatReply {
   uuid: string; at: string; kind: "reply";

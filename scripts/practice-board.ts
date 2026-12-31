@@ -313,6 +313,9 @@ function sampleFiles(project: string): string {
 /** Pip's own board (contracts/api.md, "A teammate's own board"): for what fits no board. */
 const OWN = `teammate-${PIP}`;
 
+/** What Pip wrote and hasn't sent: the background of its saved question. */
+const TARTS = "Hi Nora,\n\nyes, we can bake 40 lemon tarts for Saturday. You can pick them up from 9:00.\nThe price is 120 euro.\n\nPip, Corner bakery";
+
 /** The Chat page: tickets in every state on three boards, and two chats that handed them out. */
 function chatPage(b: Board): void {
   moreBoards(b.home);
@@ -404,6 +407,7 @@ function chatPage(b: Board): void {
       { ago: day + 90, user: "What needs me?", reply: "Nothing right now. The sourdough recipe is done." },
       { ago: 9 * 60, user: "Some card payments fail since yesterday, find out why", reply: "Looking into it in a new ticket.", handed: [t.pays] },
       { ago: 200, user: "Two things: the holiday opening hours have to be on the website, and I'd like a Valentine page with the rose boxes.", reply: "Both started: the hours on Corner bakery, the rose boxes on Flower shop.", handed: [t.hour, t.rose], took: 21 },
+      { ago: 100, user: "Look through the shop's mail and tell me what matters", reply: `Two mails matter. The flour comes on Thursday, and Nora wants 40 lemon tarts for Saturday. I wrote her a reply but haven't sent it:\n\n${TARTS.replace(/^/gm, "> ")}\n\nShall I send this reply to Nora?`, took: 25 },
       { ago: 90, user: "Let customers pick a time for their pickup. And the cart loses its cakes when I reload, that's the ticket from last week", reply: "The pickup time is a new ticket. The cart was done, so I opened it again with your words.", handed: [t.slot, t.cart], took: 18 },
       { ago: 80, user: "Where did you write down how we make the menu?", reply: links, took: 9 },
       { ago: 70, user: "The price tags still have the old logo", reply: "The new logo goes on them in a new ticket.", handed: [t.tags] },
@@ -412,6 +416,10 @@ function chatPage(b: Board): void {
       { ago: 17, user: "Ask the mill what flour costs in spring", reply: "The recipe book asks them and looks for the answer.", handed: [t.mill] },
       { ago: 15, user: "The text on the opening hours sign is too small", reply: "Making it bigger in a new ticket.", handed: [t.sign] },
       { ago: 12, user: "The cat needs a vet, find one near the shop", reply: "That fits none of your boards, so it is on mine.", handed: [t.vets] },
+      { ago: 3, user: "Order ribbon for the gift boxes", reply: 'The shop has two that fit. Which ribbon should I order?\n<ckanban-replies>["Order the green ribbon", "Order the cream ribbon"]</ckanban-replies>' },
+    ], asked: [
+      { ago: 100, row: 6, title: "Reply to Nora about the lemon tarts", question: "Shall I send this reply to Nora?", choices: ["Yes, send the reply to Nora", "Don't send it"], background: TARTS },
+      { ago: 3, row: 15, title: "Ribbon for the gift boxes", question: "Which ribbon should I order?", choices: ["Order the green ribbon", "Order the cream ribbon"] },
     ], news: [
       { ago: day + 200, what: "done", ticket: t.bred },
       { ago: 8 * 60, what: "stuck", ticket: t.pays, text: "Needs a login for the payment provider to read its log." },

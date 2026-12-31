@@ -800,7 +800,7 @@ pub async fn prepare(root: &Path, public_port: u16, remote_port: u16) -> Result<
     {
         let of = |p: &Arc<ckanban_board::chatpage::ChatPage>| Arc::downgrade(p);
         let (on, since, rules) = (of(&chatpage), of(&chatpage), of(&chatpage));
-        let (home, open, asked, line) = (of(&chatpage), of(&chatpage), of(&chatpage), of(&chatpage));
+        let (home, open, asked, line, questions) = (of(&chatpage), of(&chatpage), of(&chatpage), of(&chatpage), of(&chatpage));
         chats.set_page(ckanban_board::quickchat::service::page::PageHooks {
             on: Arc::new(move |slug: &str| on.upgrade().and_then(|p| p.home()).is_some_and(|h| h == slug)),
             since: Arc::new(move |home: &str, bot: &str| since.upgrade().map(|p| p.since_last_reply(home, bot)).unwrap_or_default()),
@@ -808,6 +808,7 @@ pub async fn prepare(root: &Path, public_port: u16, remote_port: u16) -> Result<
             home: Arc::new(move || home.upgrade().and_then(|p| p.home())),
             open: Arc::new(move |home: &str, bot: &str| open.upgrade().map(|p| p.open_text(home, bot)).unwrap_or_default()),
             asked: Arc::new(move |home: &str, bot: &str| asked.upgrade().map(|p| p.asked_text(home, bot)).unwrap_or_default()),
+            questions: Arc::new(move |home: &str, bot: &str, remind: bool| questions.upgrade().map(|p| p.questions_text(home, bot, remind)).unwrap_or_default()),
         });
         // One teammate wrote to another: the quiet line in the other one's chat.
         chats.set_asked(Arc::new(move |a| {
@@ -1743,7 +1744,7 @@ impl BoardMode {
 
     /// The Chat page (`ckanban_board::chatpage::routes`). The board's gate first, as for the team routes. A chat is read
     /// and written by the user alone, as the private home chats are: no run, chat or script speaks for them. Only
-    /// `.../answer`, `.../send-file` and `.../trips` are the teammate's own, from its reply in that chat (its pass), and `/ask` any
+    /// `.../answer`, `.../send-file`, `.../questions` and `.../trips` are the teammate's own, from its reply in that chat (its pass), and `/ask` any
     /// teammate's from a reply on the page or a chat that began there. The settings follow Dreaming's rule.
     #[allow(clippy::result_large_err)]
     pub async fn answer_chatpage(&self, req: Request<Incoming>, peer: SocketAddr, via: Listener) -> Result<Response<Body>, Request<Incoming>> {
@@ -1784,7 +1785,7 @@ impl BoardMode {
             }
         } else if cr::from_reply(&parts) {
             if !own() {
-                return Ok(self.json(403, &json!({ "error": "Only the teammate's own reply in this chat can pass on an answer, give a file or go to a board here." }), false));
+                return Ok(self.json(403, &json!({ "error": "Only the teammate's own reply in this chat can pass on an answer, save a question, give a file or go to a board here." }), false));
             }
         } else if cr::private(&parts) && !(cr::also_from_reply(req.method().as_str(), &parts) && own()) {
             let is_user = self.chatpage_user(h, peer, via, mutation).await;

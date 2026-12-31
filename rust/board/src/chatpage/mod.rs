@@ -18,6 +18,7 @@ pub mod handed;
 pub mod lines;
 pub mod news;
 pub mod others;
+pub mod questions;
 pub mod remind;
 pub mod routes;
 pub mod rules;
@@ -58,6 +59,8 @@ pub struct ChatPage {
     pub(crate) watch: news::Watch,
     /// Which tickets each chat's reply of now passed an answer to.
     pub(crate) passed: Mutex<answers::Passed>,
+    /// The saved questions an answer is on its way for (`questions.rs`). Taken after `lock`, never before it.
+    pub(crate) answering: Mutex<std::collections::HashSet<String>>,
 }
 
 /// One teammate's chat: the board that is the chats' home, and the teammate's id.
@@ -71,7 +74,7 @@ impl ChatPage {
     pub fn new(d: Deps) -> Arc<ChatPage> {
         let files = Files::new(&d.core.root);
         let lines = Lines::new(&d.core.root);
-        Arc::new(ChatPage { d, files, lines, lock: Mutex::new(()), watch: Default::default(), passed: Default::default() })
+        Arc::new(ChatPage { d, files, lines, lock: Mutex::new(()), watch: Default::default(), passed: Default::default(), answering: Default::default() })
     }
 
     pub(crate) fn data(&self) -> DataDir {

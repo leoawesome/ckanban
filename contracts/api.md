@@ -2429,7 +2429,7 @@ board, the chats' home, so its live events are `chat.updated`, `chat.draft` and 
 The settings and the ticket list are read by whoever may read the boards; the settings are changed by the user or a live run or chat
 with its pass. A chat (`/chats/...`) is the user's alone, to read and to write, like a private home chat (403 for a run, a huddle, a
 chat or a script); for anyone but the user `last` in the settings (what was said last) is null. `.../answer`, `.../send-file` and `POST .../trips` are the teammate's own calls, from its reply in that same chat; there it may also call `GET .../search`,
-`GET .../message` and `POST .../rules`. `POST /api/chat-page/ask` is any teammate's own call, from a reply in a chat of the page or in a trip or exchange that began in one; the live pass alone says which.
+`GET .../message`, `POST .../rules` and `GET` and `POST .../questions`. `POST /api/chat-page/ask` is any teammate's own call, from a reply in a chat of the page or in a trip or exchange that began in one; the live pass alone says which.
 
 | Method | Path | Request | Success | Errors |
 |---|---|---|---|---|
@@ -2449,6 +2449,12 @@ chat or a script); for anyone but the user `last` in the settings (what was said
 | PUT | `/api/chat-page/chats/:bot/rules` | `{revision, text}` | 200 the new page | same, 409 it changed meanwhile |
 | POST | `/api/chat-page/chats/:bot/rules/undo` | `{revision, target}` | 200 the new page | same |
 | POST | `/api/chat-page/chats/:bot/rules` | `{keep?, instead?}`, from the teammate's reply (`keep_for_chat`): adds the line `keep`, in the place of the kept line `instead` when named; `instead` alone takes it out | 200 the new page; each change also writes the reply's `saved` line (`<keep>`, `<keep> (instead of: <old>)` or `No longer kept: <old>`) | same, 404 no such kept line, 400 nothing named or longer than 500 characters |
+| GET | `/api/chat-page/chats/:bot/questions` | from the teammate's own reply (`chat_questions`) | 200 `{questions}`: its open ones, whole ("Saved questions" below) | 403, 404, 409 the page is off |
+| POST | `/api/chat-page/chats/:bot/questions` | from the teammate's own reply: `{title, question, choices?, background?}` saves one, with `id` it changes that one (what is left out stays), `{id, close: true, note?}` closes it | 200 `{id, title, closed}` | 400 a missing or too long text, 403, 404 not one of its own, 409 a title that is saved already, one that isn't open any more or is being answered |
+| GET | `/api/chat-page/questions` | user only | 200 `{questions}`, newest first | 403, 409 the page is off |
+| GET | `/api/chat-page/questions/:id/place` | user only | 200 `{bot, uuid, before}`: the reply that asked, `before` as a search's hit has it; `uuid` null while it is still being written | 403, 409 |
+| POST | `/api/chat-page/questions/:id/answer` | `{text, typed, rev, requestId?}`; user only | 200 `{questions}` without it | 400, 403, 409 it changed since `rev`, is closed or being answered, its teammate isn't there any more, or the message can't be sent now (nothing was sent) |
+| POST | `/api/chat-page/questions/:id/dismiss`, `.../reopen`, `.../snooze`, `.../unsnooze` | snooze `{hours?}` (up to 720; none: 24) or `{forever: true}`, else `{}`; user only | 200 `{questions}` | 400, 403, 404 or 409 not open any more; `reopen` (Undo of a dismiss) 409 when it can't be undone |
 | POST | `/api/chat-page/chats/:bot/answer` | `{board, ticketId}`, from the teammate's reply | 200 `{ok, board, ticketId, title, text}`: the board gave the user's own message of this turn (`text`) to that ticket as the user's answer | 403, 400, 404 no such ticket, 409 (below) |
 | POST | `/api/chat-page/chats/:bot/send-file` | `{path}` (absolute), from the teammate's reply (`send_file`) | 201 `{name, url, bytes, image}`, as a ticket's `.../send-file` | 403 not this chat's own live reply, outside the allowed folders (below) or hidden; 404 no such file; 400 empty or relative path, a folder; 415 a kind the chat can't show; 413 over 25 MB; 409 the page is off, or the file changed meanwhile |
 | POST | `/api/chat-page/chats/:bot/trips` | `{board, ask, visit?}` or `{board, visit, stop: true}`, from the teammate's reply (`go_to_board`); `board` a slug or a name, `visit` an earlier trip that goes on | 200 `{visit, board, name}` at once, or `{stopped}` | 403 not this chat's own live reply, 400 no `ask`, 404 no such board or trip, 409 the page is off, or the reply was stopped, 503 the board is about to restart |
@@ -2471,6 +2477,18 @@ nothing was said in its chat since; no other ticket's title, and no waiting tick
 `.../send-file` copies a file into the attachments and answers with its link; the teammate puts that link in its reply, which is what shows the file. Allowed, after links are resolved: the
 chat's own folder (`profiles/<home>/chats/home<bot>/outputs`, made at each turn), the chats' home board's folder, `profiles/<board>/tickets/<id>/outputs` of any ticket the board
 knows, and `profiles/<board>/chats/<trip>/outputs` of this teammate's own trips. Never a hidden file or one in a hidden folder.
+
+**Saved questions.** A teammate saves a question of its own when work can't go on without the user's decision. It waits under Needs you on the
+Chat page without a ticket and without an AI at work, and counts on that page only. One of them: `{id, bot, rev, at, title, question, choices, background,
+reply, snoozedUntil}`; `reply` is the `uuid` of the reply that asked, `snoozedUntil` null when it waits now, `rev` goes up with each change. At most 120 characters
+in `title`, 1000 in `question`, 6 choices of 200 and 20000 in `background`.
+- An answer goes to that teammate's chat as the user's own message, also days later or while a reply is on its way; the turn says which question it answers, with its
+  background, and the entry of the message has `answered` (the title). The same `requestId` again does nothing. An answer to an older `rev` is refused, so a yes never counts for a draft the user hasn't seen.
+- A tapped suggested answer under the reply that asked closes the question too when it is one of its choices. Under an earlier reply, from before the question changed, it is refused (409).
+- `POST .../answer` never passes such an answer on to a ticket, unless the message has the ticket's title or id.
+- Every turn of the chat names the open ones, also those put off. Each 5th message of the user also asks the teammate whether one is missing, with the last closed ones.
+- Those of a hidden or deleted teammate, or of an earlier home of the chats, are not listed and can't be answered; they are back when the chat is. A deleted board takes its own along.
+- They stay over a restart and `/clear`. Every change sends `chatpage.updated`.
 
 `GET /api/chat-page`:
 

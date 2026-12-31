@@ -7,7 +7,7 @@ use std::collections::VecDeque;
 use ckanban_core::time;
 use serde_json::{Value, json};
 
-use super::{ChatPage, Fail, Place, chats::Spot};
+use super::{ChatPage, Fail, Place, chats::{Spot, spots}};
 
 const HITS: usize = 20;
 const PAGE: usize = 60;
@@ -113,6 +113,17 @@ fn message(rows: u64, row_at: impl Fn(u64) -> Result<Value, Fail>, r: &str, befo
 }
 
 impl ChatPage {
+    /// The cursor of the page with the reply of `row` and up to `NEWER` newer entries, as a hit's `before`.
+    pub(super) fn page_with_reply(&self, at: &Place, row: u64) -> Result<String, Fail> {
+        let r = self.d.chats.page_row(&at.home, &at.bot, row).map_err(|e| (500, e.to_string()))?;
+        let [reply, _] = spots(row, &r);
+        let from = format!("{}~{}~{}", reply.0, self.d.chats.page_rows(&at.home, &at.bot), reply.1);
+        let (found, top) = self.newer(&self.lines.reading(at), at, &from, NEWER + 1)?;
+        // Not ending on a question, as a hit's page.
+        let end = found.iter().rposition(|f| !f.1).and_then(|i| found.get(i)).map_or(reply, |f| f.0.clone());
+        Ok(after(&end, top))
+    }
+
     /// `GET .../chats/:bot/message?ref=&before=&after=`: `{messages: [{ref, at, kind, text, cut}], more}`, oldest first: the
     /// whole message `r` names, with up to `before` earlier and `after` later ones (the board's lines aren't among them).
     /// `cut`: the length of a text too long to give whole. `more`: neighbours asked for were left out.

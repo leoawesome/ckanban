@@ -231,6 +231,9 @@ impl QuickChats {
                 } else if let Some(reply) = body.get("answers").filter(|a| !a.is_null()) {
                     fields.insert("homeAnswers".into(), reply.clone());
                 }
+                if let Some(q) = body.get("question").filter(|q| q.is_object() && retry.is_none()) {
+                    fields.insert("homeQuestion".into(), q.clone());
+                }
                 // Only the user's page gets here with a message; it says whether they typed it (`typed`).
                 let writer = match retry {
                     Some(_) => self.get(slug, &cid).map(|c| page::asked_by(&c)).unwrap_or_default(),
@@ -323,6 +326,9 @@ impl QuickChats {
             // After a fresh start of this very moment.
             let ms = (now_ms() as u64).max(fresh::since(c) as u64 + 1);
             c.insert("homeSourceMs".into(), json!(ms));
+            // How many the user sent, for the reminder about saved questions.
+            let asked = c.get("homeAsked").and_then(Value::as_u64).unwrap_or(0) + 1;
+            c.insert("homeAsked".into(), json!(asked));
             c.insert(
                 "homePending".into(),
                 json!({"user":msg,"at":now(),"sourceMs":ms}),
@@ -400,6 +406,9 @@ impl QuickChats {
             "at":now(), "user":user, "assistant":reply, "provider":c.get("provider"),
             "sourceMs":source.cloned().unwrap_or(json!(0))
         });
+        if let Some(q) = input.and_then(|t| t.get(page::ANSWERED)) {
+            t[page::ANSWERED] = q.clone();
+        }
         if let Some(l) = c.get("homeRowTrips") {
             t["trips"] = l.clone();
         }

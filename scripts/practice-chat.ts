@@ -1,7 +1,7 @@
 /**
  * The practice board's sample of the Chat page (`<data>/chat-page/` and the teammates' home chats on the bakery's board,
  * contracts/data-files.md): the page switched on, a long chat with the main teammate over three days, with tickets it handed
- * out on three boards, their news and a reminder, and a second, shorter chat. The server reads them like real ones.
+ * out on three boards, their news and a reminder, two questions saved for the user, and a second, shorter chat. The server reads them like real ones.
  */
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -12,7 +12,10 @@ type News = { ago: number; what: "asks" | "ready" | "stuck" | "done" | "reminder
 
 const MIN = 60_000;
 
-export function sampleChats(home: string, board: string, id: (key: string) => string, chats: { bot: string; said: Said[]; news: News[]; seenAgo: number }[]): void {
+/** A question the teammate saved in its `row`th reply. */
+type Asked = { ago: number; row: number; title: string; question: string; choices: string[]; background?: string };
+
+export function sampleChats(home: string, board: string, id: (key: string) => string, chats: { bot: string; said: Said[]; news: News[]; seenAgo: number; asked?: Asked[] }[]): void {
   const now = Date.now();
   const iso = (ms: number) => new Date(ms).toISOString();
   const root = join(home, "chat-page");
@@ -51,6 +54,10 @@ export function sampleChats(home: string, board: string, id: (key: string) => st
     });
     seen[bot] = now - seenAgo * MIN;
   }
+  const open = chats.flatMap(({ bot, asked = [] }) => asked.map((q, i) => ({
+    id: `q_${bot.slice(0, 8)}${String(i).padStart(2, "0")}`, home: board, bot, at: iso(now - q.ago * MIN), rev: 1, row: q.row, title: q.title, question: q.question, choices: q.choices, background: q.background ?? "",
+  })));
+  write(join(root, "questions.json"), { open: open.sort((a, b) => a.at.localeCompare(b.at)), closed: [] });
   write(join(root, "settings.json"), { on: true, home: board });
   writeFileSync(join(root, "handed.json"), JSON.stringify({ [board]: handed }) + "\n");
   write(join(root, "seen.json"), { [board]: seen });

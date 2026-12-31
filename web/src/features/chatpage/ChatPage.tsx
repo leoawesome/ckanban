@@ -1,19 +1,19 @@
 // The Chat page: the user talks to one main teammate for all boards, and opens and answers every ticket beside the
 // chat. Computers: teammates, chat, tickets. Phones: the chat, with one row on top that opens the teammates and the tickets.
 // The server's side is contracts/api.md, "Chat page". This file only puts the parts in place.
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { RAIL_W } from "../../app/panelState";
 import { afterBackSteps, useBackEntry } from "../../app/backEntry";
 import { TeamIcon, TicketIcon } from "../../components/icons";
 import { LoadState } from "../../components/formParts";
-import type { ChatPageState } from "../../lib/api";
+import { api, type ChatPageState, type PageQuestion } from "../../lib/api";
 import type { ChatTools } from "./ChatTools";
 import { ChatPane } from "./ChatPane";
 import { BrowserPane } from "./BrowserPane";
 import { ColumnEdges } from "./ColumnEdges";
 import { FileLinksProvider, type FilePane, type OpenFile } from "../files/FileViewer";
 import { placeForPages } from "../webview/openInApp";
-import type { ChatPlace, TicketToOpen } from "./place";
+import type { AskedAt, ChatPlace, TicketToOpen } from "./place";
 import { othersNews, TeammateButton, TeammateList } from "./TeammateList";
 import { TicketsLine } from "./TicketsLine";
 import { useHomeView } from "./homeView";
@@ -21,6 +21,8 @@ import { MatesContext } from "./ticketWords";
 import { TicketsSide } from "./TicketsSide";
 import { keyOf, useAllTickets } from "./useAllTickets";
 import type { ChatPageData } from "./useChatPage";
+import { QuestionsContext, useQuestions } from "./useQuestions";
+import { tapFailed } from "../../components/tapFailed";
 import { watchScrolling } from "../../lib/scrollLine";
 
 /** Both sides and the chat, in a window of 1280px beside the icon column. Narrower, one side shows at a time. */
@@ -69,6 +71,18 @@ export function ChatPage({ page, phone, tools, onMates, web, onWeb, onDirty, cov
 
 function Page({ page, state, phone, tools, onMates, web, onWeb, onDirty, covered, place, onPlace, onOpenTicket, onOpenTeammate }: Parameters<typeof ChatPage>[0] & { state: ChatPageState }) {
   const all = useAllTickets();
+  const saved = useQuestions();
+  /** A question's title was pressed: its chat opens where it was asked. */
+  const [askedAt, setAskedAt] = useState<AskedAt | null>(null);
+  const toQuestion = useRef((_: string) => {});
+  toQuestion.current = (bot) => onPlace({ bot, ticket: place.ticket });
+  const show = useCallback((q: PageQuestion) => {
+    api.questionPlace(q.id).then(({ bot, uuid, before }) => {
+      setAskedAt({ bot, hit: uuid && before ? { uuid, before, at: q.at, kind: "reply", text: q.question } : null });
+      toQuestion.current(bot);
+    }, (e) => tapFailed(e, "show", q.title));
+  }, []);
+  const questions = useMemo(() => ({ ...saved, show }), [saved, show]);
   useEffect(watchScrolling, []);
   const { ref, wide } = useWide();
   /** The one side a narrow window shows. */
@@ -147,16 +161,16 @@ function Page({ page, state, phone, tools, onMates, web, onWeb, onDirty, covered
     </button>
   );
   return (
-    <MatesContext.Provider value={state.chats}><div ref={ref} className={`chatp${phone ? "" : wide ? " wide" : ` narrow side-${side}`}${web || (file && !phone) ? " web" : ""}`}>
+    <MatesContext.Provider value={state.chats}><QuestionsContext.Provider value={questions}><div ref={ref} className={`chatp${phone ? "" : wide ? " wide" : ` narrow side-${side}`}${web || (file && !phone) ? " web" : ""}`}>
       <FileLinksProvider slug={chat?.homeBoard?.slug ?? state.home ?? ""} back={phone ? "Chat" : undefined} pane={pane} fileRef={openFile} onDirty={onDirty} onOpen={() => { if (web) onWeb(false); }}>
       {!phone && (wide || side === "mates") && list}
       <ChatPane key={chat?.bot ?? ""} page={page} chat={chat} phone={phone} top={phone && <><TeammateButton {...mates} /><TicketsLine all={all} view={view} covered={covered} onOpen={open} /></>} side={other} ticket={place.ticket} covered={covered || hidden}
-        onOpenTicket={open} asks={place.asks} onAsked={() => onPlace({ ...place, asks: undefined })} onAsks={toAsks} onOpenTeammate={onOpenTeammate} />
+        onOpenTicket={open} asks={place.asks} onAsked={() => onPlace({ ...place, asks: undefined })} onAsks={toAsks} askedAt={askedAt} onAskedAt={() => setAskedAt(null)} onOpenTeammate={onOpenTeammate} />
       {!phone && <TicketsSide all={all} view={view} ticket={place.ticket} asked={asked} away={!tickets} onOpen={open} onBack={() => onPlace({ ...place, ticket: null })} />}
       {!phone && !web && !file && <ColumnEdges page={ref} only={wide ? null : side} />}
       {web && !phone && <BrowserPane full={webFull} onFull={setWebFull} start={webAt} onClose={() => onWeb(false)} />}
       {!wide && !matesShown && tools?.note && <div className="chatp-note">{tools.note}</div>}
       </FileLinksProvider>
-    </div></MatesContext.Provider>
+    </div></QuestionsContext.Provider></MatesContext.Provider>
   );
 }

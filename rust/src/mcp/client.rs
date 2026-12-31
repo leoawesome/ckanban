@@ -251,6 +251,13 @@ impl Client {
     pub async fn keep_for_chat(&self, bot: &str, body: &Value) -> R<Value> {
         self.req("POST", &format!("/api/chat-page/chats/{}/rules", enc(bot)), Some(body), vec![]).await
     }
+    /// The teammate's saved questions in that chat (`chatpage/questions.rs`).
+    pub async fn page_questions(&self, bot: &str) -> R<Value> {
+        self.get(&format!("/api/chat-page/chats/{}/questions", enc(bot)), vec![]).await
+    }
+    pub async fn save_page_question(&self, bot: &str, body: &Value) -> R<Value> {
+        self.req("POST", &format!("/api/chat-page/chats/{}/questions", enc(bot)), Some(body), vec![]).await
+    }
     pub async fn tickets_by_ids(&self, slug: &str, ids: &[String]) -> R<Value> {
         let list = ids.iter().map(|i| enc(i)).collect::<Vec<_>>().join(",");
         self.get(&format!("{}?scope=ids&ids={list}", Self::t(slug, None)), vec![]).await

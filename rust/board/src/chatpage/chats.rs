@@ -27,6 +27,15 @@ const PAGE_MAX: usize = 60;
 /// The open tickets a new session is told about at most.
 const OPEN_MAX: usize = 30;
 
+/// What a message to a chat answers.
+#[derive(Clone, Copy)]
+pub(super) enum Answers<'a> {
+    /// What stands in the chat, if anything.
+    Said,
+    /// The saved question with this id, as it was at this `rev`.
+    Question(&'a str, u64),
+}
+
 /// Where an entry stands: its time, then its rank among entries of the same time. Every entry has its own.
 pub(super) type Spot = (f64, String);
 
@@ -85,7 +94,7 @@ fn times(r: &Value) -> (f64, f64) {
 }
 
 /// The spots of a row's reply and of its question (`back` leaves out a question that isn't there).
-fn spots(row: u64, r: &Value) -> [Spot; 2] {
+pub(super) fn spots(row: u64, r: &Value) -> [Spot; 2] {
     let (done, asked) = times(r);
     [(if r["assistant"].is_string() { done } else { asked }, format!("a{row:012}1")), (asked, format!("a{row:012}0"))]
 }
@@ -170,7 +179,9 @@ fn back(lines: &Reading, starts: &[Value], bot: &str, rows: u64, row_at: impl Fn
             }
         }
         if r["user"].is_string() && within(&user) {
-            found.push((user, row, json!({ "uuid": uuid("user"), "at": time::iso(asked), "kind": "user", "text": r["user"] })));
+            let mut e = json!({ "uuid": uuid("user"), "at": time::iso(asked), "kind": "user", "text": r["user"] });
+            mark_answered(&mut e, &r);
+            found.push((user, row, e));
         }
         next_asked = Some(asked);
         row -= 1;
@@ -199,6 +210,13 @@ fn back(lines: &Reading, starts: &[Value], bot: &str, rows: u64, row_at: impl Fn
     let next = found.iter().filter(|f| f.1 > 0).map(|f| f.1).min().unwrap_or(top);
     let cut = found.last().filter(|_| more).map(|f| format!("{}~{next}~{}", f.0.0, f.0.1));
     Ok(Found { entries: found, top, older: cut })
+}
+
+/// A message that answers a saved question says which one.
+fn mark_answered(e: &mut Value, from: &Value) {
+    if let Some(t) = from["answered"]["title"].as_str() {
+        e["answered"] = t.into();
+    }
 }
 
 /// What a reply handed out and saved: the lines from its question on, while `its` says their time is in the reply;
@@ -398,7 +416,9 @@ impl ChatPage {
                     }
                     continue;
                 }
-                entries.push(json!({ "uuid": format!("{}-{}", at.bot, q["id"].as_str().unwrap_or("")), "at": q["at"], "kind": "user", "text": q["text"], "queued": true }));
+                let mut e = json!({ "uuid": format!("{}-{}", at.bot, q["id"].as_str().unwrap_or("")), "at": q["at"], "kind": "user", "text": q["text"], "queued": true });
+                mark_answered(&mut e, &q);
+                entries.push(e);
             }
         }
         self.mark_asked(&mut entries);
@@ -469,9 +489,15 @@ impl ChatPage {
     /// `POST .../messages` `{text, typed, answers?, requestId?}` or `{retry}`: 202 with the chat, or `{accountBlock}`. A
     /// message whose `requestId` went in before does nothing: the chat with `sentBefore`. (A retry's token works once.)
     pub fn send(&self, at: &Place, body: &Value) -> Result<Value, Fail> {
-        let retry = body["retry"].is_string();
+        self.send_for(at, body, Answers::Said)
+    }
+
+    /// `send`, also for an answer to a saved question. The question is taken before the message goes and closed once it is in.
+    pub(super) fn send_for(&self, at: &Place, body: &Value, to: Answers) -> Result<Value, Fail> {
+        let from_list = matches!(to, Answers::Question(..));
+        let retry = !from_list && body["retry"].is_string();
         // `/clear` alone is no message to the teammate, whichever page sent it.
-        if !retry && body["text"].as_str().is_some_and(|t| t.trim() == COMMAND) {
+        if !retry && !from_list && body["text"].as_str().is_some_and(|t| t.trim() == COMMAND) {
             self.start_afresh(at)?;
             return Ok(self.d.chats.page_view(&at.home, &at.bot).unwrap_or(json!({})));
         }
@@ -486,8 +512,20 @@ impl ChatPage {
             }
             Sent::Busy => return Err((503, sent_ids::BUSY.into())),
         };
-        let m = if retry { json!({ "retry": body["retry"] }) } else { json!({ "text": body["text"], "typed": body["typed"], "answers": body["answers"] }) };
-        let mut v = self.d.chats.page_send(&at.home, &at.bot, m).map_err(|e| (409, e.to_string()))?;
+        let taken = match to {
+            Answers::Question(id, rev) => Some(self.take_question(id, rev, body["requestId"].as_str())?),
+            Answers::Said if !retry && body["answers"].is_string() => self.take_tapped(at, &body["answers"], body["text"].as_str().unwrap_or(""))?,
+            Answers::Said => None,
+        };
+        let m = if retry { json!({ "retry": body["retry"] }) } else {
+            json!({ "text": body["text"], "typed": body["typed"], "answers": if from_list { &Value::Null } else { &body["answers"] }, "question": taken.as_ref().map(|t| &t.shown) })
+        };
+        let r = self.d.chats.page_send(&at.home, &at.bot, m);
+        if let Some(t) = &taken {
+            if r.as_ref().is_ok_and(|v| !(v["accountBlock"].is_object() && v["id"].is_null())) { self.went(t) } else { self.stayed(t) }
+            self.emit(Some(&at.bot));
+        }
+        let mut v = r.map_err(|e| (409, e.to_string()))?;
         if v["accountBlock"].is_object() && v["id"].is_null() {
             // Nothing went in, so the id stays free. The page asks whether the sign-in is newer than this.
             v["accountBlock"]["at"] = time::iso(time::now_ms()).into();

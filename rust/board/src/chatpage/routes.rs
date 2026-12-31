@@ -13,13 +13,13 @@ pub fn claims(parts: &[String]) -> bool {
 }
 
 /// A chat's text and everything done in it is the user's alone; the settings and the ticket list follow the board's rule.
-/// `answer`, `send-file` and `trips` are the teammate's own calls, from its reply; a trip's Stop and Try again are the user's.
+/// `answer`, `send-file`, `questions` (of one chat) and `trips` are the teammate's own calls, from its reply; a trip's Stop and Try again are the user's.
 pub fn private(parts: &[String]) -> bool {
-    parts.get(1).is_some_and(|p| p == "chats") && !from_reply(parts)
+    parts.get(1).is_some_and(|p| p == "questions" || p == "chats" && !from_reply(parts))
 }
 
 pub fn from_reply(parts: &[String]) -> bool {
-    parts.get(1).is_some_and(|p| p == "chats") && (parts.get(3).is_some_and(|p| p == "answer" || p == "send-file") || parts.len() == 4 && parts[3] == "trips")
+    parts.get(1).is_some_and(|p| p == "chats") && (parts.get(3).is_some_and(|p| p == "answer" || p == "send-file" || p == "questions") || parts.len() == 4 && parts[3] == "trips")
 }
 
 /// A teammate writes to another one, from its reply in a chat of the page or in a chat that began there. The path names
@@ -51,6 +51,18 @@ pub async fn answer(d: &Arc<ChatPage>, method: &str, parts: &[String], query: &s
                 let up = asker.ok_or((403, "Only a teammate's own reply on the Chat page can write to a teammate here.".to_string()))?;
                 d.ask(&up, &sent()?).map(|v| (200, v))
             }
+            (m, ["questions", rest @ ..]) => {
+                if !d.settings().map_err(|e| (500, e))?.0 {
+                    return Err((409, "The Chat page is off".to_string()));
+                }
+                match (m, rest) {
+                    ("GET", []) => d.questions().map(|v| (200, v)),
+                    ("GET", [id, "place"]) => d.place_of_question(id).map(|v| (200, v)),
+                    ("POST", [id, "answer"]) => d.answer_question(id, &sent()?).map(|v| (200, v)),
+                    ("POST", [id, what @ ("dismiss" | "reopen" | "snooze" | "unsnooze")]) => d.press_question(id, what, &sent()?).map(|v| (200, v)),
+                    _ => Err((404, "not found".to_string())),
+                }
+            }
             (m, ["chats", bot, rest @ ..]) => {
                 if !d.settings().map_err(|e| (500, e))?.0 {
                     return Err((409, "The Chat page is off".to_string()));
@@ -66,6 +78,8 @@ pub async fn answer(d: &Arc<ChatPage>, method: &str, parts: &[String], query: &s
                     ("POST", ["fresh", "undo"]) => d.undo_afresh(&at, &sent()?).map(|v| (200, v)),
                     ("POST", ["seen"]) => d.seen(&at).map(|v| (200, v)),
                     ("POST", ["answer"]) => d.answer(&at, &sent()?).map(|v| (200, v)),
+                    ("GET", ["questions"]) => d.own_questions(&at).map(|v| (200, v)),
+                    ("POST", ["questions"]) => d.save_question(&at, &sent()?).map(|v| (200, v)),
                     ("POST", ["send-file"]) => d.send_file(&at, &sent()?).map(|v| (201, v)),
                     ("POST", ["trips"]) => d.trip(&at, &sent()?).map(|v| (200, v)),
                     ("POST", ["trips", board, chat, what @ ("stop" | "again")]) => d.trip_press(&at, board, chat, *what == "again").map(|v| (200, v)),

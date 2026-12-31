@@ -89,9 +89,9 @@ export function ChatEntries({ rows, tickets, current, later, round, hit, seen, o
       <Fragment key={r.uuid}>
         {r.layout.divider && <TimeDivider label={r.layout.divider} />}
         {r.kind === "fresh" ? <FreshLine e={r.e} use={line} /> : r.kind === "user" ? (
-          r.e.queued ? <Queued text={r.e.text} entry={r.uuid} />
+          r.e.queued ? <Queued text={r.e.text} entry={r.uuid} answered={r.e.answered} />
           : <UserMessage copyIcon at={r.at} text={r.e.text} entry={r.uuid} off={null} seen={r.uuid === lastUser ? seen : undefined} className={mark ? "chatp-hit" : undefined}
-              onError={(m) => toast(m, { tone: "error" })}><Markdown text={r.e.text} /></UserMessage>
+              onError={(m) => toast(m, { tone: "error" })}>{r.e.answered && <Answers title={r.e.answered} />}<Markdown text={r.e.text} /></UserMessage>
         ) : r.kind === "reply" ? turn(
           <>
             {r.e.text !== null && shownReply(r.e.text) && <Words text={shownReply(r.e.text)} />}
@@ -128,11 +128,14 @@ export function ChatEntries({ rows, tickets, current, later, round, hit, seen, o
   </>;
 }
 
+/** Over the user's words: the saved question they answer. */
+const Answers = ({ title }: { title: string }) => <span className="chatp-answers">Answer to: {title}</span>;
+
 /** A message that waits for the reply before it. `waitsFor`: when it goes out, if a limit or a sign-out stopped that one. */
-export function Queued({ text, entry, waitsFor = "goes after this reply" }: { text: string; entry?: string; waitsFor?: string }) {
+export function Queued({ text, entry, answered, waitsFor = "goes after this reply" }: { text: string; entry?: string; answered?: string; waitsFor?: string }) {
   return (
     <div className="me-wrap" data-entry={entry}>
-      <div className="conv-msg user pending"><Markdown text={text} /></div>
+      <div className="conv-msg user pending">{answered && <Answers title={answered} />}<Markdown text={text} /></div>
       <div className="me-meta"><ClockIcon size={12} aria-hidden />Waiting · {waitsFor}</div>
     </div>
   );

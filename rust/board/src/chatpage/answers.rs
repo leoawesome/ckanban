@@ -31,6 +31,7 @@ pub const SEND_CARD: &str = "That ticket waits for the user's Send on a message 
 pub const BOX: &str = "That ticket waits for keys or a connection, which the user adds in the box in the ticket.";
 pub const NO_QUESTION: &str = "That ticket asks the user nothing now.";
 pub const NOT_THIS_CHAT: &str = "Nothing was passed on: this chat didn't start that ticket and the user's message doesn't have its title. Don't explain that to them. When it is clear which ticket they mean, write only \"Tap to send it to <title>.\" and suggest one answer: the whole title, a colon, their own words. More than one ticket was refused: one answer with all of them, \"Tap to send all three.\" A yes to sending, paying, deleting or publishing is never put together with others: ask for it alone, in a full sentence. When it isn't clear, ask which ticket they mean.";
+pub const SAVED_QUESTION: &str = "Nothing was passed on: this message answers a question you saved, not that ticket. Ask the user about the ticket on its own.";
 pub const ASKED_LATER: &str = "That ticket asked its question after the user wrote this message. Tell them what it asks and let them answer.";
 pub const TWICE: &str = "This message was already passed on to that ticket.";
 
@@ -224,6 +225,10 @@ impl ChatPage {
         let seen = known.then(|| self.seen_now(slug, id)).flatten().ok_or_else(|| (404, format!("ticket {id} not found on board {slug}")))?;
         if turn.text.trim_start().starts_with('/') {
             return Err(no(409, COMMAND));
+        }
+        // Said to a question the teammate saved itself: a "Yes" there is none for a ticket that waits too.
+        if turn.question && !names(&turn.text, &seen.t) {
+            return Err(no(409, SAVED_QUESTION));
         }
         // Before the question: the message itself has cleared it by now.
         let k: Key = (slug.into(), id.into());

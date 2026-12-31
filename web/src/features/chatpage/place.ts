@@ -1,3 +1,5 @@
+import type { ChatSearchHit } from "../../lib/api";
+
 /** What the Chat page shows: a teammate's chat (null: the main one's) and, on a computer, the ticket beside it (null: the list). */
 export interface ChatPlace {
   bot: string | null;
@@ -5,6 +7,8 @@ export interface ChatPlace {
   /** The chat opens at this ticket's question; gone once it stands there. */
   asks?: { board: string; id: string };
 }
+/** The message in a teammate's chat where it asked a saved question; `hit` null: it is still being written. A new object for each press. */
+export interface AskedAt { bot: string; hit: ChatSearchHit | null }
 export const NO_PLACE: ChatPlace = { bot: null, ticket: null };
 /** A ticket to open. `asked`: with its Answer, so at the card, form or box that waits. */
 export interface TicketToOpen { board: string; id: string; asked?: boolean }

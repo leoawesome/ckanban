@@ -362,6 +362,7 @@ mod tests {
             rules: Arc::new(|_, _| String::new()),
             open: Arc::new(|_, _| String::new()),
             asked: Arc::new(|_, _| String::new()),
+            questions: Arc::new(|_, _, _| String::new()),
         });
         let told: Arc<Mutex<Vec<Asked>>> = Arc::default();
         let t2 = told.clone();

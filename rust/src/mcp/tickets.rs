@@ -57,6 +57,7 @@ pub async fn run(name: &str, a: &Value, cx: &Ctx) -> Option<R<String>> {
         "get_family" => get_family(a, cx).await,
         "search_chat" => search_chat(a, cx).await,
         "keep_for_chat" => keep_for_chat(a, cx).await,
+        "chat_questions" => chat_questions(a, cx).await,
         "read_chat" => read_chat(a, cx).await,
         "create_ticket" => create_ticket(a, cx).await,
         "update_ticket" => update_ticket(a, cx).await,
@@ -225,6 +226,56 @@ async fn keep_for_chat(a: &Value, cx: &Ctx) -> R<String> {
     let r = cx.client.keep_for_chat(bot, &Value::Object(body)).await?;
     let kept = s(&r, "text").filter(|t| !trim(t).is_empty()).unwrap_or("(nothing)");
     Ok(format!("Saved. It counts from the next message on, in this chat only; the user can change or undo it here. Kept now:\n{kept}"))
+}
+
+/// The teammate's own questions that stand under Needs you on the Chat page.
+async fn chat_questions(a: &Value, cx: &Ctx) -> R<String> {
+    use ckanban_board::chatpage::news::quote;
+    let Some(bot) = page_chat(cx) else {
+        return err("this works only in a reply on the Chat page; in a ticket ask with ask_questions");
+    };
+    let action = opt_str(a, "action").unwrap_or("list");
+    if action == "list" {
+        let r = cx.client.page_questions(bot).await?;
+        let lines: Vec<String> = js::arr(&r, "questions")
+            .iter()
+            .map(|q| {
+                let choices: Vec<String> = js::arr(q, "choices").iter().filter_map(Value::as_str).map(quote).collect();
+                let mut l = format!("{} {}, saved {}: {}", sh(q, "id"), quote(&sh(q, "title")), js::local_time_of(get(q, "at")), json!(sh(q, "question")));
+                if let Some(u) = s(q, "snoozedUntil") {
+                    l += &if u.starts_with("9999") { "\n  put off by the user until they bring it back".to_string() } else { format!("\n  put off by the user until {}", js::local_time(u)) };
+                }
+                if !choices.is_empty() {
+                    l += &format!("\n  choices: {}", choices.join(", "));
+                }
+                if let Some(b) = s(q, "background").filter(|b| !b.is_empty()) {
+                    l += &format!("\n  background: {}", json!(b));
+                }
+                l
+            })
+            .collect();
+        return Ok(if lines.is_empty() { "You have no saved question that waits for the user.".into() } else { lines.join("\n") });
+    }
+    if action != "save" && action != "close" {
+        return err("action must be list, save or close");
+    }
+    let mut body = Map::new();
+    for k in ["id", "title", "question", "choices", "background", "note"] {
+        if let Some(v) = get(a, k).filter(|v| !v.is_null()) {
+            body.insert(k.into(), v.clone());
+        }
+    }
+    let new = !body.contains_key("id");
+    if action == "close" {
+        body.insert("close".into(), true.into());
+    }
+    let r = cx.client.save_page_question(bot, &Value::Object(body)).await?;
+    let (id, title) = (sh(&r, "id"), quote(&sh(&r, "title")));
+    Ok(match (action, new) {
+        ("close", _) => format!("Closed {id} {title}: it no longer stands under Needs you."),
+        (_, true) => format!("Saved as {id} {title}. It stands under Needs you until the user answers or dismisses it, or you close it. Ask it in your reply too."),
+        _ => format!("Changed {id} {title}. The user sees it as it is now."),
+    })
 }
 
 /// A message of the chat as one line. Its text is one JSON string: a text quoted in it can't look like a line of its own.

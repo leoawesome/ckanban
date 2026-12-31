@@ -673,6 +673,9 @@ impl ChatPage {
         {
             eprintln!("[board] chat page: {}: {e}", dir.display());
         }
+        if let Err(e) = self.questions_gone(slug) {
+            eprintln!("[board] chat page: {slug}: {e}");
+        }
         let took = |v: &mut Value| v.as_object_mut().is_some_and(|o| o.shift_remove(slug).is_some());
         let seen = {
             let _l = self.lock.lock();

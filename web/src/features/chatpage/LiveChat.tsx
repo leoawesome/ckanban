@@ -27,7 +27,7 @@ import { signInError } from "../board/cardState";
 import { checkAnswer, SendRecovery, useSendRecovery, type Failure } from "../chat/SendRecovery";
 import { Markdown } from "../chat/Transcript";
 import { accountBlock, type Unsent } from "../quickchat/accountBlock";
-import { useOpenReplies } from "./answers";
+import { useListed, useOpenReplies } from "./answers";
 import { ChatEntries, Queued, Words } from "./ChatEntries";
 import { chatRows, firstNews, isNews, newReply, sinceFresh, splitReplies } from "./chatRows";
 import { COMMAND, FreshWaits, UndoFresh, useClearPicker, WhatsNext } from "./FreshStart";
@@ -39,6 +39,7 @@ import { useCovered } from "./useCovered";
 import type { PageChatData } from "./usePageChat";
 import type { ChatPlace, TicketToOpen } from "./place";
 import { useAsks } from "./useAsks";
+import { questionKey, useQuestionList } from "./useQuestions";
 
 /** Why a reply was cut off, from the chat's `error`. The sign-in words are Claude's own; the strip on top has the button. */
 const cutWords = (error: string, claude: boolean) =>
@@ -64,6 +65,8 @@ const TOO_LATE = "This question was answered or has changed. Your answer was not
 
 /** For this long after a tap or a key in a question, the chat doesn't move it. */
 const IN_FORM_MS = 30_000;
+/** How long a shown message stays marked. */
+const SPOT_MS = 4000;
 
 /** A message on its way: `known`, the entries there were, so an older message with the same words isn't taken for it. */
 interface Pending { id: number; text: string; queued: boolean; sent: boolean; known: Set<string> }
@@ -75,7 +78,7 @@ function useRounds(covered: boolean): number {
   return n.current.rounds;
 }
 
-export function LiveChat({ chat, home, data, newFrom, phone, covered, current, onOpenTicket, asks, onAsked, onAsks, onChange, freshen }: {
+export function LiveChat({ chat, home, data, newFrom, phone, covered, current, onOpenTicket, asks, onAsked, onAsks, onChange, freshen, spot, onSpotEnd }: {
   chat: PageChat;
   home: string;
   data: PageChatData;
@@ -91,6 +94,9 @@ export function LiveChat({ chat, home, data, newFrom, phone, covered, current, o
   onChange: () => void;
   /** "Start fresh" in the ⋯ menu: called from there. */
   freshen: { current: () => void };
+  /** The message to show and mark for a moment: a teammate's saved question was pressed in the list. */
+  spot?: { uuid: string } | null;
+  onSpotEnd?: () => void;
 }) {
   const { bot, label } = chat;
   const { view, failed, older, reload, reads: readNo, loadOlder } = data;
@@ -265,6 +271,19 @@ export function LiveChat({ chat, home, data, newFrom, phone, covered, current, o
   const hidden = useMemo(() => new Set(earlier ? [] : behind.flatMap((e) => (e.kind === "news" ? [e] : e.kind === "reply" ? e.tickets : []).map((t) => `${t.board}/${t.ticketId}`))
     .filter((k) => !below.some((e) => (e.kind === "news" && k === `${e.board}/${e.ticketId}`) || (e.kind === "reply" && e.tickets.some((t) => k === `${t.board}/${t.ticketId}`))))), [behind, below, earlier]);
   useAsks({ asks, behind: hidden, reveal: () => { stickToBottom.current = false; setOpened(line!.id); }, scroller, view, older, loadOlder, stick: stickToBottom, onThere: onAsked, onMissing: (t) => { onAsked(); onOpenTicket({ ...t, asked: true }); } });
+  useLayoutEffect(() => {
+    if (!spot) return;
+    const el = scroller.current?.querySelector<HTMLElement>(`[data-entry="${CSS.escape(spot.uuid)}"]`);
+    if (el) {
+      stickToBottom.current = false;
+      // A long reply shows from its top.
+      el.scrollIntoView({ block: el.offsetHeight > scroller.current!.clientHeight / 2 ? "start" : "center" });
+      el.tabIndex = -1;
+      el.focus({ preventScroll: true });
+    }
+    const end = setTimeout(() => onSpotEnd?.(), SPOT_MS);
+    return () => clearTimeout(end);
+  }, [spot]);
   const toBottom = () => {
     const el = scroller.current;
     if (!el) return;
@@ -415,7 +434,9 @@ export function LiveChat({ chat, home, data, newFrom, phone, covered, current, o
   const asked = lastSaid?.kind === "reply" && lastSaid.e.text ? lastSaid : null;
   const open = useOpenReplies(asked?.e.text ? splitReplies(asked.e.text).replies : [], asked?.at ?? "", rows.flatMap((r) => r.tickets),
     new Set(asked ? rows.slice(rows.indexOf(asked) + 1).flatMap((r) => r.tickets.map((t) => t.key)) : []), view?.tickets ?? {});
-  const replies = quickReplies({ replies: open, later: [], old: false, busy });
+  // Its question is open in the list: it stands on the page once, also when a later reply offers its choices again.
+  const listed = useListed(), inList = useQuestionList().list.find((q) => questionKey(q) === listed);
+  const replies = quickReplies({ replies: !inList ? open : inList.reply === asked?.e.uuid ? [] : open.filter((r) => !inList.choices.includes(r)), later: [], old: false, busy });
   const edit = (words: string) => {
     suggested.current = { text: words.trim(), answers: asked?.e.uuid };
     setDraft(words);
@@ -463,7 +484,7 @@ export function LiveChat({ chat, home, data, newFrom, phone, covered, current, o
             <p>{chat.does ? "It hands the work" : "It keeps that in mind, gives the work"} to tickets on any board, and tells you here when one needs you.</p>
           </div>
         )}
-        <ChatEntries rows={rows} tickets={view?.tickets ?? {}} current={current} round={round} who={chat} onOpenTicket={onOpenTicket} onAsks={onAsks} onChange={onChange}
+        <ChatEntries rows={rows} tickets={view?.tickets ?? {}} current={current} round={round} hit={spot?.uuid} who={chat} onOpenTicket={onOpenTicket} onAsks={onAsks} onChange={onChange}
           cut={goesOn && !dropped ? null : live?.error && !kept && !running ? cutWords(live.error, chat.runsOn.ai === "claude") : undefined}
           retry={token && !again ? { run: (t) => void send({ token: t }), off: busy } : undefined}
           line={line ? { id: line.id, label, earlier, onEarlier: showEarlier } : undefined}
@@ -480,7 +501,7 @@ export function LiveChat({ chat, home, data, newFrom, phone, covered, current, o
         {stream && <Turn start={afterUser && !waiting.length} className="live"><div aria-busy="true">{liveView(stream).text && <Words text={liveView(stream).text} writing />}</div></Turn>}
         <ReplyAnnouncer live={!!stream} />
         {running && !stream && <WorkingRow start={afterUser && !waiting.length} startedAt={startedAt} activity={stopping ? "Stopping…" : activity} />}
-        {queued.map((e) => e.kind === "fresh" ? <FreshWaits key={e.uuid} waitsFor={waitsFor} /> : <Queued key={e.uuid} text={e.text} entry={e.uuid} waitsFor={waitsFor} />)}
+        {queued.map((e) => e.kind === "fresh" ? <FreshWaits key={e.uuid} waitsFor={waitsFor} /> : <Queued key={e.uuid} text={e.text} entry={e.uuid} answered={e.answered} waitsFor={waitsFor} />)}
         {shown.filter((p) => p.queued).map((p) => <Queued key={p.id} text={p.text} waitsFor={waitsFor} />)}
         {live?.error && !live.accountBlock && !running && !token && <ErrorTurn error={live.error} />}
       </div>

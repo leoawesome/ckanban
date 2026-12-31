@@ -11052,6 +11052,17 @@ button.tk-go:active { opacity: 0.75; }
 .chatp-web[data-full] { position: fixed; inset: var(--share-bar) 0 0; z-index: var(--z-modal); border: 0; }
 .chatp-row-answer { padding: 0 0 var(--sp-3); }
 .chatp-row-answer > .tk-answer { padding-inline: var(--sp-3); }
+/* A teammate's saved question (QuestionRows.tsx): open, it shows whole, with what it is about over the answers. */
+.chatp-row.open .chatp-ask { display: block; }
+.chatp-about { max-height: 40vh; overflow-y: auto; overscroll-behavior: contain; margin: var(--sp-2) 0 var(--sp-3); padding: var(--sp-3) var(--sp-4); border-left: 3px solid var(--border-strong); border-radius: 0 var(--r-md) var(--r-md) 0; background: var(--surface-2); line-height: 1.45; overflow-wrap: anywhere; }
+.chatp-about > :first-child, .chatp-about > :first-child > :first-child { margin-top: 0; }
+.chatp-about > :last-child, .chatp-about > :last-child > :last-child { margin-bottom: 0; }
+.chatp-question-changed { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-4); margin-bottom: var(--sp-3); font-size: var(--fs-sm); font-weight: 600; color: var(--warn); }
+.chatp-question-changed > .btn { flex: none; min-height: var(--tap); }
+.chatp-question-foot { display: flex; flex-wrap: wrap; justify-content: space-between; column-gap: var(--sp-5); margin-top: var(--sp-2); }
+.chatp-question-foot > .link-btn { min-height: var(--tap-desk); }
+.chatp-answers { display: block; margin-bottom: var(--sp-1); font-size: var(--fs-xs); color: var(--muted); overflow-wrap: anywhere; }
+@media (max-width: 720px), (pointer: coarse) { .chatp-question-foot > .link-btn { min-height: var(--tap); } }
 /* A stopped ticket's one button stands where Answer does; words about a failed tap get a line of their own. */
 .chatp-alone { position: relative; }
 .chatp-acts:has(.tk-answer-error) { grid-area: 2 / 1 / auto / -1; justify-self: end; }

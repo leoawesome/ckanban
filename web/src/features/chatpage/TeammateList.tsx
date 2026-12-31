@@ -4,7 +4,7 @@ import { afterBackSteps } from "../../app/backEntry";
 import { ChevronDownIcon, PlusIcon, StarIcon } from "../../components/icons";
 import { Modal } from "../../components/Modal";
 import { toast } from "../../components/toast";
-import { api, type PageChat, type PageTicket } from "../../lib/api";
+import { api, type PageChat, type PageQuestion, type PageTicket } from "../../lib/api";
 import { reducedMotion } from "../../lib/motion";
 import { fullTime, plainPreview, sentTime } from "../../lib/time";
 import { BotEditor } from "../team/BotProfile";
@@ -14,6 +14,7 @@ import { defaultTitle, modelWords } from "./modelWords";
 import { MateFace } from "./TicketRows";
 import { countGroups, needsText, pausedItself, STATE_WORDS } from "./ticketWords";
 import type { ChatPageData } from "./useChatPage";
+import { asking, useQuestionList } from "./useQuestions";
 import { useSteady } from "./useSteady";
 
 /** The last thing said, in one line; nothing yet: what the teammate does. The board's own line names its ticket, so it says what happened with it.
@@ -68,14 +69,15 @@ export function othersNews(chats: PageChat[], open: PageChat | null) {
 }
 
 /** What a teammate's row and the main one's tile both say. `open`: its chat shows, so its reply isn't new. */
-function mateWords(c: PageChat, tickets: PageTicket[] | null, open: boolean, mates?: ReadonlySet<string>) {
+function mateWords(c: PageChat, tickets: PageTicket[] | null, questions: PageQuestion[], open: boolean, mates?: ReadonlySet<string>) {
   const n = tickets ? countGroups(tickets, c.bot, mates) : null;
+  const needs = (n?.needs ?? 0) + asking(questions, c.bot).length;
   const model = modelWords(c.runsOn);
   return {
     said: <>{c.homeBoard && <><em>{c.homeBoard.name}</em> · </>}{c.running ? "Writing…" : lastText(c, tickets)}</>,
     model: model && <span className="chatp-model" title={defaultTitle(c.runsOn)}><span className="sr-only">, on </span>{model}</span>,
     time: c.last && <time dateTime={c.last.at} title={fullTime(c.last.at)}>{when(c.last.at)}</time>,
-    state: n?.needs ? <i className="needs">{needsText(n.needs)}</i> : n?.working ? <i className="working">{n.working} working</i> : null,
+    state: needs ? <i className="needs">{needsText(needs)}</i> : n?.working ? <i className="working">{n.working} working</i> : null,
     fresh: c.fresh > 0 && <><span className="chatp-fresh" aria-hidden>{count(c.fresh)}</span><span className="sr-only">, {c.fresh} new</span></>,
     dot: unread(c, open) && <span className="chatp-newreply" aria-hidden />,
     replied: unread(c, open) && <span className="sr-only">, new reply</span>,
@@ -85,7 +87,7 @@ function mateWords(c: PageChat, tickets: PageTicket[] | null, open: boolean, mat
 interface MateProps { c: PageChat; tickets: PageTicket[] | null; open: boolean }
 
 function RowInside({ c, tickets, open }: MateProps) {
-  const { said, model, time, state, fresh, dot, replied } = mateWords(c, tickets, open);
+  const { said, model, time, state, fresh, dot, replied } = mateWords(c, tickets, useQuestionList().list, open);
   return <>
     <span className="chatp-mate-face"><MateFace who={c.bot} size={40} /></span>
     <span className="chatp-mate-text">
@@ -111,7 +113,7 @@ function MateRow({ c, tickets, open, onPick }: MateProps & { onPick: (bot: strin
 /** The main teammate: a tile of its own above the others. `mates`: everybody in the list. `dragged`: who a drop here would make main. */
 function MainTile({ c, tickets, mates, open, onPick, dragged }: MateProps & { mates: ReadonlySet<string>; onPick: (bot: string) => void; dragged: PageChat | null }) {
   const { setNodeRef, isOver } = useDroppable({ id: "main" });
-  const { said, model, time, state, fresh, dot, replied } = mateWords(c, tickets, open, mates);
+  const { said, model, time, state, fresh, dot, replied } = mateWords(c, tickets, useQuestionList().list, open, mates);
   return (
     <button ref={setNodeRef} type="button" className={`chatp-mate chatp-lead${unread(c, open) ? " unread" : ""}`} aria-current={open ? "true" : undefined} onClick={() => onPick(c.bot)}>
       <span className="chatp-mate-face"><MateFace who={c.bot} size={40} /></span>

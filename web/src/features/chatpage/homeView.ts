@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
-import type { PageChat, PageTicket } from "../../lib/api";
+import type { PageChat, PageQuestion, PageTicket } from "../../lib/api";
+import { asking, viewedQuestions } from "./useQuestions";
 import { countGroups, countsFor, needsText, pausedItself, inGroup } from "./ticketWords";
 
 /** What the list shows while a teammate with a home board is open: what belongs to it, or (`all`) every board's tickets. */
@@ -40,9 +41,10 @@ export function startedElsewhere(tickets: PageTicket[] | null, view: HomeView | 
   return `and what ${view.label} started on other boards`;
 }
 
-/** The line that changes between the two lists. `needs`: how many tickets that aren't in the first list need the user. */
-export function otherLine(tickets: PageTicket[], view: HomeView): { needs: number; text: string } {
+/** The line that changes between the two lists. `needs`: how many tickets and questions that aren't in the first list need the user. */
+export function otherLine(tickets: PageTicket[], view: HomeView, questions: PageQuestion[] = []): { needs: number; text: string } {
   if (view.all) return { needs: 0, text: `Back to ${view.board.name}` };
-  const here = countGroups(viewed(tickets, view)).needs, needs = countGroups(tickets).needs - here;
+  const here = countGroups(viewed(tickets, view)).needs + asking(viewedQuestions(questions, view)).length;
+  const needs = countGroups(tickets).needs + asking(questions).length - here;
   return { needs, text: needs ? needsText(needs, `${here ? " more" : ""} on other boards`) : "Show all boards" };
 }

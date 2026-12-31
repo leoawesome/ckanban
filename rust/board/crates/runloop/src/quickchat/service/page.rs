@@ -21,7 +21,16 @@ pub struct PageHooks {
     pub open: Arc<dyn Fn(&str, &str) -> String + Send + Sync>,
     /// `(home board, teammate's id)`: what other teammates asked it lately, for a session that starts anew, "" for nothing.
     pub asked: Arc<dyn Fn(&str, &str) -> String + Send + Sync>,
+    /// `(home board, teammate's id, remind)`: its saved questions that wait for the user, "" for none. `remind`: also asks it
+    /// to save one that is missing.
+    pub questions: Arc<dyn Fn(&str, &str, bool) -> String + Send + Sync>,
 }
+
+/// Every so many of the user's messages the teammate is asked whether a question of its own is missing among the saved ones.
+const REMIND_EVERY: u64 = 5;
+/// Which saved question a message of the user answers: `{id, title, question, background}`, as they saw it. In the line of
+/// waiting messages, in `homePending` and in the row, so no restart, retry or fresh start separates the two.
+pub(super) const ANSWERED: &str = "answered";
 
 /// The message a home chat's reply of now answers.
 #[derive(Clone, Debug, PartialEq)]
@@ -34,6 +43,8 @@ pub struct Turn {
     pub typed: u64,
     /// Typed, or a suggested answer they tapped (`By::Button`): the ticket's log says the same.
     pub writer: Writer,
+    /// It answers a saved question (`ANSWERED`), so it is no answer to a ticket that only waits too.
+    pub question: bool,
 }
 
 /// The reply that stood right above the user's message when they sent it.
@@ -118,8 +129,37 @@ impl QuickChats {
         if c.get("homePending")?["sourceMs"].as_u64() != Some(turn.ms) {
             return None;
         }
+        // It answers a saved question, wherever that was asked: never what the reply above asked.
+        if c.get("homePending")?[ANSWERED].is_object() {
+            return None;
+        }
         // One from before a fresh start isn't on the screen, and the teammate doesn't know it.
         above(&self.history_row(slug, &cid, &c, Some(home::rows(&c)).filter(|n| *n > 0)?).ok()?, turn).filter(|a| a.done > fresh::since(&c))
+    }
+
+    /// The row the reply that is being written now will have. A question that was cut off gets a row of its own before a wake's.
+    pub fn page_reply_row(&self, slug: &str, bot: &str) -> u64 {
+        let cid = home_id(bot);
+        let Some(c) = self.get(slug, &cid) else { return 1 };
+        let wake = self.runs.lock().get(&key(slug, &cid)).is_some_and(|r| r.wake.is_some());
+        home::rows(&c) + 1 + u64::from(wake && c.get("homePending").is_some_and(Value::is_object))
+    }
+
+    /// Whether the user's answer to saved question `id` went into this chat, in row `from` or later. For an answer the board
+    /// was stopped in the middle of, so it reads only the few rows since. Err: a row can't be read, so nobody knows.
+    pub fn page_has_answer(&self, slug: &str, bot: &str, id: &str, from: u64) -> io::Result<bool> {
+        let cid = home_id(bot);
+        let Some(c) = self.get(slug, &cid) else { return Ok(false) };
+        let its = |v: &Value| v[ANSWERED]["id"] == id;
+        if queue(&c).iter().any(its) || c.get("homePending").is_some_and(its) {
+            return Ok(true);
+        }
+        for n in from.max(1)..=home::rows(&c) {
+            if its(&self.history_row(slug, &cid, &c, n)?) {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     /// The chat's own folder for files it makes for the user; made when it is missing.
@@ -146,7 +186,25 @@ fn turn_of(writer: &Writer, prompt: &str, pending: &Value) -> Option<Turn> {
     let theirs = |w: &Writer| matches!(w.by, By::User | By::Button);
     let kept = pending.as_object().filter(|p| p.contains_key("by")).map(Writer::of);
     let from = kept.unwrap_or_else(|| writer.clone());
-    (theirs(writer) && theirs(&from) && prompt.starts_with(text)).then(|| Turn { text: text.to_string(), ms, typed: pending["typedMs"].as_f64().map_or(ms, |t| t as u64), writer: from })
+    (theirs(writer) && theirs(&from) && prompt.starts_with(text)).then(|| Turn { text: text.to_string(), ms, typed: pending["typedMs"].as_f64().map_or(ms, |t| t as u64), writer: from, question: pending[ANSWERED].is_object() })
+}
+
+/// What a message from the list of what needs the user answers (`ANSWERED`), or one they tapped under the reply that asked
+/// (`tapped`). Every word of the question is in quotes.
+fn answered_text(q: &Value) -> String {
+    let background = q["background"].as_str().filter(|b| !b.is_empty());
+    if q["tapped"] == true {
+        let kept = background.map(|b| format!("\nWhat you saved with it, which they may not have seen: {}", json!(b))).unwrap_or_default();
+        return format!(
+            "The user tapped this answer under your reply that asked a question you saved. What they saw is that reply.\nThe question: {} {}{kept}\nIt is closed already. The message is a yes, a no or a choice for exactly this question as that reply asked it, and for nothing else. When your reply didn't show what they decide about, or it has changed since, don't act on it: show it and ask again.",
+            q["title"], q["question"]
+        );
+    }
+    let saw = background.map(|b| format!("\nWhat they saw with it: {}", json!(b))).unwrap_or_default();
+    format!(
+        "The user gave this message as the answer to a question you saved, in the list of what needs them. It says nothing about your last reply here.\nThe question: {} {}{saw}\nIt is closed already. The message is a yes, a no or a choice for exactly this question and what they saw with it, and for nothing else. When what waits has changed since (another text, price or recipient), don't act on it: show the current one and ask again. What the rules say about a yes to sending, paying, deleting or publishing counts here too: a ticket never gets a plain yes.",
+        q["title"], q["question"]
+    )
 }
 
 /// `row`: the chat's last finished one (`page_above`).
@@ -172,7 +230,9 @@ pub const PAGE_RULE: &str = "This chat is the user's one place for work on all b
 - An answer to a ticket's question goes there with answer_ticket: the board passes on the user's own words. When more than one ticket waits and it isn't clear which they mean, ask first, naming them in the order they asked (the longest-waiting first: the search says since when each one waits), above all for a yes to sending, paying, deleting or publishing. For a ticket this chat didn't start and you don't work on the board does that only when your reply right before their message asked about that one ticket alone, with its whole title and its id in brackets; then pass a plain answer like \"Gold\" on at once, without asking again. Or when their message has the ticket's whole title, so put it in the answers you suggest: \"Cake menu: yes, on one page\". A plain yes to sending, paying, deleting or publishing is never passed on, also not then: ask for it once more, alone, as a full sentence with the title that they can tap. For any other answer, always call answer_ticket before you say that it can't go in, and do what it says then; never explain this rule to the user. An answer of theirs that still waits for their tap isn't given yet: when they ask what is left, offer the same words to tap again. When they ask what needs them, name it in that order too.
 - When a ticket waits with a form of more than one question, suggest no answers for it: the form takes them all at once. Name the ticket, say that it waits and that its title opens the form. Never say that the form is here: it may stand in another teammate's chat.
 - Suggested answers belong to one question: give all of its choices when there are two or three. When your reply names open questions of more than one ticket, suggest no answers: one tap would take the others away, and each ticket's title is a link to its question.
-- When they ask what you still need from them or what waits for them, that is more than the tickets: also look for your own questions in this chat that they never answered (search_chat with \"?\", the newest two pages are enough) and name those too, unless they no longer matter. For the tickets, the search's line already says what each one asks: don't open them one by one. Open one only when its line doesn't say what it needs.
+- When you report on work and it can't go on without the user's decision (a draft that waits for their yes, a choice only they can make), save that question with chat_questions in the same reply, besides asking it there. It then stands under Needs you, where they can answer it days later, until it is settled. They may read it without this chat, so give it a short title, the whole question, its choices and, as background, what they decide about: a draft in full. In a yes to sending, paying, deleting or publishing the choice says what it is a yes to: \"Yes, send the reply to Nora\". An ordinary question while you talk something through isn't saved, and neither is one a ticket asks: that ticket stands there already.
+- Keep your saved questions true. When the draft or the choices change, save it again with its id. When the user settled it here in words, or it no longer matters, close it with chat_questions. When it becomes real work, make the ticket and close it.
+- When they ask what you still need from them or what waits for them: name your saved questions first (chat_questions with action list), then the tickets. Look through this chat (search_chat with \"?\") only when something seems to be missing. For the tickets, the search's line already says what each one asks: don't open them one by one. Open one only when its line doesn't say what it needs.
 - When they want something that was said or written in this chat before, look here first, before you open tickets or files: search_chat without a ticket, then read_chat with the hit's ref gives that whole message.
 - When you asked which one and the reply only points at it (\"the first one\", \"both\"), those words tell the ticket nothing. For a yes to sending, paying, deleting or publishing, ask once more with a full sentence they can tap, such as \"Old photos: yes, delete the 14 photos\", and pass that on. For anything else use answer_ticket, then tell the ticket with chat_ticket what you asked and what they meant.
 - For work that goes to a ticket, don't research it and don't read a project's code first: the ticket does that.
@@ -377,9 +437,27 @@ impl QuickChats {
             add("Your home board", HOME_INTRO, home_rule(&name, &at.slug));
         }
         add("Kept for this chat", "What the user told you to keep for this chat. The newest copy counts. It isn't for the tickets: they don't get it.", (h.rules)(slug, bot));
+        add("Your saved questions", "Questions you saved for the user. They stand under Needs you until they are settled.", (h.questions)(slug, bot, false));
         add("Your visits", "Visits you sent from this chat to other boards. Their answers come by themselves: don't wait for them, don't go twice for the same thing, and don't guess what they will find. To add something to one, call go_to_board with its id.", self.trips_note(slug, bot, false));
         add("Your messages to teammates", "What you wrote to other teammates from this chat. Their answers come by themselves: don't wait for them, don't ask twice, and don't guess what they will say. To add something, call ask_teammate with the exchange.", self.trips_note(slug, bot, true));
         add("News from the board", "What happened in the tickets since your last reply. Information from the board, not a request of the user.", (h.since)(slug, bot));
+        out
+    }
+
+    /// What a turn gets besides `page_note` that the user's own message started: which saved question it answers, and every
+    /// `REMIND_EVERY` messages the reminder. `c`: the chat with that message as its open question. "" for nothing.
+    pub(super) fn message_note(&self, slug: &str, bot: &str, c: &Map<String, Value>) -> String {
+        let Some(h) = self.page.get() else { return String::new() };
+        let mut out = String::new();
+        if let Some(q) = c.get("homePending").map(|p| &p[ANSWERED]).filter(|q| q.is_object()) {
+            out.push_str(&format!("\n\n{}", crate::prompts::js::context("What this message answers", &inside(&answered_text(q)), &[])));
+        }
+        if c.get("homeAsked").and_then(Value::as_u64).is_some_and(|n| n > 0 && n % REMIND_EVERY == 0) {
+            let text = (h.questions)(slug, bot, true);
+            if !text.trim().is_empty() {
+                out.push_str(&format!("\n\n{}", crate::prompts::js::context("Is a question missing?", &inside(text.trim()), &[])));
+            }
+        }
         out
     }
 
@@ -417,7 +495,10 @@ impl QuickChats {
             let (asked, done) = fresh::after(&t, since);
             for (who, k, new) in [("User", "user", asked), ("You", "assistant", done)] {
                 match t[k].as_str().filter(|_| new) {
-                    Some(text) => out.push_str(&format!("\n{who}: {}", inside(&json!(cap_chars(text, SEED_CHARS)).to_string()))),
+                    Some(text) => {
+                        let to = t[ANSWERED]["question"].as_str().filter(|_| k == "user").map(|q| format!(" (answering your saved question {})", json!(cap_chars(q, SEED_CHARS)))).unwrap_or_default();
+                        out.push_str(&inside(&format!("\n{who}{to}: {}", json!(cap_chars(text, SEED_CHARS)))));
+                    }
                     None if k == "assistant" && asked => out.push_str("\nYou: (no reply: it was cut off)"),
                     None => {}
                 }
@@ -446,7 +527,7 @@ impl QuickChats {
 
     /// Puts a message at the end of the line, saved before anything else happens. None: nothing is before it, so it goes
     /// out as usual. The caller holds `writes`.
-    pub(super) fn line_up(&self, slug: &str, cid: &str, text_in: &str, writer: &Writer, busy: bool) -> Result<Option<Chat>, ChatError> {
+    pub(super) fn line_up(&self, slug: &str, cid: &str, text_in: &str, writer: &Writer, busy: bool, answered: Option<&Value>) -> Result<Option<Chat>, ChatError> {
         // As it is on disk: the caller's copy is already changed for a message that goes out.
         let Some(c) = self.get(slug, cid) else { return Ok(None) };
         if !busy && !self.shutting_down.load(Ordering::SeqCst) && queue(&c).is_empty() && !is_held(&c) {
@@ -457,6 +538,9 @@ impl QuickChats {
         }
         let mut item = obj(json!({ "id": text::random_uuid(), "text": text_in, "at": now(), "ms": now_ms() }));
         writer.mark(&mut item);
+        if let Some(q) = answered {
+            item.insert(ANSWERED.into(), q.clone());
+        }
         let mut next = (*c).clone();
         let mut line = queue(&c).to_vec();
         // An Undo that waits was pressed before this message.
@@ -543,6 +627,9 @@ impl QuickChats {
             let writer = item.as_object().map_or(By::Old.into(), Writer::of);
             self.begin_question(slug, cid, &mut next, &msg, None).map(|()| {
                 next["homePending"]["typedMs"] = item["ms"].clone();
+                if item[ANSWERED].is_object() {
+                    next["homePending"][ANSWERED] = item[ANSWERED].clone();
+                }
                 if let Some(p) = next["homePending"].as_object_mut() {
                     writer.mark(p);
                 }
@@ -652,6 +739,7 @@ mod tests {
             rules: Arc::new(|_, _| "- Cakes go to Mia".into()),
             open: Arc::new(move |_, _| open.into()),
             asked: Arc::new(|_, _| String::new()),
+            questions: Arc::new(|_, _, _| String::new()),
         }
     }
 
@@ -829,7 +917,7 @@ mod tests {
 
     #[test]
     fn the_reply_above_a_message_is_finished_asks_and_was_there_before_it() {
-        let turn = |typed: u64| Turn { text: "Gold".into(), ms: 9_000, typed, writer: By::User.into() };
+        let turn = |typed: u64| Turn { text: "Gold".into(), ms: 9_000, typed, writer: By::User.into(), question: false };
         let row = |more: Value| {
             let mut r = json!({ "user": "What needs me?", "assistant": "Garland (t_20261201_ab): which colour?", "sourceMs": 1_000, "at": "1970-01-01T00:00:05.000Z" });
             r.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
@@ -849,7 +937,8 @@ mod tests {
     fn only_the_users_own_message_is_a_turn() {
         let p = json!({ "user": "Blue, please", "sourceMs": 5 });
         let user = Writer::from(By::User);
-        assert_eq!(turn_of(&user, "Blue, please", &p), Some(Turn { text: "Blue, please".into(), ms: 5, typed: 5, writer: By::User.into() }));
+        assert_eq!(turn_of(&user, "Blue, please", &p), Some(Turn { text: "Blue, please".into(), ms: 5, typed: 5, writer: By::User.into(), question: false }));
+        assert!(turn_of(&user, "Blue, please", &json!({ "user": "Blue, please", "sourceMs": 5, "answered": { "id": "q_1" } })).unwrap().question);
         // It waited in line behind another reply.
         assert_eq!(turn_of(&user, "Blue, please", &json!({ "user": "Blue, please", "sourceMs": 5, "typedMs": 3.0 })).unwrap().typed, 3);
         // The board adds a note after a restart; the words stay the user's.
