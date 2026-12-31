@@ -346,15 +346,26 @@ pub fn reply_asks(s: Option<&Value>) -> bool {
 
 fn said_or_offered(s: Option<&Value>, asks: fn(&str) -> bool) -> bool {
     let last = get(s, "lastMessage");
-    let offers = |r: &Value| r.as_str().is_some_and(|r| !r.trim().trim_end_matches('.').eq_ignore_ascii_case("check for an answer"));
+    let offers = |r: &Value| r.as_str().is_some_and(|r| !is_reply(r, &["check for an answer"]));
     get_str(last, "role") == Some("assistant")
         && (get(s, "replies").and_then(Value::as_array).is_some_and(|r| r.iter().any(offers))
             || get_str(last, "text").is_some_and(|x| asks(&super::ask::without_result(x))))
 }
 
+fn is_reply(r: &str, words: &[&str]) -> bool {
+    let r = r.trim().trim_end_matches(['.', '!']);
+    words.iter().any(|w| r.eq_ignore_ascii_case(w))
+}
+
 /// Whether the last reply asks a question in its words or offers answers. Stricter than `reply_asks`: bold words alone
-/// also only report, and on Tracking only a reply without a question stays quiet.
+/// also only report, and on Tracking only a reply without a question stays quiet. So does a report with an "Ok" to tap:
+/// a reply that waits for that ok ends as a question (`needs_input`), which shows without this.
 fn reply_questions(s: Option<&Value>) -> bool {
+    let ok = |r: &Value| r.as_str().is_some_and(|r| is_reply(r, &["ok", "okay", "thanks", "got it"]));
+    if get(s, "replies").and_then(Value::as_array).is_some_and(|r| r.iter().any(ok)) {
+        let last = get(s, "lastMessage");
+        return get_str(last, "role") == Some("assistant") && get_str(last, "text").is_some_and(|x| super::ask::asks_question(&super::ask::without_result(x)));
+    }
     said_or_offered(s, super::ask::asks_question)
 }
 
@@ -844,6 +855,9 @@ mod tests {
             assert_eq!(tracked(json!({}), more.clone(), json!({})), None, "{more}");
         }
         assert_eq!(tracked(json!({}), json!({}), json!({"replies": ["Check for an answer"]})), None);
+        // An "Ok" to tap under a plain report asks nothing; a real question beside it still does.
+        assert_eq!(tracked(json!({}), json!({}), json!({"replies": ["Ok", "No more reminders"]})), None);
+        assert_eq!(tracked(json!({}), json!({"outcome": "needs_input"}), json!({"replies": ["Ok", "No more reminders"]})).as_deref(), Some("Needs your answer"));
         // A follow-up woke it: its request shows until the user opens the ticket.
         assert_eq!(tracked(json!({"wokeAt": "2026-12-06T00:00:00.000Z"}), json!({}), json!({})).as_deref(), Some("Ready for review"));
         assert_eq!(tracked(json!({"wokeAt": "2026-12-06T00:00:00.000Z", "seenAt": "2026-12-06T00:01:00.000Z"}), json!({}), json!({})), None);
