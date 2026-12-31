@@ -786,6 +786,7 @@ Automation check scripts get a clean env: only `HOME, USER, LOGNAME, LANG, LC_AL
 | `answer_review` | PATCH `{t}/{id}` body `{reviewAnswers}` | mark the user's sent line comments fixed or open |
 | `chat_ticket` | POST `{t}/{id}/chat` | send a chat message to a ticket (may start a run) |
 | `answer_ticket` | POST `/api/chat-page/chats/:bot/answer` body `{board, ticketId}` | give the user's own message of this turn to a ticket as their answer; refused anywhere but in a teammate's own chat (`CKANBAN_QUICK_CHAT` = `<board>/home<bot>`) |
+| `decide_ticket` | POST `/api/chat-page/chats/:bot/decide` body `{board, ticketId, answer}` | answer a ticket's question with the teammate's own decision, when the user allowed that; only in a teammate's own chat on the Chat page |
 | `go_to_board` | POST `/api/chat-page/chats/:bot/trips` body `{board, ask, visit}` or `{board, visit, stop}` | go to a board from a teammate's own chat, without a ticket; refused anywhere else, also on a visit |
 | `ask_teammate` | POST `/api/chat-page/ask` body `{teammate, message, board, exchange}` or `{exchange, stop}` | write to another teammate from a chat on the Chat page, or from a visit or exchange that began there; refused anywhere else |
 | `comment_ticket` | POST `{t}/{id}/comments` | add a comment |
@@ -874,7 +875,7 @@ Automation check scripts get a clean env: only `HOME, USER, LOGNAME, LANG, LC_AL
 | `restart_board` | POST `/api/restart`, or `/api/restart/now` with `now: true` | restart the board when it is quiet, or at once; the answer then lists everything it cut off and what does not carry on; asked again within 10 minutes it needs `again: true` |
 | `run_control` | by `action`, all under `{t}/{id}`: POST `/done-check`, `/pr/merge`, `/pr/resolve-conflicts`, `/pr/send-failures`, `/run-undo/{run}/undo` or `/redo`, `/stall`, `/limit`, `/desk/carry`, `/desk/undo`, `/fresh-chat`; GET, PATCH, POST, DELETE of a waiting message `/queued/{message}` | what the board's buttons on a ticket do: done anyway, retry the done check, merge a pull request, undo a run, handle a quiet run, continue after the usage limit, hand over, waiting messages |
 
-100 tools in total (the table above lists every one). Every call carries `x-ckanban-team-pass` when `CKANBAN_TEAM_TOKEN` is set. Huddle, huddle preset, schedule run and job calls carry `x-ckanban-source: mcp` plus `x-ckanban-run` / `x-ckanban-huddle-agent` when set; most other changing calls carry `x-ckanban-run` when in a run.
+101 tools in total (the table above lists every one). Every call carries `x-ckanban-team-pass` when `CKANBAN_TEAM_TOKEN` is set. Huddle, huddle preset, schedule run and job calls carry `x-ckanban-source: mcp` plus `x-ckanban-run` / `x-ckanban-huddle-agent` when set; most other changing calls carry `x-ckanban-run` when in a run.
 
 ### Tool arguments (`tools/list`)
 
@@ -908,6 +909,7 @@ Each tool's `inputSchema` is `{"type": "object", "properties": {...}, "required"
 | `run_control` | `profile` string, `id` string, `action`* string (done_anyway\|retry_check\|merge_pr\|fix_pr_conflicts\|fix_pr_checks\|undo_run\|redo_run\|stall_stop\|stall_wait\|stall_restart\|continue_after_limit\|hand_over\|undo_hand_over\|fresh_chat\|list_messages\|edit_message\|send_message\|drop_message\|auto_continue), `run` string, `teammate` string, `message` string, `text` string, `on` boolean |  |
 | `chat_ticket` | `profile` string, `id`* string, `message`* string |  |
 | `answer_ticket` | `profile` string, `id`* string |  |
+| `decide_ticket` | `profile` string, `id`* string, `answer`* string |  |
 | `go_to_board` | `board`* string, `ask` string, `visit` string, `stop` boolean |  |
 | `ask_teammate` | `teammate` string, `message` string, `board` string, `exchange` string, `stop` boolean |  |
 | `ask_ticket` | `profile` string, `id`* string, `question`* string |  |
@@ -955,7 +957,7 @@ Each tool's `inputSchema` is `{"type": "object", "properties": {...}, "required"
 | `create_teammate` | `name`* string, `provider`* string (claude\|codex\|gemini\|grok), `model` string, `effort` string, `profile` string, `does` string, `instructions` string, `label` string, `scope`* string (global), `homeBoard` string |  |
 | `manage_teammate` | `action`* string (list\|settings\|instructions\|write_instructions\|undo_instructions\|gallery\|add_gallery\|first\|edit\|rename\|default\|core\|inherit\|jobs\|now\|avatar\|hide\|restore\|handover\|delete\|undo_delete), `name` string, `place` string (everywhere\|board\|chat_page), `text` string, `target` integer, `profile` string, `scope` string (board\|global), `settings` object, `newName` string, `jobs` object, `takers` object, `default` string, `id` string, `ai` string, `animal` string, `tile` string, `revision` integer |  |
 | `open_memory` | `id` string, `query` string, `profile` string, `changes` boolean | yes |
-| `keep_for_chat` | `text` string, `instead` string |  |
+| `keep_for_chat` | `text` string, `instead` string, `decide` boolean |  |
 | `chat_questions` | `action` string (list\|save\|close), `id` string, `title` string, `question` string, `choices` string[], `background` string, `note` string |  |
 | `change_memory` | `action`* string (add\|edit\|forget\|clean\|undo\|redo), `id` string, `kind` string (rule\|fact), `text` string, `title` string, `topic` string, `scope` string (board\|all), `profile` string |  |
 | `save_huddle_preset` | `name`* string, `prompt` string, `provider` string (claude\|codex\|gemini\|grok), `model` string, `effort` string, `mode` string (tagged\|monitor), `lead` boolean, `canEdit` boolean, `workspace` string (shared\|own), `scope` string (board\|global), `profile` string, `label` string, `description` string, `hostRules` string, `roster` object[], `rounds` integer\|null, `maxCostUsd` number\|null, `report` string, `replace` boolean |  |

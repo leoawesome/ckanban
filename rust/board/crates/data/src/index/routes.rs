@@ -98,7 +98,7 @@ fn short_at_word(x: &str) -> String {
 }
 
 /// What the AI said last; None when the user wrote after it.
-fn last_said(session: Option<&Value>) -> Option<&str> {
+pub fn last_said(session: Option<&Value>) -> Option<&str> {
     session?.get("lastMessage").filter(|m| m.get("role").and_then(Value::as_str) == Some("assistant"))?.get("text")?.as_str()
 }
 

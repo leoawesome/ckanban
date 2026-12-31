@@ -285,6 +285,9 @@ impl Client {
     pub async fn answer_ticket(&self, bot: &str, board: &str, id: &str) -> R<Value> {
         self.req("POST", &format!("/api/chat-page/chats/{}/answer", super::js::enc(bot)), Some(&json!({ "board": board, "ticketId": id })), vec![]).await
     }
+    pub async fn decide_ticket(&self, bot: &str, board: &str, id: &str, answer: &str) -> R<Value> {
+        self.req("POST", &format!("/api/chat-page/chats/{}/decide", super::js::enc(bot)), Some(&json!({ "board": board, "ticketId": id, "answer": answer })), vec![]).await
+    }
     /// go_to_board: starts, goes on with or stops a visit, from the teammate's reply on the Chat page.
     pub async fn go_to_board(&self, bot: &str, body: &Value) -> R<Value> {
         self.req("POST", &format!("/api/chat-page/chats/{}/trips", super::js::enc(bot)), Some(body), vec![]).await

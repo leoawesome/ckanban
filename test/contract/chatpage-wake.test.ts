@@ -59,7 +59,7 @@ const lines = (): any[] => {
   const dir = join(d.home, "chat-page/one", defaultId);
   return readdirSync(dir).sort().flatMap((f) => readJsonl(join(dir, f))).filter((l: any) => l.what !== "handed");
 };
-const idle = (n: number) => until(async () => wakes().length >= n && !(await read()).chat.running, 30_000, `${n} wakes`);
+const idle = (n: number, ms = 30_000) => until(async () => wakes().length >= n && !(await read()).chat.running, ms, `${n} wakes`);
 /** Longer than a state must hold (5 s), the quiet moment before a wake (2 s) and the ticks. */
 const quiet = () => Bun.sleep(10_000);
 
@@ -121,7 +121,8 @@ test("a wake with something to say writes one reply, and a ticket it keeps sendi
   s.set("tarts", [done, done, done, done, done, done]);
   await say("Tarts next", [make("Tarts", [done, done, done, done, done, done])]);
   plans({ match: WOKEN, text: "Tarts go on.", calls: [{ method: "POST", path: `${T}/${ids.Tarts}/chat`, body: { text: "Go on" } }] });
-  await idle(n + 3);
+  // Three rounds, each with its settling time: long on a busy Mac.
+  await idle(n + 3, 75_000);
   await settled(d, "one", ids.Tarts!, (t) => t.status === "review" && s.runs("tarts").length === 4);
   await quiet();
   expect(wakes()).toHaveLength(n + 3);

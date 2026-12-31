@@ -285,8 +285,13 @@ impl ChatPage {
                 self.write_line(&Place { home, bot: self.main_chat().ok_or("there is no teammate")? }, line)?;
             }
         }
+        let left = old.asks_in.as_ref().filter(|_| !asks);
         save(stands)?;
         settled();
+        // Its count in the chat where the question stood is over.
+        if let Some((bot, _)) = left {
+            self.emit(Some(bot));
+        }
         Ok(())
     }
 }

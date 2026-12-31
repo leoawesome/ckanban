@@ -46,6 +46,14 @@ pub fn colleague_waits(slug: &str, id: &str) -> Option<Value> {
     Some(json!({ "kind": "share", "label": label, "since": since }))
 }
 
+/// Whether what a ticket asks now is with the teammate that handed it out on the Chat page (`chatpage/decide.rs`, above this
+/// crate), set when the board starts: until it leaves the question to the user, nothing shows or tells them of it.
+pub static WITH_TEAMMATE: std::sync::OnceLock<Box<dyn Fn(&str, &str) -> bool + Send + Sync>> = std::sync::OnceLock::new();
+
+pub fn with_teammate(slug: &str, id: &str) -> bool {
+    WITH_TEAMMATE.get().is_some_and(|f| f(slug, id))
+}
+
 /// The live state a view needs, per ticket.
 pub trait Live: Send + Sync {
     fn running(&self, slug: &str, id: &str) -> bool;
@@ -291,6 +299,9 @@ pub fn attention_of(root: &Path, slug: &str, list: &BoardList, t: &Tk, live: &dy
     let is_running = |x: &str| live.running(slug, x);
     let a = ticket_attention(list, t, session, running, host.as_ref(), &is_running, &|| schedule_ids(root, slug));
     let (a, z) = with_snooze(t, session, a, now_ms(), host.as_ref());
+    if a.as_ref().is_some_and(|a| matches!(a.kind.as_str(), "questions" | "reply")) && with_teammate(slug, &t.id) {
+        return (Value::Null, Value::Null);
+    }
     (
         a.map(|a| a.to_json()).unwrap_or(Value::Null),
         z.map(|(a, until)| json!({ "attention": a.to_json(), "until": until })).unwrap_or(Value::Null),

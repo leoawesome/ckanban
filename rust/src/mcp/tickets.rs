@@ -223,6 +223,9 @@ async fn keep_for_chat(a: &Value, cx: &Ctx) -> R<String> {
             body.insert(k.into(), json!(v));
         }
     }
+    if let Some(v) = a.get("decide").filter(|v| v.is_boolean()) {
+        body.insert("decide".into(), v.clone());
+    }
     let r = cx.client.keep_for_chat(bot, &Value::Object(body)).await?;
     let kept = s(&r, "text").filter(|t| !trim(t).is_empty()).unwrap_or("(nothing)");
     Ok(format!("Saved. It counts from the next message on, in this chat only; the user can change or undo it here. Kept now:\n{kept}"))

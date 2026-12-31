@@ -293,6 +293,10 @@ impl Watcher {
         let running = board.running(slug, id);
         let host = board.host(slug, id);
         let att = ticket_attention(&list, &t, s.as_ref(), running, host.as_ref(), &|x| board.running(slug, x), &|| board.schedule_ids(slug));
+        // Its teammate on the Chat page looks at it first; the ticket is marked again when it is left to the user.
+        if att.is_some() && crate::index::view::with_teammate(slug, id) {
+            return None;
+        }
         if att.as_ref().is_none_or(|a| a.step_id.is_some())
             && let Some(w) = self.still_asked(slug, &t, s.as_ref(), running)
         {
@@ -343,7 +347,7 @@ impl Watcher {
     /// On a main ticket: each tool ticket waiting on a question, as a wait under the main ticket (`stepAsks`).
     fn step_asks(&self, slug: &str, id: &str) -> Vec<StepAsk> {
         let Some(t) = self.core.board.ticket(slug, id) else { return Vec::new() };
-        if !t.main || t.status == "done" || t.status == "backlog" {
+        if !t.main || t.status == "done" || t.status == "backlog" || crate::index::view::with_teammate(slug, id) {
             return Vec::new();
         }
         // On Tracking only: not what the user let go.

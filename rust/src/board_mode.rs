@@ -866,6 +866,11 @@ pub async fn prepare(root: &Path, public_port: u16, remote_port: u16) -> Result<
         let page = Arc::downgrade(&chatpage);
         let _ = helper.core.asks_in.set(Arc::new(move |board: &str, id: &str| page.upgrade()?.asks_apart(board, id)));
     }
+    // A question a teammate decides on is held back from the user meanwhile, wherever a ticket's state is shown.
+    {
+        let page = Arc::downgrade(&chatpage);
+        let _ = ckanban_board::index::view::WITH_TEAMMATE.set(Box::new(move |board: &str, id: &str| page.upgrade().is_some_and(|p| p.held(board, id))));
+    }
     // Which tickets a chat hands out is told by the ticket writes and the run loop.
     let _ = core.tickets.chat_page.set(ckanban_board::chatpage::handed::Ear::new(&chatpage));
     chatpage.start();

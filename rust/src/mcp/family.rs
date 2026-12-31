@@ -14,6 +14,7 @@ pub async fn run(name: &str, a: &Value, cx: &Ctx) -> Option<R<String>> {
     Some(match name {
         "chat_ticket" => chat_ticket(a, cx).await,
         "answer_ticket" => answer_ticket(a, cx).await,
+        "decide_ticket" => decide_ticket(a, cx).await,
         "go_to_board" => go_to_board(a, cx).await,
         "ask_teammate" => ask_teammate(a, cx).await,
         "ask_ticket" => ask_ticket(a, cx).await,
@@ -42,6 +43,15 @@ async fn answer_ticket(a: &Value, cx: &Ctx) -> R<String> {
     let slug = cx.slug(a).await?;
     let r = cx.client.answer_ticket(bot, &slug, id).await?;
     Ok(format!("Passed the user's message on to {} (\"{}\") as their answer: {}", sh(&r, "ticketId"), sh(&r, "title"), Value::from(sh(&r, "text"))))
+}
+
+/// The teammate's own answer to a ticket's question, when the user told it to decide (`chatpage/decide.rs`).
+async fn decide_ticket(a: &Value, cx: &Ctx) -> R<String> {
+    let (id, answer) = (req_str(a, "id")?, req_str(a, "answer")?);
+    let Some(bot) = cx.home_chat() else { return err("decide_ticket works in a teammate's chat on the Chat page") };
+    let slug = cx.slug(a).await?;
+    let r = cx.client.decide_ticket(bot, &slug, id, answer).await?;
+    Ok(format!("Told {} (\"{}\") your decision; its question is closed. The ticket's history says that you decided, not the user.", sh(&r, "ticketId"), sh(&r, "title")))
 }
 
 /// A visit to another board from the Chat page (`quickchat/service/trip.rs`). The user's words go along by themselves.

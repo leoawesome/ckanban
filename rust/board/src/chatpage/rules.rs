@@ -6,6 +6,7 @@ use std::io;
 
 use serde_json::{Value, json};
 
+use super::decide::{DECIDES, is_line};
 use super::{ChatPage, Fail, Place, lines::Line};
 use crate::team::bots::{Page, Store};
 
@@ -53,6 +54,7 @@ impl ChatPage {
     pub fn save_rules(&self, at: &Place, body: &Value) -> Result<Value, Fail> {
         let text = body["text"].as_str().ok_or((400, "text is required".to_string()))?;
         self.bots().edit(&at.bot, Page::ChatPage, number(body, "revision")?, text.trim().to_string(), false).map_err(fail)?;
+        self.forget_deciders();
         self.emit(Some(&at.bot));
         self.rules(at)
     }
@@ -60,16 +62,26 @@ impl ChatPage {
     /// `POST .../chats/:bot/rules/undo` `{revision, target}`: takes the change that made `target` back.
     pub fn undo_rules(&self, at: &Place, body: &Value) -> Result<Value, Fail> {
         self.bots().undo(&at.bot, Page::ChatPage, number(body, "revision")?, number(body, "target")?).map_err(fail)?;
+        self.forget_deciders();
         self.emit(Some(&at.bot));
         self.rules(at)
     }
 
-    /// `POST .../chats/:bot/rules` `{keep?, instead?}`, from the teammate's reply: adds the line `keep`, in the place of
+    /// `POST .../chats/:bot/rules` `{keep?, instead?, decide?}`, from the teammate's reply (`decide`: the line `DECIDES` is
+    /// kept or taken out): adds the line `keep`, in the place of
     /// the kept line `instead` when that is named; `instead` alone takes the line out. Every change
     /// stands under the reply, so no line goes without the user seeing it.
     pub fn keep_rule(&self, at: &Place, body: &Value) -> Result<Value, Fail> {
         let line = |k: &str| body[k].as_str().map(one_line).filter(|t| !t.is_empty());
-        let (keep, instead) = (line("keep"), line("instead"));
+        let (keep, instead) = match body["decide"].as_bool() {
+            Some(true) => (Some(DECIDES.to_string()), None),
+            Some(false) => (None, self.rules_text(&at.home, &at.bot).lines().find(|l| is_line(l)).map(one_line).or(Some(DECIDES.into()))),
+            None => (line("keep"), line("instead")),
+        };
+        // The user's own yes: never from a wake, a visit or another teammate's message.
+        if keep.as_deref().is_some_and(is_line) && self.d.chats.page_turn(&at.home, &at.bot).is_none() {
+            return Err((409, "Only when the user tells you so in this chat: this reply wasn't started by a message of theirs.".into()));
+        }
         if keep.is_none() && instead.is_none() {
             return Err((400, "Say which line to keep, or which kept line to take out.".into()));
         }
@@ -103,6 +115,7 @@ impl ChatPage {
             (Some(new), None) => new,
             (None, old) => format!("No longer kept: {}", old.unwrap_or_default()),
         };
+        self.forget_deciders();
         self.write_line(at, Line { what: "saved".into(), text, ..Line::default() }).map_err(|e| (500, e))?;
         self.rules(at)
     }

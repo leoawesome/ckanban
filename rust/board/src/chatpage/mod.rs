@@ -12,6 +12,7 @@
 pub mod answers;
 pub mod asked;
 pub mod chats;
+pub mod decide;
 pub mod desk;
 pub mod files;
 pub mod handed;

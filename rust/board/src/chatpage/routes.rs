@@ -19,7 +19,7 @@ pub fn private(parts: &[String]) -> bool {
 }
 
 pub fn from_reply(parts: &[String]) -> bool {
-    parts.get(1).is_some_and(|p| p == "chats") && (parts.get(3).is_some_and(|p| p == "answer" || p == "send-file" || p == "questions") || parts.len() == 4 && parts[3] == "trips")
+    parts.get(1).is_some_and(|p| p == "chats") && (parts.get(3).is_some_and(|p| p == "answer" || p == "decide" || p == "send-file" || p == "questions") || parts.len() == 4 && parts[3] == "trips")
 }
 
 /// A teammate writes to another one, from its reply in a chat of the page or in a chat that began there. The path names
@@ -78,6 +78,7 @@ pub async fn answer(d: &Arc<ChatPage>, method: &str, parts: &[String], query: &s
                     ("POST", ["fresh", "undo"]) => d.undo_afresh(&at, &sent()?).map(|v| (200, v)),
                     ("POST", ["seen"]) => d.seen(&at).map(|v| (200, v)),
                     ("POST", ["answer"]) => d.answer(&at, &sent()?).map(|v| (200, v)),
+                    ("POST", ["decide"]) => d.decide(&at, &sent()?).map(|v| (200, v)),
                     ("GET", ["questions"]) => d.own_questions(&at).map(|v| (200, v)),
                     ("POST", ["questions"]) => d.save_question(&at, &sent()?).map(|v| (200, v)),
                     ("POST", ["send-file"]) => d.send_file(&at, &sent()?).map(|v| (201, v)),

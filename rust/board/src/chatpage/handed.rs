@@ -1,5 +1,5 @@
 //! Which chat handed out which ticket, and what that chat was last told of it:
-//! `<data>/chat-page/handed.json`, `{"<home>": {"<board>/<ticketId>": {bot, at, told: {state, at, wake?, in?}, wakes?}}}`.
+//! `<data>/chat-page/handed.json`, `{"<home>": {"<board>/<ticketId>": {bot, at, told: {state, at, wake?, hold?, in?}, wakes?}}}`.
 //! `at` is when the ticket became this chat's; writing to it again doesn't move it.
 //! A ticket reports to the chat that handed it out last, also long after it was done, so entries stay (one is about 200
 //! bytes: 5,000 tickets are a megabyte, read and written whole; split it by home before it gets there).
@@ -34,6 +34,8 @@ pub struct Entry {
     pub asks_in: Option<String>,
     /// It is the teammate's to deal with (`wake.rs`).
     pub wake: bool,
+    /// The question of `told` is with the teammate, and the user wasn't told of it yet (`decide.rs`).
+    pub hold: bool,
     /// How often the ticket woke the chat in a row without the user.
     pub wakes: u64,
 }
@@ -46,7 +48,7 @@ fn read(v: &Value) -> Record {
         for (k, x) in l.as_object().into_iter().flatten() {
             if let (Some((b, id)), Some(bot)) = (k.split_once('/'), x["bot"].as_str()) {
                 let told = &x["told"];
-                let e = Entry { at: Place { home: home.clone(), bot: bot.into() }, since: x["at"].as_str().unwrap_or("").into(), told: told["state"].as_str().map(str::to_string), told_at: told["at"].as_str().unwrap_or("").into(), asks_in: told["in"].as_str().map(str::to_string), wake: told["wake"] == true, wakes: x["wakes"].as_u64().unwrap_or(0) };
+                let e = Entry { at: Place { home: home.clone(), bot: bot.into() }, since: x["at"].as_str().unwrap_or("").into(), told: told["state"].as_str().map(str::to_string), told_at: told["at"].as_str().unwrap_or("").into(), asks_in: told["in"].as_str().map(str::to_string), wake: told["wake"] == true, hold: told["hold"] == true, wakes: x["wakes"].as_u64().unwrap_or(0) };
                 out.insert((b.into(), id.into()), e);
             }
         }
@@ -99,7 +101,7 @@ impl ChatPage {
         // A question that stood with nobody's tickets stays in its chat; one whose teammate has none comes along.
         let was_in = self.others()?.get(board).and_then(|l| l.get(id)).filter(|o| o.state == state).and_then(|o| o.asks_in.clone()).map(|a| a.0);
         let to_this = self.at_desk(&key).is_ok_and(|d| d.is_none());
-        let mut new = false;
+        let (mut new, mut untold) = (false, false);
         // What the user asked for counts anew; what a wake does goes on from it.
         let wake = self.d.chats.page_waking(&at.home, &at.bot).filter(|_| trip.is_none());
         let depth = trip.map(|t| t.1).filter(|d| *d > 0).or(wake.map(|w| w.depth));
@@ -126,6 +128,11 @@ impl ChatPage {
             // Its old news was another chat's to deal with.
             if !same && let Some(t) = told.as_object_mut() {
                 t.shift_remove("wake");
+                // A question the user wasn't told of: new for this chat.
+                if t.shift_remove("hold").is_some() {
+                    t.insert("state".into(), "".into());
+                    untold = true;
+                }
             }
             let since = if since.is_string() { since } else { json!(now) };
             v[&at.home][&name] = json!({ "bot": at.bot, "at": since, "told": told });
@@ -134,6 +141,10 @@ impl ChatPage {
             }
             true
         })?;
+        if untold {
+            self.watch.forget(&key);
+            self.watch.look_again(&key);
+        }
         if new {
             self.watch.forget(&key);
             // Until now it was nobody's (`others.rs`). The ticket is this chat's also when that can't be saved.

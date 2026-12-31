@@ -51,11 +51,17 @@ impl Teammates {
         if before.revision != revision {
             return Err(moved());
         }
+        // Whether a teammate may decide in the user's place is the user's to say, on the Chat page.
+        let grants = |text: &str| place == "chat_page" && crate::chatpage::decide::decides(text) && !crate::chatpage::decide::decides(&before.text);
+        let only_there = || refused(403, "Only the user can let a teammate decide on tickets' questions: they tell it so in its chat on the Chat page. Nothing was saved.");
         let saved = if action == "write_instructions" {
             let text = b["text"].as_str().ok_or_else(|| refused(400, "text is required: the whole new text (empty clears it)"))?;
             // A saved key reads as stars here: saving those back would lose the key.
             if text.contains("***") && !before.text.contains("***") && self.core.tickets.masked(&before.text) != before.text {
                 return Err(refused(409, "These instructions hold a saved key, shown to you as ***. Saving that would lose the key, so nothing was saved. The user can change this text on the Team or Chat page."));
+            }
+            if grants(text) {
+                return Err(only_there());
             }
             store.edit_by(id, page, revision, text.trim().to_string(), by)
         } else {
@@ -63,6 +69,10 @@ impl Teammates {
                 None => revision,
                 Some(v) => v.as_u64().ok_or_else(|| refused(400, "target must be the revision of the change to take back"))?,
             };
+            // The save below is refused when anything changed since `before`, so this is the text it writes.
+            if store.undone(id, page, target).is_ok_and(|t| grants(&t)) {
+                return Err(only_there());
+            }
             store.undo_by(id, page, revision, target, by)
         };
         let saved = saved.map_err(|e| match store.get(id, page) {

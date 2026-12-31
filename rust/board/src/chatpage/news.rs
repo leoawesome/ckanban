@@ -88,6 +88,10 @@ pub struct Watch {
     turn: Mutex<()>,
     /// When to look whether a teammate is to be woken (`wake.rs`); None: nothing to wake for.
     pub(super) wake_at: Mutex<Option<f64>>,
+    /// Who may decide on tickets' questions, known for a moment (`decide.rs`).
+    pub(super) deciders: super::decide::Known,
+    /// Around one decision of a teammate.
+    pub(super) deciding: Mutex<()>,
     /// `handed.json` as last read.
     pub(super) record: Mutex<Option<(Stamp, Arc<Record>)>>,
     /// `others.json` as last read.
@@ -96,7 +100,7 @@ pub struct Watch {
 
 impl Default for Watch {
     fn default() -> Self {
-        Watch { on: AtomicBool::new(false), started: AtomicBool::new(false), marks: Default::default(), tracker: Mutex::new(Tracker::new(DEBOUNCE_MS)), turn: Default::default(), wake_at: Mutex::new(Some(0.0)), record: Default::default(), others: Default::default() }
+        Watch { on: AtomicBool::new(false), started: AtomicBool::new(false), marks: Default::default(), tracker: Mutex::new(Tracker::new(DEBOUNCE_MS)), turn: Default::default(), wake_at: Mutex::new(Some(0.0)), deciders: Default::default(), deciding: Default::default(), record: Default::default(), others: Default::default() }
     }
 }
 
@@ -118,6 +122,9 @@ impl Watch {
     }
     pub(super) fn forget(&self, k: &Key) {
         self.tracker.lock().forget(&name(k));
+    }
+    pub(super) fn look_again(&self, k: &Key) {
+        self.marks.lock().dirty.insert(k.clone());
     }
     pub(super) fn mark_stopped(&self, board: &str, id: &str) {
         if self.on() {
@@ -224,11 +231,13 @@ struct Told {
     /// It is a question, and stands in this teammate's chat; None: where it stood before.
     asks: bool,
     asks_in: Option<String>,
+    /// The question is with the teammate, not with the user yet (`decide.rs`).
+    hold: bool,
 }
 
 impl Told {
     fn known(now: &Now) -> Told {
-        Told { state: now.state(), asks: now.asks(), asks_in: None }
+        Told { state: now.state(), asks: now.asks(), asks_in: None, hold: false }
     }
 }
 
@@ -421,11 +430,19 @@ impl ChatPage {
         if !on {
             let gone = std::mem::take(&mut self.watch.marks.lock().gone);
             *self.watch.marks.lock() = Marks { gone, ..Marks::default() };
+            drop(_turn);
+            // No teammate looks at a question any more: the user is asked, on every page and by the alerts.
+            self.forget_deciders();
+            let record = self.record().unwrap_or_default();
+            for k in record.keys().filter(|k| self.now_of(&k.0, &k.1).asks()) {
+                self.d.runs.emit_ticket(&k.0, &k.1);
+            }
             return;
         }
         self.watch.marks.lock().boards = true;
         let states: Vec<(String, Told)> = match self.record() {
-            Ok(r) => r.keys().map(|k| (name(k), Told::known(&self.now_of(&k.0, &k.1)))).collect(),
+            // One still held was never told: the next look does.
+            Ok(r) => r.iter().filter(|(_, e)| !e.hold).map(|(k, _)| (name(k), Told::known(&self.now_of(&k.0, &k.1)))).collect(),
             Err(e) => return eprintln!("[board] chat page: {e}"),
         };
         if let Err(e) = self.save_told(&states, None) {
@@ -444,6 +461,9 @@ impl ChatPage {
                         // The user saw to it themselves: a question that is still open stands where it stood.
                         let stands = if told.asks { told.asks_in.clone().or_else(|| e["told"]["in"].as_str().map(str::to_string)) } else { None };
                         e["told"] = super::desk::told_json(&told.state, at, stands.as_deref());
+                        if told.hold {
+                            e["told"]["hold"] = true.into();
+                        }
                         if let Some(n) = wake {
                             e["told"]["wake"] = true.into();
                             e["wakes"] = n.into();
@@ -478,6 +498,10 @@ impl ChatPage {
         }
         let _turn = self.watch.turn.lock();
         let now = self.now_of(board, id);
+        // The user wasn't told of a question that is still with its teammate.
+        if now.asks() && (self.held(board, id) || self.record().is_ok_and(|r| r.get(&k).is_some_and(|e| e.hold))) {
+            return self.watch.look_again(&k);
+        }
         if !matches!(now, Now::Gone | Now::Keep) {
             self.take_as_told(&k, Told::known(&now), time::now_ms());
         }
@@ -594,9 +618,12 @@ impl ChatPage {
         let seen = self.seen_now(&k.0, &k.1);
         let is = seen.as_ref().map_or(Now::Gone, now_from);
         let wake = match (&is, &seen) {
-            (Now::Tell { what, .. }, Some(x)) if super::wake::wakes(x, what) => super::wake::next_in_row(&x.t, e.wakes),
+            (Now::Tell { what, .. }, Some(x)) if super::wake::wakes(x, what) => super::wake::next_in_row(&x.t, e.wakes, if *what == "stuck" { super::wake::MAX } else { self.in_a_row(e) }),
             _ => None,
         };
+        // A question for a teammate who may decide goes there first, once: then `held` says how long.
+        let first = seen.as_ref().filter(|_| is.asks() && e.told.as_ref() != Some(&is.state())).and_then(|x| self.first_to_teammate(k, e, x, now));
+        let (wake, hold) = (wake.or(first), first.is_some());
         let told = {
             let mut tr = self.watch.tracker.lock();
             if tr.settled_of(&id).is_none() {
@@ -605,7 +632,12 @@ impl ChatPage {
             tr.settled_of(&id).flatten().unwrap_or_default()
         };
         match is {
-            Now::Gone => return self.watch.forget(k),
+            Now::Gone => {
+                if e.hold && let Err(err) = self.save_told(&[(id.clone(), Told::known(&is))], None) {
+                    eprintln!("[board] chat page: {id}: {err}");
+                }
+                return self.watch.forget(k);
+            }
             Now::Keep => return self.watch.tracker.lock().seed(&id, Some(told), now),
             _ => {}
         }
@@ -626,12 +658,15 @@ impl ChatPage {
         let to = is.asks().then(|| self.asks_place(k, Some(&e.at)));
         let was = e.asks_in.as_ref().filter(|_| settled == told && state == told && e.told.as_ref() == Some(&state));
         let moved = matches!((&to, was), (Some(Ok(to)), Some(was)) if to.bot != *was);
-        if settled == told && !moved {
+        let released = e.hold && settled == told && e.told.as_ref() == Some(&state) && !self.held(&k.0, &k.1);
+        if settled == told && !moved && !released {
             return;
         }
+        // It asks nothing any more: its count in the chat where it stood is over.
+        let settled_in = e.asks_in.clone().filter(|_| !is.asks());
         let asks_in = to.as_ref().and_then(|t| t.as_ref().ok()).map(|t| t.bot.clone());
         let saved = match is {
-            Now::Tell { what, text, .. } => {
+            Now::Tell { what, text, .. } if !hold => {
                 let title = self.d.core.index.list(&k.0).get(&k.1).map(|t| t.title.clone()).unwrap_or_default();
                 // Another time the same state comes back it was told something else in between, at another time.
                 let once = format!("{id}:{state}@{}", e.told_at);
@@ -649,7 +684,10 @@ impl ChatPage {
             }
             _ => Ok(()),
         }
-        .and_then(|()| self.save_told(&[(id.clone(), Told { asks: asks_in.is_some(), state, asks_in })], wake));
+        .and_then(|()| self.save_told(&[(id.clone(), Told { asks: asks_in.is_some() && !hold, state, asks_in: asks_in.filter(|_| !hold), hold })], wake));
+        if saved.is_ok() && let Some(bot) = &settled_in {
+            self.emit(Some(bot));
+        }
         if saved.is_ok() && wake.is_some() {
             *self.watch.wake_at.lock() = Some(now);
         }
@@ -741,7 +779,7 @@ pub(super) fn quote_up_to(s: &str, max: usize) -> String {
 }
 
 /// Every question of an open form with its choices, so the teammate knows all of what is asked, not only the first.
-fn form_lines(questions: &Value) -> Vec<String> {
+pub(super) fn form_lines(questions: &Value) -> Vec<String> {
     let all: Vec<&Value> = questions.as_array().into_iter().flatten().collect();
     let mut out: Vec<String> = all
         .iter()

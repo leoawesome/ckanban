@@ -10,7 +10,10 @@ use ckanban_core::time;
 use serde_json::{Map, Value, json};
 
 use super::lines::{self, Reading};
-use super::{ChatPage, Fail, Place, news::quote, tickets::Ais};
+use super::news::{Now, now_from, quote};
+use super::others::need_with;
+use super::{ChatPage, Fail, Place, tickets::Ais};
+use crate::index::view::colleague_waits;
 use crate::provider::CLAUDE;
 use crate::provider::catalog::provider_setting_keys;
 use crate::provider::claude::effort::ClaudeDefaults;
@@ -360,11 +363,24 @@ impl ChatPage {
         }
     }
 
-    /// The board's lines the user hasn't seen: those after the time in `seen.json`.
+    /// Whether the question of an `asks` line still waits for the user. One that was settled, by whoever, is history.
+    fn still_asks(&self, l: &Value) -> bool {
+        let (Some(board), Some(id), Some(key)) = (l["board"].as_str(), l["ticketId"].as_str(), l["key"].as_str()) else { return true };
+        let handed = self.record().is_ok_and(|r| r.contains_key(&(board.to_string(), id.to_string())));
+        let Some(x) = self.seen_now(board, id) else { return false };
+        match if handed { now_from(&x) } else { need_with(&x, colleague_waits(board, id).as_ref()) } {
+            // Out of sight for now (snoozed, a run beside the open form).
+            Now::Keep => true,
+            Now::Tell { state, what: "asks", .. } => key.contains(&format!(":{state}@")),
+            _ => false,
+        }
+    }
+
+    /// The board's lines the user hasn't seen: those after the time in `seen.json`, without a question that is settled.
     fn fresh(&self, at: &Place, seen: &Value) -> usize {
         let from = seen[&at.home][&at.bot].as_f64().unwrap_or(0.0);
         let here = lines::news_still_here();
-        self.lines.since(at, from).iter().rev().filter(|l| here(l) && lines::ms(l) > from).count()
+        self.lines.since(at, from).iter().rev().filter(|l| here(l) && lines::ms(l) > from && (l["what"] != "asks" || self.still_asks(l))).count()
     }
 
     /// `POST .../seen`: the user has the chat in front of them.

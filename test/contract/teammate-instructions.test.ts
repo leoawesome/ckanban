@@ -62,6 +62,10 @@ test("instructions are read first, saved for one place, kept in the history with
     expect((await good("instructions", { place: "everywhere" })).history[0]).toMatchObject({ kind: "undo", by: history[0].by });
 
     // The Chat page's lines are a place of their own: where the user sees and undoes them, and no ticket gets them.
+    // Whether it may decide on tickets' questions only the user says, in the chat itself.
+    const grant = await call("write_instructions", { place: "chat_page", revision: 0, text: "- Decide for the user on the questions of tickets you hand out." });
+    expect(grant.isError).toBe(true);
+    expect(grant.text).toContain("Only the user can let a teammate decide");
     await good("write_instructions", { place: "chat_page", revision: 0, text: "Website work goes to Pip." });
     expect(readFileSync(join(d.home, "bots-v1/active", id, "soul.json"), "utf8")).not.toContain("Website");
     expect(existsSync(join(d.home, "bots-v1/active", id, "boards/red/soul.json"))).toBe(false);

@@ -160,6 +160,10 @@ impl Store {
         self.undo_by(id, page, revision, target, None)
     }
     pub fn undo_by(&self, id: &str, page: Page, revision: u64, target: u64, by: Option<&str>) -> io::Result<Document> {
+        self.publish(id, page, revision, self.undone(id, page, target)?, "undo", by)
+    }
+    /// The text as it would be with the change `target` taken back.
+    pub fn undone(&self, id: &str, page: Page, target: u64) -> io::Result<String> {
         let path = self.file(id, page)?;
         let mut h = head(&path)?;
         let current = h.doc.text.clone();
@@ -173,14 +177,7 @@ impl Store {
                     .strip_prefix(&h.doc.text)
                     .filter(|t| t.is_empty() || (!h.doc.text.is_empty() && t.starts_with('\n')))
                     .ok_or_else(|| bad("Later edits overlap this change"))?;
-                return self.publish(
-                    id,
-                    page,
-                    revision,
-                    format!("{}{tail}", prev.doc.text),
-                    "undo",
-                    by,
-                );
+                return Ok(format!("{}{tail}", prev.doc.text));
             }
             h = prev;
         }
