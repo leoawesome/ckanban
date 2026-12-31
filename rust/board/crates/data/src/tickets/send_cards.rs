@@ -109,6 +109,11 @@ pub fn waiting_label(t: &Map<String, Value>, running: bool) -> Option<String> {
     (!running && list.iter().any(|c| unsure(c))).then(|| "Check if a message went out".into())
 }
 
+/// When the newest of the cards that ask was made or changed.
+pub fn asked_at(t: &Map<String, Value>) -> String {
+    cards(t).iter().filter(|c| asks(c)).flat_map(|c| ["at", "askedAt", "approvedAt"].map(|k| st(c, k))).max().unwrap_or("").to_string()
+}
+
 /// "To Mei Ling on WhatsApp: Hi Mei Ling, …": the card the user is asked about, as the board's card says it
 /// (`namedCard` in `web/src/features/board/needMe.ts`: change both).
 pub fn first_line(t: &Map<String, Value>) -> Option<String> {

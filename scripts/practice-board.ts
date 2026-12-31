@@ -384,6 +384,11 @@ function chatPage(b: Board): void {
     hoursAgo: 4, chat: ["Buy cornerbakery.example when it is free.", "It is still taken. I look again tomorrow."],
     fields: { tracking: JSON.stringify({ on: true, since: new Date(Date.now() - 24 * 3600_000).toISOString() }), followUp: check(24, "Look whether the web address is free.") },
   });
+  // On Tracking only too, but it asks: it needs the user until they answer.
+  b.ticket("shlf", "New shelves for the shop window", "review", {
+    hoursAgo: 0.3, chat: ["Track the order for the shelves.", "The carpenter can only deliver on Friday.\n\n**Shall I say yes to Friday?**"],
+    fields: { outcome: "needs_input", runEndedAt: new Date(Date.now() - 0.3 * 3600_000).toISOString(), tracking: JSON.stringify({ on: true, since: new Date(Date.now() - 48 * 3600_000).toISOString() }), followUp: check(20, "Look for the carpenter's answer.") },
+  });
   make(t.slot, "ready", { hoursAgo: 1, work: working(["Read the order form", "Add the time slots", "Check it on a phone"], 1, ["src/order/form.ts", "src/order/slots.ts"]) });
   make(t.cart, "done", { hoursAgo: 0.4, fields: { lastActivity: "The cart stays as it was after a reload." } });
   make(t.bred, "done", { hoursAgo: 26, fields: { lastActivity: "Both sizes are in the recipe." } });

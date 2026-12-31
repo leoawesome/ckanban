@@ -160,7 +160,7 @@ test("the two switches show and say their state, with what they do as the toolti
       expect(row(name).getAttribute("aria-checked")).toBe(String(on));
       expect(!!row(name).querySelector(".tm-switch.on")).toBe(on);
     }
-    expect(row("Tracking only").title).toBe("Moves to Tracking and never asks for you, until you turn it off. Follow-ups still come.");
+    expect(row("Tracking only").title).toBe("Moves to Tracking and stays quiet until it asks you something. Follow-ups still come.");
   } finally {
     done();
   }

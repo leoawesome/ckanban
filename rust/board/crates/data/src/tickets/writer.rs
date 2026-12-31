@@ -868,12 +868,20 @@ impl Tickets {
             clean.insert("skipDoneCheck".into(), if truthy(Some(v)) { Value::Bool(true) } else { Value::Null });
         }
         // Tracking only: on keeps what is there (turning it on again doesn't hide a follow-up's request), off clears it.
+        // `{by: "run"}`: not the user turned it on, so what is open keeps asking. `{again: true}`: the user picked it on a
+        // ticket that asks them something, so they let that go.
         if let Some(v) = patch.get("tracking") {
             if truthy(Some(v)) {
-                if !crate::index::attention::tracking_on(&current) || crate::index::attention::tracking_break(&current).is_some() {
-                    clean.insert("tracking".into(), json!({ "on": true, "since": now() }));
+                let by_run = v.get("by").and_then(Value::as_str) == Some("run");
+                let again = v.get("again") == Some(&Value::Bool(true));
+                if !crate::index::attention::tracking_on(&current) || crate::index::attention::tracking_break(&current).is_some() || again {
+                    let mut on = json!({ "on": true, "since": now() });
+                    if by_run {
+                        on["by"] = "run".into();
+                    }
+                    clean.insert("tracking".into(), on);
                     // The user lets the question from before its last check go.
-                    if current.status == "planning" && current.is(crate::families::plan::ASKED_IN_WORDS) {
+                    if !by_run && current.status == "planning" && current.is(crate::families::plan::ASKED_IN_WORDS) {
                         clean.insert(crate::families::plan::ASKED_IN_WORDS.into(), Value::Null);
                     }
                 }

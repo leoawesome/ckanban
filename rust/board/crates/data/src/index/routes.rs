@@ -196,7 +196,8 @@ pub fn ask_of(t: &Tk, attention: &Value, session: Option<&Value>) -> Option<Stri
     // Asked before a task's result or its own check woke it, when the newest reply asks nothing: that question's words,
     // or the end of the reply it was in.
     let kept = || t.s(crate::families::plan::ASKED_IN_WORDS).and_then(|k| super::ask::asked(k).or_else(|| Some(short(&super::ask::plain_line(k))).filter(|x| !x.is_empty())));
-    super::ask::ask_line(last_said(session)?).or_else(kept)
+    let said = last_said(session)?;
+    super::ask::ask_line(said).or_else(kept).or_else(|| super::ask::asked(said))
 }
 
 /// The read routes over the index, with live state from `live`.

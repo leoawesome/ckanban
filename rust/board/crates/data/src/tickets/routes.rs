@@ -1237,7 +1237,9 @@ impl Writes {
             if !v.is_boolean() {
                 return Err(bad("tracking must be true or false"));
             }
-            patch.insert("tracking".into(), v.clone());
+            let asks = || self.tickets.get(slug, id).is_some_and(|t| self.attention(slug, &t).is_some());
+            let on = if req.users_own() { json!({ "again": asks() }) } else { json!({ "by": "run" }) };
+            patch.insert("tracking".into(), if truthy(Some(v)) { on } else { v.clone() });
         }
         if let Some(v) = b.get("skipDoneCheck") {
             req.no_strangers("Skipping a ticket's done check")?;
@@ -1706,6 +1708,16 @@ impl Writes {
         Ok(Reply::Json(201, c))
     }
 
+    /// What the ticket needs from the user, snoozed or not.
+    fn attention(&self, slug: &str, t: &Tk) -> Option<crate::index::attention::Attention> {
+        let live = &*self.reads.live;
+        let session = t.get("sessionId").and_then(Value::as_str).filter(|s| !s.is_empty()).and_then(|s| live.session(s));
+        let host = live.host(slug, &t.id);
+        let list = self.tickets.list(slug);
+        let root = self.root();
+        ticket_attention(&list, t, session.as_ref(), live.running(slug, &t.id), host.as_ref(), &|x| live.running(slug, x), &|| schedule_ids(&root, slug))
+    }
+
     /// `POST`/`DELETE .../snooze`: the Inbox's snooze.
     fn snooze(&self, req: &Req, slug: &str, id: &str) -> Result<Reply, Refusal> {
         req.no_strangers("Snoozing")?;
@@ -1728,13 +1740,7 @@ impl Writes {
             return Err(bad("hours must be between 0 and 720"));
         }
         let t = self.tickets.get(slug, id).ok_or_else(|| (404, format!("ticket {id} not found")))?;
-        let live = &*self.reads.live;
-        let session = t.get("sessionId").and_then(Value::as_str).filter(|s| !s.is_empty()).and_then(|s| live.session(s));
-        let host = live.host(slug, id);
-        let list = self.tickets.list(slug);
-        let root = self.root();
-        let a = ticket_attention(&list, &t, session.as_ref(), live.running(slug, id), host.as_ref(), &|x| live.running(slug, x), &|| schedule_ids(&root, slug));
-        if a.is_none() {
+        if self.attention(slug, &t).is_none() {
             return Err((409, "this ticket doesn't need you, nothing to snooze".into()));
         }
         let until = if forever {

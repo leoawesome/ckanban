@@ -10,7 +10,7 @@ interface Placed {
   id: string; status: Status; order: number; pinnedAt?: string | null; slotWait?: { at: string } | null; running?: boolean; main?: boolean; familyWorking?: number; stepsRunning?: number;
   /** Why it waits on the user (server-computed, api.ts Attention): its card shows in Need me. */
   attention?: { kind: string; since: string } | null;
-  /** Tracking only: it never asks for the user, except when a follow-up comes due (the server then sends `attention`). */
+  /** Tracking only: quiet, except when a follow-up comes due or it asks the user something (the server then sends `attention`). */
   tracking?: { on: boolean } | null;
   plan?: { state: string } | null;
   /** Its last run's end, and for "limit" whether the board goes on by itself at the reset. */

@@ -1202,18 +1202,18 @@ impl RunLoop {
                 me.families.after_run_end(&r.slug, &r.id);
                 // A run that left its card in Done (a quiet chat, a main ticket's run, its own move there) while it asks
                 // the user a question: back to Review, where "Your turn" shows. Only now: a ticket that still runs asks
-                // nothing. Not one the user moved or stopped, nor one closed since the run ended, nor a tracked one.
+                // nothing. Not one the user moved or stopped, nor one closed since the run ended.
                 let (asked, in_done) = {
                     let st = r.st.lock();
                     (st.asked, st.ended_in_done && st.target_status.is_none() && !st.stop_requested)
                 };
-                if asked && in_done && me.get(&r.slug, &r.id).is_some_and(|t| t.s("outcome") == Some("needs_input") && !crate::index::attention::tracking_on(&t)) {
+                if asked && in_done && me.get(&r.slug, &r.id).is_some_and(|t| t.s("outcome") == Some("needs_input")) {
                     me.families.unpark_asking(&r.slug, &r.id);
                 }
                 // So does one whose follow-up failed or couldn't start ("blocked": the online copy was out of reach):
                 // the check it was set for didn't happen. Not at a usage limit ("limit"): that follow-up comes again
-                // by itself (`limit_hit`). A tracked main ticket asks for nothing, as in `end_tail`.
-                if woken && in_done && me.get(&r.slug, &r.id).is_some_and(|t| matches!(t.s("outcome"), Some("failed" | "blocked")) && !(t.main && crate::index::attention::tracking_on(&t))) {
+                // by itself (`limit_hit`).
+                if woken && in_done && me.get(&r.slug, &r.id).is_some_and(|t| matches!(t.s("outcome"), Some("failed" | "blocked"))) {
                     me.families.unpark_failed(&r.slug, &r.id);
                 }
             }
@@ -1845,13 +1845,16 @@ mod self_move_tests {
     async fn a_run_that_closes_its_ticket_and_asks_in_the_same_reply_brings_it_back() {
         let (b, id) = closed_itself_asking(json!({}), |_, _, _| {}).await;
         assert_eq!(status(&b, &id), "review");
+        // Also on Tracking only: what it asks shows.
+        let tracked = json!({ "runEndedAt": "2026-12-02T00:00:00.000Z", "tracking": { "on": true, "since": "2026-12-01T00:00:00.000Z" } });
+        let (b2, id2) = closed_itself_asking(tracked, |_, _, _| {}).await;
+        assert_eq!(status(&b2, &id2), "review");
         assert!(notes(&b, &id).iter().any(|n| n == crate::families::board::UNPARKED_ASKING), "{:?}", notes(&b, &id));
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn a_ticket_that_closed_itself_stays_done_when_the_user_moved_or_stopped_it_or_tracks_it_or_it_was_blocked() {
-        let tracked = json!({ "tracking": { "on": true, "since": "2026-12-01T00:00:00.000Z" } });
-        for (what, fields) in [("tracking", tracked), ("blocked", json!({ "outcome": "blocked" })), ("done", json!({ "outcome": "done" })), ("a task", json!({ "tool": true, "partOf": "t_0" }))] {
+    async fn a_ticket_that_closed_itself_stays_done_when_the_user_moved_or_stopped_it_or_it_was_blocked() {
+        for (what, fields) in [("blocked", json!({ "outcome": "blocked" })), ("done", json!({ "outcome": "done" })), ("a task", json!({ "tool": true, "partOf": "t_0" }))] {
             let (b, id) = closed_itself_asking(fields, |_, _, _| {}).await;
             assert_eq!(status(&b, &id), "done", "{what}");
         }
@@ -1880,7 +1883,7 @@ mod self_move_tests {
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn a_follow_up_that_failed_or_could_not_start_brings_its_ticket_back_from_done() {
-        for (outcome, fields) in [("failed", json!({})), ("blocked", json!({})), ("failed", json!({ "main": true }))] {
+        for (outcome, fields) in [("failed", json!({})), ("blocked", json!({})), ("failed", json!({ "main": true })), ("failed", json!({ "main": true, "runEndedAt": "2026-12-02T00:00:00.000Z", "tracking": { "on": true, "since": "2026-12-01T00:00:00.000Z" } }))] {
             let (b, id) = follow_up_ended(outcome, fields.clone(), |_, _, _| {}).await;
             assert_eq!(status(&b, &id), "review", "{outcome} {fields}");
             assert_eq!(notes(&b, &id), [crate::families::board::UNPARKED_FAILED], "{outcome} {fields}");
@@ -1889,13 +1892,11 @@ mod self_move_tests {
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn a_failed_run_stays_in_done_without_a_follow_up_or_when_the_user_or_the_limit_ended_it() {
-        let tracked = json!({ "main": true, "tracking": { "on": true, "since": "2026-12-01T00:00:00.000Z", "wokeAt": "2026-12-02T00:00:00.000Z" } });
         for (what, outcome, fields, column) in [
             ("no follow-up", "failed", json!({ "followUpRun": null }), "done"),
             ("limit", "limit", json!({}), "done"),
             ("stopped", "stopped", json!({}), "done"),
             ("ended well", "done", json!({}), "done"),
-            ("tracked main", "failed", tracked, "done"),
             ("a task", "failed", json!({ "tool": true, "partOf": "t_0" }), "done"),
             ("backlog", "failed", json!({ "status": "backlog", "followUpRun": { "returnTo": "backlog" } }), "backlog"),
         ] {

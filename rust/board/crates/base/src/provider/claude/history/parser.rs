@@ -779,6 +779,12 @@ pub fn pending_since(entries: &[Value]) -> Obj {
         .collect();
     o.insert("pendingScheduleDeletes".into(), Value::Array(deletes));
     o.insert("pendingHelperRules".into(), uuids(&all, "helperRule"));
+    // Since when each card or box is there. Only with one.
+    let kinds = ["proposal", "teammate", "squad", "automation", "keys", "connect", "scheduleDeletion", "helperRule"];
+    let at: Obj = all.iter().filter(|e| kinds.iter().any(|k| truthy(e.get(k)))).filter_map(|e| Some((str_at(e, "uuid")?.to_string(), e.get("at").filter(|a| a.is_string())?.clone()))).collect();
+    if !at.is_empty() {
+        o.insert("pendingAt".into(), Value::Object(at));
+    }
     o
 }
 
@@ -828,6 +834,18 @@ mod tests {
         let plan = |uuid: &str, one: Value| entry(uuid, "assistant", json!({"proposal": {"title": "x", "oneSession": one}}));
         assert_eq!(pending_since(&[plan("p", json!(true)), entry("u", "user", json!({}))])["smallJob"], json!(true));
         assert_eq!(pending_since(&[plan("p", json!(true)), plan("q", Value::Null)]).get("smallJob"), None);
+    }
+
+    #[test]
+    fn each_card_says_since_when_it_is_there() {
+        let at = |uuid: &str, at: &str, what: Value| {
+            let mut e = entry(uuid, "assistant", what);
+            e["at"] = at.into();
+            e
+        };
+        let list = [at("k", "T1", json!({"keys": {"names": ["A"]}})), at("s", "T2", json!({})), at("t", "T3", json!({"teammate": {"name": "Pip"}}))];
+        assert_eq!(pending_since(&list)["pendingAt"], json!({"k": "T1", "t": "T3"}));
+        assert_eq!(pending_since(&list[1..2]).get("pendingAt"), None);
     }
 
     #[test]

@@ -46,7 +46,7 @@ export function TicketMenu({ shareAs, pin, nav, runSettings, ticket, working, li
   onDelete: () => void;
   /** Turn the per-ticket skip of the board's done check on or off (missing: the board has no check). */
   doneCheck?: () => void;
-  /** Turn Tracking only on or off (stays on the board, never asks for the user). */
+  /** Turn Tracking only on or off (stays on the board, quiet until it asks the user something). */
   tracking?: () => void;
   /** The ticket's AI can copy its conversation into a new ticket (its `branch` capability); default yes. */
   canBranch?: boolean;
@@ -137,7 +137,7 @@ export function TicketMenu({ shareAs, pin, nav, runSettings, ticket, working, li
     ],
     [
       tracking && <Row icon={<EyeIcon size={16} />} label="Tracking only" on={!!ticket.tracking?.on}
-        title="Moves to Tracking and never asks for you, until you turn it off. Follow-ups still come." onClick={tracking} />,
+        title="Moves to Tracking and stays quiet until it asks you something. Follow-ups still come." onClick={tracking} />,
       ticket.status === "backlog" && onMoveToBoard && <Row icon={<BoardIcon size={16} />} label="Move to another board…" off={working ? wait : undefined}
         title="Send it to the Backlog of another board, with its title, description, tags and how it starts" onClick={pick(onMoveToBoard)} />,
       ticket.prUrl && ticket.status === "review" && <Row icon={<RefreshIcon size={16} />} label="Check PR status now" onClick={pick(onCheckPr)} />,

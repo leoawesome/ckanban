@@ -739,7 +739,7 @@ export function TicketDrawer({ profile, ticket, tickets, familyHere = true, onOp
   const usagePlan = usagePlanOf(ai.id);
   // On a phone the run cost joins the column's help line when it is the only result chip.
   // The column's help line: only while the ticket waits or is stuck, not while Claude works or once it is finished.
-  // Nor on Tracking only: it never asks for the user.
+  // Nor on Tracking only: what it asks shows by itself.
   const colHelp = !resume && !rests && !ticket.tracking?.on && !!col && !working && !familyBusy && ticket.status !== "done" && !finished;
   // What the ticket waits on, for the status pill's tooltip (the pill itself only says "Your turn").
   const attLabel = att ? (att.kind === "limit" ? limitLabel(ticket) : att.label) : "";

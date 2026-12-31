@@ -132,7 +132,7 @@ pub fn answer_of(list: &BoardList, t: &Tk, attention: &Value, session: &dyn Fn(&
         (None, Some(k), _) if words && k != "failed" && card_waiting(to, own.as_ref(), Some(&HashSet::new())).is_some() => Some("open"),
         _ => None,
     };
-    if !form && !words && alone.is_none() || send_cards::waiting_key(&to.json).is_some() || step.is_some() && !form && super::attention::box_waiting(to, own.as_ref()).is_some() {
+    if !form && !words && alone.is_none() || send_cards::waiting_key(&to.json).is_some() || step.is_some() && !form && super::attention::box_waiting(to, own.as_ref(), &Default::default()).is_some() {
         return Value::Null;
     }
     let Some(id) = question_id(to, own.as_ref(), running(&to.id)) else { return Value::Null };

@@ -77,10 +77,15 @@ pub(super) fn need_with(x: &Seen, share: Option<&Value>) -> Now {
     }
 }
 
+/// On Tracking only, and asks the user nothing.
+fn quiet(x: &Seen) -> bool {
+    tracking_quiet(&x.t) && x.t.status != "done" && matches!(need(x), Now::Quiet | Now::Gone)
+}
+
 /// How the ticket is at a first look at its board, snoozed or not: all of it counts as told. None: nothing waits.
 fn stock(mut x: Seen, share: Option<&Value>) -> Option<Old> {
     x.snoozed = false;
-    let own = if tracking_quiet(&x.t) { TRACKED.to_string() } else { need(&x).state() };
+    let own = if quiet(&x) { TRACKED.to_string() } else { need(&x).state() };
     let old = match share {
         Some(_) => Old { state: need_with(&x, share).state(), under: own, ..Old::default() },
         None => Old { state: own, ..Old::default() },
@@ -225,7 +230,7 @@ impl ChatPage {
             return self.save_other(k, None);
         };
         let share = colleague_waits(&k.0, &k.1);
-        if share.is_none() && x.t.status != "done" && tracking_quiet(&x.t) {
+        if share.is_none() && quiet(&x) {
             settled();
             return self.save_other(k, Some(Old { state: TRACKED.into(), ..Old::default() }));
         }
@@ -332,6 +337,10 @@ mod tests {
         x.snoozed = true;
         assert_eq!(stock(x, None), old("form:s/f", ""));
         assert_eq!(stock(seen(json!({ "outcome": "blocked", "tracking": { "on": true, "since": "S" } }), None, false), None), old(TRACKED, ""));
+        // Its question shows, unless it was open when the user turned Tracking only on.
+        let tracked = |since: &str| seen(json!({ "outcome": "needs_input", "tracking": { "on": true, "since": since } }), None, false);
+        assert_eq!(stock(tracked("A"), None), old("questions:E", ""));
+        assert_eq!(stock(tracked("Z"), None), old(TRACKED, ""));
         let share = json!({ "kind": "share", "label": "Maya waits", "since": "M" });
         assert_eq!(stock(seen(json!({ "outcome": "needs_input" }), form(), false), Some(&share)), old("share:M", "form:s/f"));
         assert_eq!(stock(seen(json!({ "outcome": "done" }), None, false), None), None);

@@ -35,7 +35,7 @@ test("a Need me row's ⋯ offers Tracking only below the Snooze items, and it cl
     act(() => wide.click());
     act(() => more.click());
     const track = [...document.querySelectorAll<HTMLButtonElement>(".row-more-menu .menu-item")].pop()!;
-    expect(track.textContent).toContain("Keep it on the board, stop asking until I turn it off");
+    expect(track.textContent).toContain("Keep it on the board, quiet until it asks something new");
     expect(track.previousElementSibling?.getAttribute("role")).toBe("separator");
     await act(async () => { track.click(); await new Promise((r) => setTimeout(r, 400)); });
     expect(tracked).toEqual(["t_1"]);

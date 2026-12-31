@@ -614,7 +614,7 @@ pub static BOARD_RULE: LazyLock<String> = LazyLock::new(|| {
 });
 
 /// Tracking only: when the AI turns it on and off (`update_ticket` with `tracking`).
-pub const TRACKING_RULE: &str = "When this ticket's work ends waiting on something offline with nothing for the user to do (a quotation sent or confirmed, waiting for installation, delivery or a supplier), turn Tracking only on (`update_ticket` with `tracking: true`): the ticket stays on the board and never asks for the user, and a follow-up that comes due still reaches them. Set a follow-up too if a check-back date makes sense, and say in your reply that you did both. When the user asks for its alerts back, or real work for the user appears, turn it off (`tracking: false`).";
+pub const TRACKING_RULE: &str = "When this ticket's work ends waiting on something offline with nothing for the user to do (a quotation sent or confirmed, waiting for installation, delivery or a supplier), turn Tracking only on (`update_ticket` with `tracking: true`): the ticket stays on the board without asking for the user, and a follow-up that comes due still reaches them. Set a follow-up too if a check-back date makes sense, and say in your reply that you did both. Leave it on when you need something from the user: a question, a form, a card or a failed run shows and alerts by itself until they answer, then the ticket is quiet again. Turn it off (`tracking: false`) when the user asks for its alerts back, or once the offline wait is over.";
 
 pub static FOLLOW_UP_RULE: LazyLock<String> = LazyLock::new(|| {
     cat!(

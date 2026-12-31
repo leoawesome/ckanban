@@ -211,6 +211,11 @@ pub fn step_wait(t: &Tk, running: bool) -> Option<StepWait> {
 
 /// `oldestStep`: a main ticket's oldest tool ticket waiting on a decision ("with you" ones first).
 pub fn oldest_step(list: &BoardList, main_id: &str, running: &dyn Fn(&str) -> bool) -> Option<StepWait> {
+    oldest_step_of(list, main_id, running, &Hush::default())
+}
+
+/// `oldest_step`, without what the user let go on the main ticket.
+fn oldest_step_of(list: &BoardList, main_id: &str, running: &dyn Fn(&str) -> bool, hush: &Hush) -> Option<StepWait> {
     let mut best: Option<StepWait> = None;
     let mut you: Vec<StepWait> = Vec::new();
     for r in feature_rows(list, main_id) {
@@ -218,7 +223,7 @@ pub fn oldest_step(list: &BoardList, main_id: &str, running: &dyn Fn(&str) -> bo
         if t.id == main_id || !t.tool {
             continue;
         }
-        match step_wait(t, running(&t.id)) {
+        match step_wait(t, running(&t.id)).filter(|w| hush.shows(&w.since)) {
             Some(w) if w.with_you => you.push(w),
             Some(w) => {
                 if best.as_ref().is_none_or(|b| w.since < b.since) {
@@ -247,16 +252,49 @@ pub struct Opts<'a> {
     pub huddle: Option<&'a Value>,
     pub step: Option<StepWait>,
     pub schedules: Option<HashSet<String>>,
+    pub hush: Hush,
 }
 
-fn pending_unanswered(s: Option<&Value>, list: &str, t: &Tk, cards: &str) -> bool {
+/// What Tracking only keeps quiet on a ticket: everything but what the ticket has asked since the user let it be. The
+/// default hushes nothing.
+#[derive(Clone, Debug, Default)]
+pub struct Hush {
+    /// None: not quiet. Else what came up at this time or before was let go ("": nothing was).
+    let_go: Option<String>,
+}
+
+impl Hush {
+    /// Tracked, and no follow-up breaks through. An AI that turns tracking on (`by: "run"`) lets nothing go for the user.
+    pub fn of(t: &Tk) -> Hush {
+        let tr = t.get("tracking");
+        let since = if get_str(tr, "by") == Some("run") { "" } else { get_str(tr, "since").unwrap_or("") };
+        Hush { let_go: tracking_quiet(t).then(|| since.to_string()) }
+    }
+    fn on(&self) -> bool {
+        self.let_go.is_some()
+    }
+    /// Whether something the ticket has asked since `at` shows.
+    pub fn shows(&self, at: &str) -> bool {
+        self.let_go.as_deref().is_none_or(|x| at > x)
+    }
+    /// The same for the open form.
+    pub fn shows_form(&self, s: Option<&Value>) -> bool {
+        self.shows(get_str(s, "openFormAt").unwrap_or(""))
+    }
+    /// The same for a card or a box of the chat.
+    fn shows_card(&self, s: Option<&Value>, uuid: &str) -> bool {
+        self.shows(get_str(get(s, "pendingAt"), uuid).or_else(|| get_str(get(s, "lastMessage"), "at")).unwrap_or(""))
+    }
+}
+
+fn pending_unanswered(s: Option<&Value>, list: &str, t: &Tk, cards: &str, hush: &Hush) -> bool {
     match get(s, list) {
         Some(Value::Array(a)) => a.iter().any(|id| {
             let key = match id {
                 Value::String(x) => x.clone(),
                 x => x.to_string(),
             };
-            !truthy(t.get(cards).and_then(|c| c.get(&key)))
+            !truthy(t.get(cards).and_then(|c| c.get(&key))) && hush.shows_card(s, &key)
         }),
         _ => false,
     }
@@ -269,11 +307,11 @@ pub fn form_waiting(t: &Tk, s: Option<&Value>) -> Option<String> {
 }
 
 /// A box in its chat that still waits: keys to add, a service to connect.
-pub(super) fn box_waiting(t: &Tk, s: Option<&Value>) -> Option<&'static str> {
-    if pending_unanswered(s, "pendingKeys", t, "keyCards") {
+pub(super) fn box_waiting(t: &Tk, s: Option<&Value>, hush: &Hush) -> Option<&'static str> {
+    if pending_unanswered(s, "pendingKeys", t, "keyCards", hush) {
         return Some("Add keys");
     }
-    pending_unanswered(s, "pendingConnects", t, "connectCards").then_some("Connect a service")
+    pending_unanswered(s, "pendingConnects", t, "connectCards", hush).then_some("Connect a service")
 }
 
 /// A main ticket's plan that stopped because the main ticket asked the user something.
@@ -303,11 +341,21 @@ pub fn next_check(t: &Tk) -> Option<&Value> {
 /// Whether the teammate's last reply asks the user something: in words, in bold (how it marks what the user must do) or
 /// with suggested answers. "Check for an answer" asks nothing. When in doubt it does: a missed question is worse.
 pub fn reply_asks(s: Option<&Value>) -> bool {
+    said_or_offered(s, |x| super::ask::asked(x).is_some())
+}
+
+fn said_or_offered(s: Option<&Value>, asks: fn(&str) -> bool) -> bool {
     let last = get(s, "lastMessage");
     let offers = |r: &Value| r.as_str().is_some_and(|r| !r.trim().trim_end_matches('.').eq_ignore_ascii_case("check for an answer"));
     get_str(last, "role") == Some("assistant")
         && (get(s, "replies").and_then(Value::as_array).is_some_and(|r| r.iter().any(offers))
-            || get_str(last, "text").is_some_and(|x| super::ask::asked(&super::ask::without_result(x)).is_some()))
+            || get_str(last, "text").is_some_and(|x| asks(&super::ask::without_result(x))))
+}
+
+/// Whether the last reply asks a question in its words or offers answers. Stricter than `reply_asks`: bold words alone
+/// also only report, and on Tracking only a reply without a question stays quiet.
+fn reply_questions(s: Option<&Value>) -> bool {
+    said_or_offered(s, super::ask::asks_question)
 }
 
 /// A card wrote its plan into the ticket (`cardWrite`), and it wasn't undone.
@@ -319,36 +367,42 @@ pub(super) fn plan_written(t: &Tk) -> bool {
 /// In Planning with nothing open: it comes back by itself at its next check. An older plan the user talked over since
 /// doesn't wait for its start any more; the one its newest card wrote does.
 fn only_waits_for_its_check(t: &Tk, s: Option<&Value>) -> bool {
-    next_check(t).is_some() && !reply_asks(s) && !(plan_written(t) && truthy(get(s, "pendingProposal")))
+    next_check(t).is_some() && !reply_asks(s) && !plan_waits(t, s)
+}
+
+/// The plan its newest card wrote waits for its start.
+fn plan_waits(t: &Tk, s: Option<&Value>) -> bool {
+    plan_written(t) && truthy(get(s, "pendingProposal"))
 }
 
 fn own_attention(t: &Tk, s: Option<&Value>, running: bool, o: &Opts) -> Option<Attention> {
     let missed = get(t.get("followUp"), "missedAt");
-    if truthy(missed) && !running {
+    let hush = &o.hush;
+    if truthy(missed) && !running && !hush.on() {
         return Some(Attention::new("blocked", "Missed follow-up", or_empty(missed)));
     }
     if t.status == "done" {
         return None;
     }
     let since = last_change(t, s);
-    if truthy(t.get("stalled")) && running {
-        let st = t.get("stalled");
+    let st = t.get("stalled");
+    if truthy(st) && running && hush.shows(get_str(st, "at").unwrap_or("")) {
         return Some(Attention::new("stalled", format!("Stalled · no output for {} min", num_text(get(st, "minutes"))), or_empty(get(st, "at"))));
     }
     // A message for someone else waits for the user's Send, also while the run goes on.
-    if let Some(label) = send_cards::waiting_label(&t.json, running) {
+    if let Some(label) = send_cards::waiting_label(&t.json, running).filter(|_| hush.shows(&send_cards::asked_at(&t.json))) {
         return Some(Attention::new("questions", label, since));
     }
     if send_cards::on_its_way(&t.json) {
         return None;
     }
     let closed_ask = get_str(t.get("plan"), "reason") == Some(STUCK_ON_QUESTIONS) && ask_closed(t);
-    if t.plan_state() == Some("stuck") && (!o.plan_complete.unwrap_or(false) || t.main) && !closed_ask {
+    if t.plan_state() == Some("stuck") && (!o.plan_complete.unwrap_or(false) || t.main) && !closed_ask && hush.shows(get_str(t.get("plan"), "stuckAt").unwrap_or("")) {
         // The question itself is what the user can act on. A run that goes on meanwhile (a follow-up, another ticket's
         // message) cleared the outcome without answering it: the user's own message sets the plan going again.
         if stuck_on_questions(t) {
             let words = (running || t.outcome_is("needs_input")).then(|| "Needs your answer".to_string());
-            if let Some(label) = form_waiting(t, s).or_else(|| box_waiting(t, s).map(String::from)).or(words) {
+            if let Some(label) = form_waiting(t, s).or_else(|| box_waiting(t, s, hush).map(String::from)).or(words) {
                 return Some(Attention::new("questions", label, since));
             }
         }
@@ -357,7 +411,7 @@ fn own_attention(t: &Tk, s: Option<&Value>, running: bool, o: &Opts) -> Option<A
     if running || t.status == "in_progress" {
         return None;
     }
-    if !o.managed && t.status != "backlog" && form_beside_plan(t, s) {
+    if !o.managed && t.status != "backlog" && form_beside_plan(t, s) && hush.shows_form(s) {
         return form_waiting(t, s).map(|label| Attention::new("questions", label, since));
     }
     if o.managed || matches!(t.plan_state(), Some("running") | Some("finishing") | Some("paused")) {
@@ -366,41 +420,48 @@ fn own_attention(t: &Tk, s: Option<&Value>, running: bool, o: &Opts) -> Option<A
     if t.status == "backlog" {
         return None;
     }
-    if let Some(ask) = huddle_ask(o.huddle) {
-        let hs = match get(o.huddle, "since") {
-            None | Some(Value::Null) => since.clone(),
-            v => or_empty(v),
-        };
+    let hs = match get(o.huddle, "since") {
+        None | Some(Value::Null) => since.clone(),
+        v => or_empty(v),
+    };
+    if let Some(ask) = huddle_ask(o.huddle).filter(|_| hush.shows(get_str(o.huddle, "latest").unwrap_or(&hs))) {
         return Some(Attention::new("huddle", ask, hs));
     }
     if huddle_busy(o.huddle) {
         return None;
     }
-    if t.outcome_is("failed") {
+    let ended = hush.shows(t.s("runEndedAt").unwrap_or(""));
+    if t.outcome_is("failed") && ended {
         return Some(Attention::new("failed", "Run failed", since));
     }
-    if t.outcome_is("limit") {
+    if t.outcome_is("limit") && ended {
         return if truthy(get(t.get("limit"), "auto")) { None } else { Some(Attention::new("limit", "Limit hit", since)) };
     }
-    if t.outcome_is("blocked") {
+    if t.outcome_is("blocked") && ended {
         let label = if check_gave_up(t) { "Done check failed" } else { "Blocked" };
         return Some(Attention::new("blocked", label, since));
     }
-    if let Some(label) = form_waiting(t, s).or_else(|| box_waiting(t, s).map(String::from)) {
+    if let Some(label) = form_waiting(t, s).filter(|_| hush.shows_form(s)).or_else(|| box_waiting(t, s, hush).map(String::from)) {
         return Some(Attention::new("questions", label, since));
     }
-    if t.outcome_is("needs_input") && !ask_closed(t) {
+    if t.outcome_is("needs_input") && !ask_closed(t) && ended {
         return Some(Attention::new("questions", "Needs your answer", since));
     }
-    if let Some(label) = card_waiting(t, s, o.schedules.as_ref()) {
+    if let Some(label) = card_shows(t, s, o.schedules.as_ref(), hush) {
         return Some(Attention::new("proposal", label, since));
     }
-    if t.status == "review" && !waits_for_restart(t) {
+    let said = || hush.shows(get_str(get(s, "lastMessage"), "at").unwrap_or(""));
+    // Kept quiet otherwise, but a question in its words is one.
+    if t.status == "review" && (hush.on() || waits_for_restart(t)) {
+        return (reply_questions(s) && !ask_closed(t) && said()).then(|| Attention::new("questions", "Needs your answer", since));
+    }
+    if t.status == "review" {
         return Some(Attention::new("review", if t.outcome_is("stopped") { "Stopped" } else { "Ready for review" }, since));
     }
     let last = get(s, "lastMessage");
     // A question from before its last check (`ASKED_IN_WORDS`) is open whatever that check said.
-    let replied = || get_str(last, "role") == Some("assistant") && !truthy(get(last, "peerReply")) && !t.is("interrupted") && !only_waits_for_its_check(t, s);
+    let quiet = || if hush.on() { !(reply_questions(s) || plan_waits(t, s)) || !said() } else { only_waits_for_its_check(t, s) };
+    let replied = || get_str(last, "role") == Some("assistant") && !truthy(get(last, "peerReply")) && !t.is("interrupted") && !quiet();
     if t.status == "planning" && (t.is(crate::families::plan::ASKED_IN_WORDS) || replied()) {
         return Some(Attention::new("reply", "New reply", since));
     }
@@ -410,33 +471,37 @@ fn own_attention(t: &Tk, s: Option<&Value>, running: bool, o: &Opts) -> Option<A
 /// A card in the chat (a proposal, a teammate, a squad...) that still waits for the user, as the badge's words.
 /// `schedules`: the board's schedule ids, so a delete card for one that is gone doesn't count (None: every card does).
 pub fn card_waiting(t: &Tk, s: Option<&Value>, schedules: Option<&HashSet<String>>) -> Option<&'static str> {
-    if proposal_pending(t, s) {
+    card_shows(t, s, schedules, &Hush::default())
+}
+
+fn card_shows(t: &Tk, s: Option<&Value>, schedules: Option<&HashSet<String>>, hush: &Hush) -> Option<&'static str> {
+    if proposal_pending(t, s) && hush.shows_card(s, get_str(s, "pendingProposalId").unwrap_or("")) {
         return Some("Review proposal");
     }
-    if pending_unanswered(s, "pendingTeammates", t, "teammateCards") {
+    if pending_unanswered(s, "pendingTeammates", t, "teammateCards", hush) {
         return Some("Review proposed teammate");
     }
-    if pending_unanswered(s, "pendingSquads", t, "squadCards") {
+    if pending_unanswered(s, "pendingSquads", t, "squadCards", hush) {
         return Some("Review proposed squad");
     }
-    if pending_unanswered(s, "pendingAutomations", t, "automationCards") {
+    if pending_unanswered(s, "pendingAutomations", t, "automationCards", hush) {
         return Some("Review proposed automation");
     }
     if let Some(Value::Array(a)) = get(s, "pendingScheduleDeletes") {
         let waiting = a.iter().any(|c| {
             let uuid = or_empty(c.get("uuid"));
             let id = or_empty(c.get("id"));
-            !truthy(t.get("scheduleDeleteCards").and_then(|m| m.get(&uuid))) && schedules.is_none_or(|s| s.contains(&id))
+            !truthy(t.get("scheduleDeleteCards").and_then(|m| m.get(&uuid))) && schedules.is_none_or(|s| s.contains(&id)) && hush.shows_card(s, &uuid)
         });
         if waiting {
             return Some("Confirm deleting a schedule");
         }
     }
-    pending_unanswered(s, "pendingHelperRules", t, "helperRuleCards").then_some("Review a suggestion for your alerts")
+    pending_unanswered(s, "pendingHelperRules", t, "helperRuleCards", hush).then_some("Review a suggestion for your alerts")
 }
 
-/// Something in the ticket itself still waits for the user, also where its alerts stay quiet (Tracking only, a running
-/// plan, a task): a question, a form, a box, a card, a message to send, a failed or blocked run. Not for alerts and
+/// Something in the ticket itself still waits for the user, also where its alerts stay quiet (let go with Tracking only, a
+/// running plan, a task): a question, a form, a box, a card, a message to send, a failed or blocked run. Not for alerts and
 /// counts (`ticket_attention`): it only keeps a merged pull request from closing the ticket.
 pub fn asks_user(t: &Tk, s: Option<&Value>, schedules: &dyn Fn() -> HashSet<String>) -> bool {
     let has_deletes = matches!(get(s, "pendingScheduleDeletes"), Some(Value::Array(a)) if !a.is_empty());
@@ -446,7 +511,7 @@ pub fn asks_user(t: &Tk, s: Option<&Value>, schedules: &dyn Fn() -> HashSet<Stri
         || send_cards::waiting_label(&t.json, false).is_some()
         || send_cards::on_its_way(&t.json)
         || form_waiting(t, s).is_some()
-        || box_waiting(t, s).is_some()
+        || box_waiting(t, s, &Hush::default()).is_some()
         || card_waiting(t, s, has_deletes.then(schedules).as_ref()).is_some()
 }
 
@@ -527,27 +592,28 @@ pub fn ticket_attention(
     is_running: &dyn Fn(&str) -> bool,
     schedules: &dyn Fn() -> HashSet<String>,
 ) -> Option<Attention> {
-    if t.tool || tracking_quiet(t) {
+    if t.tool {
         return None;
     }
+    let hush = Hush::of(t);
     let managed = t.parent_id.as_deref().and_then(|p| list.get(p)).is_some_and(|p| plan_active(p));
     let plan_complete = (t.plan_state() == Some("stuck")).then(|| {
         let kids: Vec<_> = list.tickets.iter().filter(|k| k.parent_id.as_deref() == Some(t.id.as_str())).collect();
         !kids.is_empty() && kids.iter().all(|k| is_complete(k))
     });
-    let step = if t.main { oldest_step(list, &t.id, is_running) } else { None };
+    let step = if t.main { oldest_step_of(list, &t.id, is_running, &hush) } else { None };
     let has_deletes = matches!(get(s, "pendingScheduleDeletes"), Some(Value::Array(a)) if !a.is_empty());
-    attention_for(t, s, running, &Opts { managed, plan_complete, huddle, step, schedules: has_deletes.then(schedules) })
+    attention_for(t, s, running, &Opts { managed, plan_complete, huddle, step, schedules: has_deletes.then(schedules), hush })
 }
 
-/// Tracking only (`tracking: {on, since, wokeAt}`): the user keeps the ticket on the board for an offline job and
-/// it never asks for them, through every edit, run, message and move, until someone turns it off.
+/// Tracking only (`tracking: {on, since, by?, wokeAt?, seenAt?}`): the ticket stays on the board for an offline job, and
+/// no edit, run, message or move brings it back to the user. What it asks them does, until they answer (`Hush`).
 pub fn tracking_on(t: &Tk) -> bool {
     truthy(get(t.get("tracking"), "on"))
 }
 
 /// A follow-up that came due on a tracked ticket (its wake, `tracking.wokeAt`, or a missed one, `followUp.missedAt`)
-/// and that the user hasn't opened since: the one time a tracked ticket asks for them. Opening the ticket
+/// and that the user hasn't opened since: then it asks as any other ticket, also with work to check. Opening the ticket
 /// (`tracking.seenAt`, written by `POST .../seen`) or turning tracking on again quiets it.
 pub fn tracking_break(t: &Tk) -> Option<String> {
     let tr = t.get("tracking");
@@ -556,7 +622,7 @@ pub fn tracking_break(t: &Tk) -> Option<String> {
     (!woke.is_empty() && woke > quiet_since).then(|| woke.to_string())
 }
 
-/// The ticket is tracked and no follow-up breaks through: no Need me reason, no count, no alert.
+/// The ticket is tracked and no follow-up breaks through: only what it asks the user shows (`Hush`).
 pub fn tracking_quiet(t: &Tk) -> bool {
     tracking_on(t) && tracking_break(t).is_none()
 }
@@ -759,31 +825,88 @@ mod tests {
         assert_eq!(huddle_ask(Some(&held)).as_deref(), Some("Huddle stays open: a hand-in waits for your decision"));
     }
 
+    /// Tracked since 1 Dec, with its last run and reply on 5 Dec.
+    fn tracked(tracking: Value, more: Value, chat: Value) -> Option<String> {
+        let mut tr = json!({"on": true, "since": "2026-12-01T00:00:00.000Z"});
+        tr.as_object_mut().unwrap().extend(tracking.as_object().unwrap().clone());
+        let mut t = json!({"id": "a", "status": "review", "outcome": "done", "runEndedAt": "2026-12-05T00:00:00.000Z", "updatedAt": "2026-12-20T00:00:00.000Z", "tracking": tr});
+        t.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        let mut s = json!({"lastMessage": {"role": "assistant", "at": "2026-12-05T00:00:00.000Z", "text": "**The quote is saved** in the folder."}});
+        s.as_object_mut().unwrap().extend(chat.as_object().unwrap().clone());
+        ticket_attention(&board(vec![]), &tk(t), Some(&s), false, None, &|_| false, &HashSet::new).map(|a| a.label)
+    }
+    const LATER: &str = "2026-12-10T00:00:00.000Z";
+
     #[test]
     fn tracking_only_keeps_a_ticket_quiet_until_a_follow_up_comes_due() {
-        let l = board(vec![]);
-        let none = |_: &str| false;
-        let at = |t: Value, s: Option<Value>| ticket_attention(&l, &tk(t), s.as_ref(), false, None, &none, &HashSet::new).map(|a| a.label);
-        let on = json!({"on": true, "since": "2026-12-01T00:00:00.000Z"});
-        // Untracked: asks as before.
-        assert_eq!(at(json!({"id": "a", "status": "review"}), None).as_deref(), Some("Ready for review"));
-        // Tracked: every kind of change still asks nothing (a new message, a run, an outcome, a move).
-        let msg = json!({"lastMessage": {"role": "assistant", "at": "2026-12-05T00:00:00.000Z"}, "openQuestions": 2});
-        for t in [
-            json!({"id": "a", "status": "review", "tracking": on}),
-            json!({"id": "a", "status": "review", "tracking": on, "lastRunAt": "2026-12-05T00:00:00.000Z", "outcome": "failed"}),
-            json!({"id": "a", "status": "planning", "tracking": on, "outcome": "needs_input"}),
-            json!({"id": "a", "status": "ready", "tracking": on, "outcome": "blocked"}),
-        ] {
-            assert_eq!(at(t.clone(), Some(msg.clone())), None, "{t}");
+        // An edit, a run, a reply that asks nothing, a move.
+        for more in [json!({}), json!({"title": "New", "updatedAt": LATER}), json!({"outcome": "stopped"}), json!({"status": "planning"}), json!({"status": "in_progress"}), json!({"status": "backlog", "outcome": "needs_input"})] {
+            assert_eq!(tracked(json!({}), more.clone(), json!({})), None, "{more}");
         }
+        assert_eq!(tracked(json!({}), json!({}), json!({"replies": ["Check for an answer"]})), None);
         // A follow-up woke it: its request shows until the user opens the ticket.
-        let woke = json!({"on": true, "since": "2026-12-01T00:00:00.000Z", "wokeAt": "2026-12-06T00:00:00.000Z"});
-        assert_eq!(at(json!({"id": "a", "status": "review", "tracking": woke}), None).as_deref(), Some("Ready for review"));
-        assert_eq!(at(json!({"id": "a", "status": "review", "tracking": {"on": true, "since": "2026-12-01T00:00:00.000Z", "wokeAt": "2026-12-06T00:00:00.000Z", "seenAt": "2026-12-06T00:01:00.000Z"}}), None), None);
+        assert_eq!(tracked(json!({"wokeAt": "2026-12-06T00:00:00.000Z"}), json!({}), json!({})).as_deref(), Some("Ready for review"));
+        assert_eq!(tracked(json!({"wokeAt": "2026-12-06T00:00:00.000Z", "seenAt": "2026-12-06T00:01:00.000Z"}), json!({}), json!({})), None);
         // A missed follow-up breaks through too.
-        let missed = json!({"id": "a", "status": "review", "tracking": on, "followUp": {"dueAt": "2026-12-06T00:00:00.000Z", "missedAt": "2026-12-07T00:00:00.000Z"}});
-        assert_eq!(at(missed, None).as_deref(), Some("Missed follow-up"));
+        let missed = json!({"followUp": {"dueAt": "2026-12-06T00:00:00.000Z", "missedAt": "2026-12-07T00:00:00.000Z"}});
+        assert_eq!(tracked(json!({}), missed.clone(), json!({})).as_deref(), Some("Missed follow-up"));
+        assert_eq!(tracked(json!({"seenAt": LATER}), missed, json!({})), None);
+    }
+
+    // Bug of 31 Dec 2026: a tracked ticket asked the user something, and nothing showed it.
+    #[test]
+    fn a_tracked_ticket_shows_what_it_asks() {
+        let at = "2026-12-05T00:00:00.000Z";
+        let words = |text: &str| json!({"lastMessage": {"role": "assistant", "at": at, "text": text}});
+        for (label, more, chat) in [
+            ("Needs your answer", json!({"outcome": "needs_input"}), json!({})),
+            ("Needs your answer", json!({}), words("The numbers are right. Should I fix the four words?")),
+            ("Needs your answer", json!({}), json!({"replies": ["go ahead"]})),
+            ("New reply", json!({"status": "planning"}), words("No answer yet. Shall I write to the owner?")),
+            ("Answer 2 questions", json!({}), json!({"openQuestions": 2, "openFormId": "f", "openFormAt": at})),
+            ("Add keys", json!({}), json!({"pendingKeys": ["k"], "pendingAt": {"k": at}})),
+            ("Review proposed teammate", json!({}), json!({"pendingTeammates": ["c"], "pendingAt": {"c": at}})),
+            ("Send to Mei Ling?", json!({"sendCards": [{"id": "x", "state": "waiting", "to": "Mei Ling", "where": "WhatsApp", "text": "Hi", "at": at}]}), json!({})),
+            ("Run failed", json!({"outcome": "failed"}), json!({})),
+            ("Blocked", json!({"outcome": "blocked"}), json!({})),
+            ("Limit hit", json!({"outcome": "limit"}), json!({})),
+            ("Plan stuck", json!({"main": true, "plan": {"state": "stuck", "reason": "x", "stuckAt": at}}), json!({})),
+        ] {
+            let on = |tracking: Value| tracked(tracking, more.clone(), chat.clone());
+            assert_eq!(on(json!({})).as_deref(), Some(label), "{more} {chat}");
+            // Opening the ticket answers nothing.
+            assert_eq!(on(json!({"wokeAt": "2026-12-04T00:00:00.000Z", "seenAt": LATER})).as_deref(), Some(label), "opened: {more} {chat}");
+            // Open already when the user put it on Tracking only: they let it go. An AI can't let it go for them.
+            assert_eq!(on(json!({"since": LATER})), None, "let go: {more} {chat}");
+            assert_eq!(on(json!({"since": LATER, "by": "run"})).as_deref(), Some(label), "by a run: {more} {chat}");
+        }
+        // A question let go doesn't hide the next one, and an edit doesn't bring it back.
+        let old = json!({"openQuestions": 1, "openFormId": "f", "openFormAt": "2026-11-30T00:00:00.000Z"});
+        assert_eq!(tracked(json!({}), json!({}), old.clone()), None);
+        assert_eq!(tracked(json!({}), json!({"outcome": "needs_input"}), old).as_deref(), Some("Needs your answer"));
+    }
+
+    #[test]
+    fn a_tracked_main_ticket_shows_what_its_tasks_ask() {
+        let task = |id: &str, ended: &str| json!({"id": id, "title": id, "status": "review", "tool": true, "parentId": "m", "partOf": "m", "outcome": "needs_input", "runEndedAt": ended});
+        let at = |tasks: Vec<Value>| {
+            let m = json!({"id": "m", "title": "Shop", "status": "review", "main": true, "outcome": "done", "runEndedAt": "2026-12-02T00:00:00.000Z", "tracking": {"on": true, "since": "2026-12-03T00:00:00.000Z"}});
+            let l = board([vec![m], tasks].concat());
+            ticket_attention(&l, l.get("m").unwrap(), None, false, None, &|_| false, &HashSet::new).map(|a| a.label)
+        };
+        assert_eq!(at(vec![task("Oven", "2026-12-02T12:00:00.000Z")]), None);
+        assert_eq!(at(vec![task("Oven", "2026-12-02T12:00:00.000Z"), task("Shelf", LATER)]).as_deref(), Some("Shelf asks a question"));
+    }
+
+    #[test]
+    fn finished_work_that_waits_for_the_restart_still_asks_its_question() {
+        let at = |text: &str| {
+            let t = json!({"id": "a", "status": "review", "outcome": "done", "followUp": {"dueAt": LATER, "wait": {"kind": "restart"}}});
+            let s = json!({"lastMessage": {"role": "assistant", "at": "2026-12-05T00:00:00.000Z", "text": text}});
+            ticket_attention(&board(vec![]), &tk(t), Some(&s), false, None, &|_| false, &HashSet::new).map(|a| a.label)
+        };
+        assert_eq!(at("**It is on main.** I look at it live after the restart."), None);
+        assert_eq!(at("It is on main. Shall I write the news post too?").as_deref(), Some("Needs your answer"));
     }
 
     /// A main ticket's own question and what its card says: (kind, label).

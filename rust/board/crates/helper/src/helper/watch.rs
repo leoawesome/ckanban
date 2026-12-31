@@ -18,7 +18,7 @@ use super::messages::NewMessage;
 use super::notify_settings::kind_on;
 use super::waits::{NewWait, is_open, record_key, rs, send_identity, sign_in_identity, wait_identity};
 use crate::bus::BusEvent;
-use crate::index::attention::{form_beside_plan, snooze_until, step_wait, stuck_on_questions, ticket_attention, tracking_on, tracking_quiet};
+use crate::index::attention::{Hush, form_beside_plan, snooze_until, step_wait, stuck_on_questions, ticket_attention, tracking_on, tracking_quiet};
 use crate::index::family::{feature_rows, form_closed};
 use crate::index::store::BoardList;
 use crate::index::ticket::Tk;
@@ -330,7 +330,7 @@ impl Watcher {
     /// moment (the card then says it works). The question alerted before that run is still the same one, also when the
     /// run asks it again: its wait goes on, so a feature of ten tasks doesn't alert ten times for one question.
     fn still_asked(&self, slug: &str, t: &Tk, s: Option<&Value>, running: bool) -> Option<NewWait> {
-        if !(running || t.status == "in_progress") || tracking_quiet(t) || !form_beside_plan(t, s) {
+        if !(running || t.status == "in_progress") || !form_beside_plan(t, s) || !Hush::of(t).shows_form(s) {
             return None;
         }
         let w = own_wait(slug, t, s, "questions", "", "");
@@ -343,9 +343,11 @@ impl Watcher {
     /// On a main ticket: each tool ticket waiting on a question, as a wait under the main ticket (`stepAsks`).
     fn step_asks(&self, slug: &str, id: &str) -> Vec<StepAsk> {
         let Some(t) = self.core.board.ticket(slug, id) else { return Vec::new() };
-        if !t.main || t.status == "done" || t.status == "backlog" || tracking_quiet(&t) {
+        if !t.main || t.status == "done" || t.status == "backlog" {
             return Vec::new();
         }
+        // On Tracking only: not what the user let go.
+        let hush = Hush::of(&t);
         let list = self.core.board.list(slug);
         let board = &self.core.board;
         let plan = t.get("plan");
@@ -360,7 +362,7 @@ impl Watcher {
                 continue;
             }
             let Some(sw) = step_wait(rt, board.running(slug, &rt.id)) else { continue };
-            if sw.attention != "questions" {
+            if sw.attention != "questions" || !hush.shows(&sw.since) {
                 continue;
             }
             if !sw.with_you && (handling || js::cmp16(&sw.since, &ended).is_le()) {
@@ -530,7 +532,7 @@ impl Watcher {
 
     /// Tracking only, per look: remembers a quiet tracked ticket; when the user or the AI turns tracking off, what it
     /// waits on now is taken as already known (shown in Need me, never alerted: no replay of what came up while it
-    /// was on). A follow-up breaking through keeps tracking on and alerts as usual. True: nothing to route.
+    /// was on). A follow-up or a question keeps tracking on and alerts as usual. True: nothing to route.
     fn tracking_turned_off(&self, key: &str, t: Option<&Tk>, w: Option<&NewWait>, asks: &[StepAsk], now: f64) -> bool {
         let mut st = self.st.lock();
         if t.is_some_and(tracking_quiet) {
@@ -621,7 +623,7 @@ impl Watcher {
         // A task's message opens its main ticket, where the user follows the work.
         let main = if t.tool { main_ticket_of(&board.list(slug), id) } else { None };
         let target = main.filter(|m| m.id != id).unwrap_or_else(|| t.clone());
-        // Tracking only: the ticket never asks for the user (the AI turns tracking off first when they must act).
+        // Tracking only: words of its own don't bring the ticket back. A question it ends with does, and alerts by itself.
         if tracking_quiet(&target) {
             let mut v = none;
             v["reason"] = "tracking".into();

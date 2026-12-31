@@ -255,7 +255,7 @@ export function InboxList({ inboxState, retryInbox, items, snoozed = [], onPick,
     const snoozeIt = { label: "Snooze", title: tip(`Hide it from the Inbox and counts for a day${UNLESS_URGENT}`, "(s)"), run: snooze };
     const short = () => shortSnoozes().map((s) => ({ label: s.label, title: s.title, run: () => clear(key, () => onSnooze(i, true, s.len)) }));
     const longer = longSnoozes.map((s) => ({ label: s.label, title: s.title, run: () => clear(key, () => onSnooze(i, true, s.len)) }));
-    const track = onTrack ? [{ label: "Tracking only", sub: "Keep it on the board, stop asking until I turn it off", sep: true, title: "Tracking only: it stays on the board and never asks for you; follow-ups still come", run: () => clear(key, () => onTrack(i)) }] : [];
+    const track = onTrack ? [{ label: "Tracking only", sub: "Keep it on the board, quiet until it asks something new", sep: true, title: "Tracking only: it stays on the board, quiet until it asks you something new; follow-ups still come", run: () => clear(key, () => onTrack(i)) }] : [];
     const primary = marksDone(i) ? markDone : open;
     const line = helper?.status?.on ? helper.status.lines[key] : undefined;
     const pinged = { label: "Should have pinged me", title: `Tell ${alertsMateWords(helper?.status?.by).who} you wanted to hear about this sooner`, run: () => helper?.onShouldHavePinged(i) };

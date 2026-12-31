@@ -237,6 +237,11 @@ fn question(md: &str) -> Option<String> {
     })
 }
 
+/// Whether a reply has a question in it, bold or not.
+pub(super) fn asks_question(md: &str) -> bool {
+    question(md).is_some()
+}
+
 /// What a reply asks the user, marked in bold (`ask_line`) or only in its words.
 pub(super) fn asked(md: &str) -> Option<String> {
     ask_line(md).or_else(|| question(md))

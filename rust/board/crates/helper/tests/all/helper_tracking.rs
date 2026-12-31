@@ -1,5 +1,5 @@
-//! Tracking only: a tracked ticket never makes the helper alert, whatever changes on it; a follow-up that comes due
-//! alerts once; turning tracking off shows what it waits on without replaying an alert for it.
+//! Tracking only: a tracked ticket makes the helper alert only when it asks the user something or fails, once; a follow-up
+//! that comes due alerts once too; turning tracking off shows what it waits on without replaying an alert for it.
 
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -146,13 +146,30 @@ fn a_tracked_ticket_stays_quiet_through_every_change() {
     for p in [
         json!({ "status": "review", "lastRunAt": "2026-12-10T03:00:00.000Z" }),
         json!({ "title": "Kitchen quote (confirmed)", "body": "Installation on the 20th" }),
-        json!({ "outcome": "failed", "lastRunAt": "2026-12-10T04:00:00.000Z" }),
-        json!({ "outcome": "needs_input", "status": "planning" }),
+        json!({ "outcome": "done", "runEndedAt": "2026-12-10T04:00:00.000Z" }),
+        json!({ "outcome": "stopped", "status": "planning" }),
         json!({ "status": "done" }),
-        json!({ "status": "review", "outcome": "blocked" }),
+        json!({ "status": "review", "outcome": "done" }),
     ] {
         assert!(rig.change(p.clone()).is_empty(), "{p}");
     }
+}
+
+#[test]
+fn what_a_tracked_ticket_asks_alerts_once_and_the_answer_makes_it_quiet_again() {
+    let rig = Rig::new("asks", quiet_ticket());
+    rig.change(json!({ "tracking": { "on": true, "since": ON }, "status": "review" }));
+    let asked = json!({ "outcome": "needs_input", "runEndedAt": "2026-12-10T04:00:00.000Z" });
+    assert_eq!(rig.change(asked), vec!["questions"]);
+    for p in [json!({ "title": "Kitchen, new price" }), json!({ "tracking": { "on": true, "since": ON, "seenAt": "2026-12-10T04:05:00.000Z" } })] {
+        assert!(rig.change(p.clone()).is_empty(), "once: {p}");
+    }
+    // Answered: the run it started ends without a question.
+    assert!(rig.change(json!({ "outcome": null, "status": "in_progress" })).is_empty());
+    assert!(rig.change(json!({ "outcome": "done", "status": "review", "runEndedAt": "2026-12-10T05:00:00.000Z" })).is_empty());
+    assert_eq!(rig.change(json!({ "outcome": "failed", "runEndedAt": "2026-12-10T06:00:00.000Z" })), vec!["failed"]);
+    // Switched off while it shows: known already.
+    assert!(rig.change(json!({ "tracking": null })).is_empty());
 }
 
 #[tokio::test]

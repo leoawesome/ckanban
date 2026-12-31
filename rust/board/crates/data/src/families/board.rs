@@ -1264,7 +1264,11 @@ impl Families {
 
     /// A pass marks the plan it read stuck; false when the file's plan changed meanwhile (the pass goes again).
     fn stuck(&self, slug: &str, planner: &Tk, kids: &[Arc<Tk>], from: &Map<String, Value>, mut plan: Map<String, Value>, reason: &str) -> bool {
+        let still = from.get("state").and_then(Value::as_str) == Some("stuck") && from.get("reason").and_then(Value::as_str) == Some(reason);
         plan.insert("state".into(), "stuck".into());
+        if !still || !plan.contains_key("stuckAt") {
+            plan.insert("stuckAt".into(), now().into());
+        }
         plan.insert("awaiting".into(), Value::Null);
         plan.insert("reason".into(), reason.into());
         if !self.save_plan(slug, &planner.id, from, plan) {
@@ -1272,7 +1276,7 @@ impl Families {
         }
         let asks = planner.main && reason == crate::index::attention::STUCK_ON_QUESTIONS;
         // A result woke it while its question waited, and the question still does: said already.
-        if asks && from.get("state").and_then(Value::as_str) == Some("stuck") && from.get("reason").and_then(Value::as_str) == Some(reason) {
+        if asks && still {
             return true;
         }
         let tail = if asks {

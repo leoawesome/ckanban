@@ -380,7 +380,7 @@ pub fn message_result_text(r: &Value) -> String {
         return "Not sent: the user turned off \"Messages from a teammate\" in the board's notification settings.".into();
     }
     if reason == Some("tracking") {
-        return "Not sent: this ticket is on Tracking only, so it never asks for the user. If the user really must act now, turn tracking off first (update_ticket with tracking: false), then send it.".into();
+        return "Not sent: this ticket is on Tracking only, so a message alone doesn't reach the user. If they must act, ask them at the end of your reply (ask_questions, or status \"questions\"): that shows and alerts by itself, and tracking stays on.".into();
     }
     if reason == Some("snoozed") {
         return "Kept for later: the user snoozed this ticket, so they are told when the snooze ends. Only an urgent message (urgent: true) reaches them before; use it when harm grows while it waits.".into();

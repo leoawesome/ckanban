@@ -25,7 +25,7 @@ use super::{ChatPage, Place, lines, lines::Line};
 use crate::bus::BusEvent;
 use crate::helper::waits::wait_identity;
 use crate::helper::watch::{DEBOUNCE_MS, Tracker};
-use crate::index::attention::{Attention, form_beside_plan, stuck_on_questions, ticket_attention, tracking_quiet, with_snooze};
+use crate::index::attention::{Attention, Hush, form_beside_plan, stuck_on_questions, ticket_attention, with_snooze};
 use crate::index::family::form_closed;
 use crate::index::reply_here::{answer_of, offers_start};
 use crate::index::ticket::Tk;
@@ -321,7 +321,7 @@ pub(super) fn now_from(x: &Seen) -> Now {
     let Some(a) = &x.attention else {
         return match t.status.as_str() {
             "done" => Now::Tell { state: format!("done:{}", t.s("doneAt").unwrap_or("")), what: "done", text: String::new() },
-            status if (x.running || status == "in_progress") && !tracking_quiet(t) && form_beside_plan(t, s) => Now::Keep,
+            status if (x.running || status == "in_progress") && form_beside_plan(t, s) && Hush::of(t).shows_form(s) => Now::Keep,
             _ => Now::Quiet,
         };
     };

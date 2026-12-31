@@ -317,7 +317,7 @@ fn question_kept(t: &Tk, s: Option<&Value>) -> Option<String> {
     }
     let last = s.and_then(|s| s.get("lastMessage"));
     let text = |k: &str| last.and_then(|m| m.get(k)).and_then(Value::as_str).unwrap_or("");
-    let let_go = crate::index::attention::tracking_on(t) && t.get("tracking").and_then(|x| x.get("since")).and_then(Value::as_str).is_some_and(|since| since > text("at"));
+    let let_go = !crate::index::attention::Hush::of(t).shows(text("at"));
     // An open form stays open by itself. A check that ended with a question may have asked it without a sign of one.
     let form = crate::index::attention::form_waiting(t, s).is_some();
     let ended_asking = t.outcome_is("needs_input") && !crate::index::family::ask_closed(t) && text("role") == "assistant";
