@@ -14,6 +14,9 @@ pub const ALERTS_NOTE: &str = "Alerts, the Inbox and summaries, for all boards";
 pub const SMALL_TITLE: &str = "Small jobs";
 pub const SMALL_NOTE: &str = "Lessons from your corrections, simpler words, explanations, related tickets";
 
+pub const TASKS_TITLE: &str = "Who does tasks";
+pub const TASKS_NOTE: &str = "The kinds of task it does by the settings";
+
 /// A job on a board: who does it by name (None: nobody), and the job as the routes give it.
 pub type Job = (Option<String>, Map<String, Value>);
 

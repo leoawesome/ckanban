@@ -400,7 +400,7 @@ async fn delete_huddle_preset(a: &Value, cx: &Ctx) -> R<String> {
     if takers.is_none() && default.is_none() {
         let r = match cx.client.delete_huddle_preset(&slug, &name, &caller, scope).await {
             Ok(r) => r,
-            Err(e) => return still_open(cx, &slug, &name, scope, None, e).await,
+            Err(e) => return still_open(cx, &slug, &name, scope, None, e, "delete_huddle_preset").await,
         };
         let want = preset_name(&name);
         let now = arr(&r, "presets").iter().find(|p| s(p, "name") == Some(want.as_str()));
@@ -419,18 +419,21 @@ async fn delete_huddle_preset(a: &Value, cx: &Ctx) -> R<String> {
             let many = |k: &str| format!("{} {}", n(k), if n(k) == 1 { k.trim_end_matches('s') } else { k });
             Ok(format!("Deleted @{name}: {} and {} went to the ones you named. What it learned is kept for 30 days.", many("desks"), many("jobs")))
         }
-        Err(e) => still_open(cx, &slug, &name, scope, takers, e).await,
+        Err(e) => still_open(cx, &slug, &name, scope, takers, e, "delete_huddle_preset").await,
     }
 }
 
 /// A deletion turned down: the reason, and who could take each job and desk that `given` names nobody for.
-async fn still_open(cx: &Ctx, slug: &str, name: &str, scope: Option<&str>, given: Option<&Value>, e: super::client::Fail) -> R<String> {
+async fn still_open(cx: &Ctx, slug: &str, name: &str, scope: Option<&str>, given: Option<&Value>, e: super::client::Fail, tool: &str) -> R<String> {
     let caller = cx.caller();
     let Ok(h) = cx.client.teammate_handover(slug, name, scope, &caller).await else { return Err(e) };
     let super::client::Fail::Msg(why) = &e;
     let mut lines: Vec<String> = Vec::new();
-    let names = |v: &Value| arr(v, "takers").iter().filter_map(Value::as_str).collect::<Vec<_>>().join(", ");
-    let pick = |v: &Value| format!("suggested {}; can be {}", s(v, "suggested").unwrap_or("nobody"), names(v));
+    // By handle: a permanent ID says nothing to a reader, and both are taken.
+    let people = arr(&h, "people");
+    let shown = |n: &str| people.iter().find(|p| s(p, "name") == Some(n)).and_then(|p| s(p, "handle")).unwrap_or(n).to_string();
+    let names = |v: &Value| arr(v, "takers").iter().filter_map(Value::as_str).map(shown).collect::<Vec<_>>().join(", ");
+    let pick = |v: &Value| format!("suggested {}; can be {}", s(v, "suggested").map_or("nobody".into(), shown), names(v));
     if let Some(d) = get(&h, "default").filter(|d| d.is_object()) {
         lines.push(format!("- default: it is the default teammate ({})", pick(d)));
     }
@@ -446,7 +449,7 @@ async fn still_open(cx: &Ctx, slug: &str, name: &str, scope: Option<&str>, given
     if open.len() > OPEN_SHOWN {
         lines.push(format!("- and {} more", open.len() - OPEN_SHOWN));
     }
-    err(format!("{why}\nPick who takes over (or ask the user), then call delete_huddle_preset again with all of takers: {{ \"<key>\": \"<teammate>\" }}{}. Still open:\n{}", if h["default"].is_object() { " and default" } else { "" }, lines.join("\n")))
+    err(format!("{why}\nPick who takes over (or ask the user), then call {tool} again with all of takers: {{ \"<key>\": \"<teammate>\" }}{}. Still open:\n{}", if h["default"].is_object() { " and default" } else { "" }, lines.join("\n")))
 }
 
 // ---- Starting huddles, teammates and squads (P3: were on Bun) ----
@@ -754,7 +757,13 @@ async fn list_bots(a: &Value, cx: &Ctx) -> R<String> {
 
 async fn teammate_action(manage: bool, a: &Value, cx: &Ctx) -> R<String> {
     let slug = cx.slug(a).await?;
-    let result = cx.client.teammate_action(manage, &slug, &without(a, &["profile"]), &cx.caller()).await?;
+    let result = match cx.client.teammate_action(manage, &slug, &without(a, &["profile"]), &cx.caller()).await {
+        Err(e) if manage && s(a, "action") == Some("delete") => {
+            let scope = s(a, "scope").filter(|x| matches!(*x, "global" | "board"));
+            return still_open(cx, &slug, js::trim(s(a, "name").unwrap_or("")).trim_start_matches('@'), scope, get(a, "takers"), e, "manage_teammate delete").await;
+        }
+        r => r?,
+    };
     if manage { return Ok(result.to_string()); }
     let verb = if result["created"] == true { "Created" } else { "Reused" };
     let p = &result["teammate"];

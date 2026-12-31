@@ -168,7 +168,7 @@ export function TicketDesk({ renderDetails, closeDetails, slug, profile, ticket,
   // The phone header already announces replies. Keep the full desk in ticket details.
   const phoneReply = phone && d?.state === "need" && ticket.attention?.kind === "reply" && !need && ticket.outcome !== "failed";
   const urgent = rests || (v.state === "needs" && !phoneReply) || v.act === "signin" || !!huddle?.forYou;
-  const mate = v.who ? { ...deskMate(settings.who, { ai, saved }), handle: v.who } : null;
+  const mate = v.who ? { ...deskMate(settings.who, { ai, saved }), handle: v.who, gone: botName.deleted?.(settings.who) !== undefined } : null;
   // Answer on a computer scrolls to a question already on screen: no reason to keep a strip that only repeats the header.
   const button = !!more || (!!actions && !(v.act === "answer" && need?.onScreen));
   const repeats = stripRepeats(v, { button, people: visits.length > 0 || meeting.length > 0 || !!huddle?.forYou });

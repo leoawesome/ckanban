@@ -23,7 +23,7 @@ use crate::runloop::leaving::TakenBack;
 use crate::tickets::files;
 use crate::schedules::runs_on;
 use crate::team::handed_on;
-use crate::team::jobs::{ALERTS, SMALL};
+use crate::team::jobs::{ALERTS, SMALL, handle_of};
 use crate::team::layers::Level;
 use crate::team::memory::{ASIDE_DAYS, new_aside};
 use crate::team::removal::Takers;
@@ -47,6 +47,11 @@ fn each<'a>(v: &'a Value, k: &str) -> impl Iterator<Item = &'a Value> {
     v.get(k).and_then(Value::as_array).into_iter().flatten()
 }
 
+/// What people read after the @. A record of before permanent IDs has only the name.
+fn handle(r: &Value) -> &str {
+    Some(text(r, "handle")).filter(|h| !h.is_empty()).unwrap_or_else(|| text(r, "name"))
+}
+
 fn level(r: &Value) -> Level {
     if text(r, "level") == "global" { Level::Global } else { Level::Board }
 }
@@ -58,10 +63,10 @@ impl Teammates {
 
     fn write_record(&self, r: &Value) -> Result<(), Refused> {
         // Tests only: the write that marks the deletion of this teammate done fails.
-        if text(r, "state") == DONE && std::env::var(FAIL_DONE_ENV).is_ok_and(|n| n == text(r, "name")) {
-            return Err(refused(500, format!("couldn't write down that @{} is deleted ({FAIL_DONE_ENV})", text(r, "name"))));
+        if text(r, "state") == DONE && std::env::var(FAIL_DONE_ENV).is_ok_and(|n| n == handle(r)) {
+            return Err(refused(500, format!("couldn't write down that @{} is deleted ({FAIL_DONE_ENV})", handle(r))));
         }
-        write_json(&self.record_file(text(r, "id")), r, formats::PROFILE).map_err(|e| refused(500, format!("couldn't write down what deleting @{} changes: {e}", text(r, "name"))))
+        write_json(&self.record_file(text(r, "id")), r, formats::PROFILE).map_err(|e| refused(500, format!("couldn't write down what deleting @{} changes: {e}", handle(r))))
     }
 
     /// Every deletion kept, oldest first.
@@ -86,6 +91,10 @@ impl Teammates {
 
     /// `DELETE huddle-presets/:name`: the same rules, with nobody named to take over; `{ reset, presets }` as before.
     pub(super) fn old_delete(self: &Arc<Self>, slug: &str, name: &str, scope: Option<&str>) -> Result<Value, Refused> {
+        // Only the roles of before permanent IDs.
+        if self.team.personal_enabled() {
+            return Ok(self.team.delete_preset(slug, name, scope)?);
+        }
         // Not one of the user's own teammates, or a board that waits to be set up: as before, with its own words.
         let target = self.team.delete_target(slug, name, scope, true);
         if target.is_err() || self.team.waits(slug).is_some() {
@@ -98,8 +107,15 @@ impl Teammates {
 
     /// Who takes over, from the request: each key that needs somebody has one who may do it, else what is still open.
     fn takers_from(&self, l: &Leaving, body: &Value) -> Result<(Takers, Vec<Option<String>>), Refused> {
-        let name = &l.target.name;
-        let clean = |v: Option<&Value>| v.and_then(Value::as_str).map(|n| crate::team::presets::preset_name(n.trim().trim_start_matches('@'))).filter(|n| !n.is_empty());
+        let (name, handle) = (&l.target.name, &l.target.handle);
+        let team = self.team.who(&l.target.board);
+        // By name, or a shared one by its handle.
+        let clean = |v: Option<&Value>| {
+            let n = crate::team::presets::assignment_id(v?.as_str()?.trim().trim_start_matches('@'));
+            let by_handle = team.rows.iter().find(|r| team.personal && handle_of(r) == n).and_then(|r| r["name"].as_str());
+            Some(by_handle.map_or(n, str::to_string)).filter(|n| !n.is_empty())
+        };
+        let shown = |n: &str| team.known(n).map_or(n, handle_of).to_string();
         let open = |status: u16, error: String, missing: Vec<&str>| Refused { status, body: json!({ "error": error, "missing": missing, "handover": self.handover_view(l) }) };
         if let Some(why) = &l.why {
             return Err(open(409, why.clone(), vec![]));
@@ -107,10 +123,10 @@ impl Teammates {
         let default = clean(body.get("default"));
         if l.is_default() {
             match &default {
-                None => return Err(open(409, format!("@{name} is the default teammate: pick another default first, or say who it is from now on."), vec!["default"])),
+                None => return Err(open(409, format!("@{handle} is the default teammate: pick another default first, or say who it is from now on."), vec!["default"])),
                 Some(d) if !l.defaults.contains(d) => {
                     let all = if l.holds.default_everywhere || l.holds.default_on.len() > 1 { " on every board that needs it" } else { " on this board" };
-                    return Err(open(409, format!("@{d} can't be the new default: there is no such teammate{all}."), vec!["default"]));
+                    return Err(open(409, format!("@{} can't be the new default: there is no such teammate{all}.", shown(d)), vec!["default"]));
                 }
                 _ => {}
             }
@@ -130,7 +146,7 @@ impl Teammates {
                     Some(_) => "it isn't there any more".into(),
                     None => format!("there is no such teammate on {}", self.runs.profile(at).and_then(|p| p.get("name").and_then(Value::as_str).map(str::to_string)).unwrap_or_else(|| at.to_string())),
                 };
-                return Err(open(409, format!("@{n} can't take over \"{title}\": {why}"), vec![&i.key]));
+                return Err(open(409, format!("@{} can't take over \"{title}\": {why}", shown(n)), vec![&i.key]));
             }
             if to.is_none() && i.needs_someone() {
                 missing.push(i.key.as_str());
@@ -139,23 +155,34 @@ impl Teammates {
         }
         if !missing.is_empty() {
             let n = missing.len();
-            return Err(open(409, format!("{n} {} somebody to take over: say who does each before @{name} is deleted.", if n == 1 { "job or desk needs" } else { "jobs or desks need" }), missing));
+            return Err(open(409, format!("{n} {} somebody to take over: say who does each before @{handle} is deleted.", if n == 1 { "job or desk needs" } else { "jobs or desks need" }), missing));
         }
         let of = |key: &str| l.items.iter().position(|i| i.key == key).and_then(|i| picks[i].clone());
         let small_on = l.holds.small_on.iter().filter_map(|b| Some((b.clone(), of(&format!("{SMALL}:{b}"))?))).collect();
-        Ok((Takers { default: default.filter(|_| l.is_default()), alerts: of(ALERTS), small: of(SMALL), small_on }, picks))
+        let tasks_on = l.holds.tasks_on.iter().filter_map(|(b, _)| Some((b.clone(), of(&format!("tasks:{b}"))?))).collect();
+        Ok((Takers { default: default.filter(|_| l.is_default()), alerts: of(ALERTS), small: of(SMALL), small_on, tasks: of("tasks"), tasks_on }, picks))
     }
 
     /// The deletion itself; answers what the screens need for Undo: `{id, name, label, scope, at, moved}`.
     fn delete_with(self: &Arc<Self>, slug: &str, name: &str, scope: Option<&str>, exact: bool, body: &Value) -> Result<Value, Refused> {
         let _g = self.busy.lock();
+        let target = self.team.delete_target(slug, name, scope, exact)?;
+        // One of it that couldn't be finished or taken back: replayed after this one it would undo later changes.
+        for mut r in self.records().into_iter().filter(|r| target.by_id && text(r, "name") == target.name && text(r, "state") != DONE) {
+            self.take_back(&mut r)?;
+        }
         let l = self.leaving(self.team.delete_target(slug, name, scope, exact)?);
         let checked = scope.is_some_and(|s| s.starts_with("checked-"));
         let validate = |state: &Leaving| {
-            if checked && (body.get("expectedVersion") != Some(state.target.row.get("updatedAt").unwrap_or(&Value::Null))
+            let default = self.default_view(state);
+            let seen = body.get("expectedDefault").unwrap_or(&Value::Null);
+            // With a permanent ID only what is asked counts: who else could be picked is checked on the pick itself.
+            let same_default = if state.target.by_id { ["everywhere", "boards"].iter().all(|k| seen[*k] == default[*k]) } else { body.get("expectedDefault") == Some(&default) };
+            if checked && (body.get("expectedVersion") != Some(&state.target.version)
                 || (state.target.with_own && self.shared_version(state).is_none_or(|v| body.get("expectedSharedVersion") != Some(&v)))
-                || body.get("expectedDefault") != Some(&self.default_view(state))) {
-                return Err(refused(409, "This teammate or the default choices changed. Reopen Delete.".to_string()));
+                || !same_default) {
+                let error = if state.target.by_id { "The team changed. Check who takes over, then delete." } else { "This teammate or the default choices changed. Reopen Delete." };
+                return Err(Refused { status: 409, body: json!({ "error": error, "handover": self.handover_view(state) }) });
             }
             Ok(())
         };
@@ -187,10 +214,12 @@ impl Teammates {
         let id = new_aside();
         let at = ckanban_core::time::iso(ckanban_core::time::now_ms());
         let mut r = json!({
-            "id": id, "at": at, "state": DOING, "name": t.name, "label": crate::team::people::label(&t.row), "level": if t.level == Level::Global { "global" } else { "board" }, "board": t.board,
+            "id": id, "at": at, "state": DOING, "name": t.name, "handle": t.handle, "label": crate::team::people::label(&t.row), "level": if t.level == Level::Global { "global" } else { "board" }, "board": t.board,
             "desks": desks, "schedules": schedules, "plan": plan, "applied": false, "started": false,
         });
-        if let Some(look) = files::list_avatars(&self.core.root).map_err(|(s, e)| refused(s, e))?.get(&t.name)
+        // A permanent ID's face stays under it.
+        if !t.by_id
+            && let Some(look) = files::list_avatars(&self.core.root).map_err(|(s, e)| refused(s, e))?.get(&t.name)
             && (look.get("animal").is_some() || look.get("tile").is_some()) {
             r["avatar"] = look.clone();
         }
@@ -215,12 +244,12 @@ impl Teammates {
         if each(&r, "desks").any(|d| d["start"] == true) {
             self.start_later(&id);
         }
-        Ok(json!({ "id": id, "name": r["name"], "label": r["label"], "scope": r["level"], "at": at, "moved": { "desks": each(&r, "desks").count(), "jobs": picks.iter().flatten().count() - each(&r, "desks").count() } }))
+        Ok(json!({ "id": id, "name": r["name"], "handle": r["handle"], "label": r["label"], "scope": r["level"], "at": at, "moved": { "desks": each(&r, "desks").count(), "jobs": picks.iter().flatten().count() - each(&r, "desks").count() } }))
     }
 
     /// Asked again once the desks are handed over: nothing new names it, and the files read as they did.
     fn still(&self, l: &Leaving, takers: &Takers, r: &Value, validate: &dyn Fn(&Leaving) -> Result<(), Refused>) -> Result<(), Refused> {
-        let changed = || refused(409, format!("Something changed on the board while @{} was being deleted. Nothing was deleted: look again at what it does.", l.target.name));
+        let changed = || refused(409, format!("Something changed on the board while @{} was being deleted. Nothing was deleted: look again at what it does.", l.target.handle));
         let t = self.team.delete_target(&l.target.board, &l.target.name, Some(text(r, "level")), !l.target.with_own).map_err(|_| changed())?;
         if t.row != l.target.row || t.reset != l.target.reset || t.with_own != l.target.with_own {
             return Err(changed());
@@ -234,7 +263,7 @@ impl Teammates {
             return Err(e);
         }
         let plan = self.team.plan_removal(&now.target, takers)?;
-        if ["picks", "squads", "rows"].iter().any(|k| plan[*k] != r["plan"][*k]) || now.target.boards != l.target.boards {
+        if ["picks", "squads", "rows", "bot"].iter().any(|k| plan[*k] != r["plan"][*k]) || now.target.boards != l.target.boards {
             return Err(changed());
         }
         Ok(())
@@ -246,7 +275,7 @@ impl Teammates {
         let all: Vec<(String, String)> = each(r, "desks").map(|d| (text(d, "board").to_string(), text(d, "id").to_string())).collect();
         self.runs.stop_desks(&all);
         for d in each(r, "desks") {
-            self.runs.give_desk(text(d, "board"), text(d, "id"), name, text(d, "to")).map_err(|e| refused(e.status, format!("@{name} isn't deleted: {}", e.message)))?;
+            self.runs.give_desk(text(d, "board"), text(d, "id"), name, text(d, "to")).map_err(|e| refused(e.status, format!("@{} isn't deleted: {}", handle(r), e.message)))?;
         }
         // From the last check until the name is gone nothing may name it: no schedule saved or fired, no ticket made for
         // it, no carry on. Order everywhere: `busy`, `Team::naming`, then the schedules' own lock.
@@ -272,7 +301,7 @@ impl Teammates {
         // undone. Saved once all of it is done: a stop before that does it again.
         let mut all = self.records();
         let was = all.clone();
-        let at = all.iter().position(|x| x["id"] == r["id"]).ok_or_else(|| refused(500, format!("the record of deleting @{name} is gone")))?;
+        let at = all.iter().position(|x| x["id"] == r["id"]).ok_or_else(|| refused(500, format!("the record of deleting @{} is gone", handle(r))))?;
         // Nothing of the plan was done yet when the deletion was refused: what the user changed meanwhile stays.
         if r["applied"] != false {
             let mut plans: Vec<Value> = all.iter().map(|x| x["plan"].clone()).collect();
@@ -309,6 +338,11 @@ impl Teammates {
                     }
                 }
                 Ok(_) => {}
+                // It is back in the team: one desk that stays where it is must not keep all of this to be done again later.
+                Err(e) if r["applied"] != false => {
+                    eprintln!("[teammates] {b}/{id} stays with who took it: {}", e.message);
+                    kept.push(json!({ "board": b, "ticketId": id, "who": d["to"], "title": self.core.tickets.get(b, id).map(|t| t.title.clone()) }));
+                }
                 Err(e) => failed = Some(refused(e.status, e.message)),
             }
         }
@@ -336,16 +370,16 @@ impl Teammates {
         if id.is_empty() && name.is_empty() {
             return Err(refused(400, "id is required: the deletion to undo"));
         }
-        let mine = |r: &Value| (if id.is_empty() { text(r, "name") == name } else { text(r, "id") == id }) && text(r, "state") == DONE && (text(r, "level") == "global" || text(r, "board") == slug);
+        let mine = |r: &Value| (if id.is_empty() { text(r, "name") == name || handle(r) == name } else { text(r, "id") == id }) && text(r, "state") != DOING && (text(r, "level") == "global" || text(r, "board") == slug);
         let Some(mut r) = self.records().into_iter().rev().find(mine) else { return Err(refused(404, "There is nothing to undo any more.")) };
         if self.team.name_taken(&r["plan"]) {
-            return Err(refused(409, format!("There is a new @{} now. Rename or delete that one first.", text(&r, "name"))));
+            return Err(refused(409, format!("There is a new @{} now. Rename or delete that one first.", handle(&r))));
         }
         let kept = self.take_back(&mut r)?;
         self.core.bus.emit_json(json!({ "type": "core-agent.updated" }));
         self.look_at_alerts();
         let mut v = self.list(slug)?;
-        v["restored"] = json!({ "id": r["id"], "name": r["name"], "label": r["label"], "desksKept": kept });
+        v["restored"] = json!({ "id": r["id"], "name": r["name"], "handle": r["handle"], "label": r["label"], "desksKept": kept });
         Ok(v)
     }
 
@@ -378,6 +412,29 @@ impl Teammates {
         }
     }
 
+    /// The check of a deletion the board stopped in the middle of: what the teammate has now is all in the record. Somebody
+    /// may have given it more before the stop.
+    fn still_all(&self, r: &Value) -> Result<(), Refused> {
+        let bot = &r["plan"]["bot"];
+        if r["applied"] != false || !bot.is_object() {
+            return Ok(());
+        }
+        let now = self.leaving(self.team.delete_target(text(r, "board"), text(r, "name"), Some(text(r, "level")), true)?);
+        let picked = |board: Option<&str>, key: &str| r["plan"]["picks"].as_array().is_some_and(|l| l.iter().any(|p| p["board"].as_str() == board && p["key"] == key));
+        let known = |i: &super::handover::Item| match i.id.as_str() {
+            _ if i.desk => false,
+            "tasks" => i.view["tasks"].as_array().is_some_and(|l| l.iter().filter_map(Value::as_str).all(|k| picked(i.board.as_deref(), &format!("task:{k}")))),
+            ALERTS | SMALL => picked(i.board.as_deref(), &i.id),
+            id => each(r, "schedules").any(|s| Some(text(s, "board")) == i.board.as_deref() && text(s, "id") == id),
+        };
+        let default = |board: Option<&str>| bot["defaults"].as_array().is_some_and(|l| l.iter().any(|d| d["board"].as_str() == board));
+        let defaults = (!now.holds.default_everywhere || default(None)) && now.holds.default_on.iter().all(|b| default(Some(b)) || (now.holds.default_everywhere && default(None)));
+        if now.why.is_none() && defaults && now.items.iter().all(known) {
+            return Ok(());
+        }
+        Err(refused(409, format!("@{} was given more to do meanwhile.", handle(r))))
+    }
+
     /// Finish interrupted changes before the first registry snapshot. Defer
     /// starting desks until the run loop has recovered and alerts are wired.
     pub fn recover_changes(&self) -> (bool, Vec<String>) {
@@ -385,9 +442,9 @@ impl Teammates {
         let mut ready = true;
         let _g = self.busy.lock();
         for mut r in self.records() {
-            let name = text(&r, "name").to_string();
+            let name = handle(&r).to_string();
             match text(&r, "state") {
-                DOING => match self.carry_out(&mut r, &|_| Ok(())) {
+                DOING => match self.carry_out(&mut r, &|r| self.still_all(r)) {
                     Ok(()) => {
                         r["state"] = DONE.into();
                         if let Err(e) = self.write_record(&r) {

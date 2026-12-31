@@ -31,7 +31,7 @@ export function DeskFace({ mate, state = "plain", size = 40, still = false, show
   const shown = FACE_MOODS[state], paused = shown === "paused", mood = paused ? "idle" : shown;
   const strip = usePicture(mate.look.animal, mood, size);
   return (
-    <span className={`dk-face${still || (strip && paused) ? " still" : ""}`} style={{ "--av": `${size}px` } as CSSProperties} aria-hidden="true">
+    <span className={`dk-face${mate.gone ? " gone" : ""}${still || (strip && paused) ? " still" : ""}`} style={{ "--av": `${size}px` } as CSSProperties} aria-hidden="true">
       {strip ? (
         <span className={`av av3 ${mood}${paused ? " paused" : ""}`}>
           <AvatarTileSvg tile={mate.look.tile} size={size} className="av-body" />

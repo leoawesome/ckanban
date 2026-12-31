@@ -10,7 +10,8 @@ import { MenuSheet } from "../../components/MenuSheet";
 import { Modal, ModalCancel } from "../../components/Modal";
 import { tapFailed } from "../../components/tapFailed";
 import { toast } from "../../components/toast";
-import { BotNames } from "../../hooks/botNames";
+import { DeletedMark } from "../../components/DeletedMark";
+import { authorName, BotNames, type OwnerNames } from "../../hooks/botNames";
 import { usePhone } from "../../hooks/usePhone";
 import { deskWho } from "../ticket/deskView";
 import { Changes, useTicketDiff } from "../files/Changes";
@@ -36,7 +37,11 @@ const TAB: Record<Tab, string> = { chat: "Chat", tasks: "Tasks", huddle: "Huddle
 const HERE_MS = 60_000;
 const none = () => {};
 
-const quietNames = (names: Record<string, string>) => (id: string, known?: boolean) => names[id] ?? (/^[a-f0-9]{32}$/.test(id) ? (known ? "" : "teammate") : known ? "" : id);
+const quietNames = (tickets: SharedTicket[]): OwnerNames => {
+  const names: Record<string, string> = Object.assign({}, ...tickets.map((t) => t.names ?? {}));
+  const gone: Record<string, string> = Object.assign({}, ...tickets.map((t) => t.gone ?? {}));
+  return Object.assign((id: string, known?: boolean) => names[id] ?? (/^[a-f0-9]{32}$/.test(id) ? (known ? "" : "teammate") : known ? "" : id), { deleted: (id: string) => gone[id] });
+};
 
 /** While someone is in: the ticket with its tabs, for reading, and a box to write to the owner. */
 export function TicketPage({ sid, api, me: my, onMe }: { sid: string; api: ShareClient; me: ShareMe; onMe: (me: ShareMe) => void }) {
@@ -64,7 +69,7 @@ export function TicketPage({ sid, api, me: my, onMe }: { sid: string; api: Share
     requestAnimationFrame(() => page.current?.querySelector<HTMLElement>(`[data-task="${was}"]`)?.focus());
   }, [taskId]);
   useBackEntry(!!task, closeTask);
-  const names = useMemo(() => quietNames(Object.assign({}, ...[...tasks, ...(root ? [root] : [])].map((t) => t.names ?? {}))), [root, tasks]);
+  const names = useMemo(() => quietNames([...tasks, ...(root ? [root] : [])]), [root, tasks]);
 
   if (!root) {
     return error
@@ -102,11 +107,11 @@ function TicketView({ slug, ticket, feature, tasks, tab, onTab, auto, owner, own
   const [details, setDetails] = useState(false);
   const [focus, setFocus] = useState<{ name: string; n: number } | null>(null);
   const [huddleId, setHuddleId] = useState<string | null>(null);
-  const names = quietNames(ticket.names ?? feature.names ?? {});
+  const names = quietNames([ticket.names ? ticket : feature]);
   const mateOf = (t: SharedTicket) => deskWho(t, "claude") || null;
   const mate = mateOf(ticket);
   const handle = mate ? names(mate) : null;
-  const ai = handle ? `@${handle}` : "the AI teammate";
+  const ai = mate && handle ? authorName(names, mate) : "the AI teammate";
   const diff = useTicketDiff(slug, ticket);
   const huddles = useHuddle(slug, ticket.id, huddleId);
   const usage = useTicketUsage(slug, ticket.id);
@@ -136,8 +141,8 @@ function TicketView({ slug, ticket, feature, tasks, tab, onTab, auto, owner, own
           {onBack && !phone && <button type="button" className="shp-back" onClick={onBack}><ChevronLeftIcon size={16} aria-hidden /> Back to the tasks</button>}
           {phone ? <h1><button type="button" className="shp-title" onClick={() => setDetails(true)} aria-haspopup="dialog">{ticket.title}<span className="sr-only">, ticket details</span></button></h1> : <h1>{ticket.title}</h1>}
           <div className="shp-facts">
-            {phone ? <span className={`shp-state ${state.tone}`}><i aria-hidden />{handle && !tasks.length && !isTask ? `@${handle} · ${state.text}` : state.text}</span>
-              : <>{mate && <span className="shp-mate"><TeammateAvatar name={mate} size={26} /> {ai}</span>}<span className={`badge ${state.tone}`}>{state.text}</span></>}
+            {phone ? <span className={`shp-state ${state.tone}`}><i aria-hidden />{handle && !tasks.length && !isTask ? <>{ai}<DeletedMark who={mate} /> · {state.text}</> : state.text}</span>
+              : <>{mate && <span className="shp-mate"><TeammateAvatar name={mate} size={26} /> {ai}<DeletedMark who={mate} /></span>}<span className={`badge ${state.tone}`}>{state.text}</span></>}
             {withOwner}
           </div>
         </div>

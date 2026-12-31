@@ -1,6 +1,6 @@
 import { editNote, imageNote, markdownOf } from "../../lib/imageLabels";
 import type { PickedMention } from "../../lib/api/types/guests";
-import { useOwnerName } from "../../hooks/botNames";
+import { authorName, useOwnerName } from "../../hooks/botNames";
 import { SendRecovery } from "./SendRecovery";
 import { Fragment, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { CarriedOn, DeskEvent, MeetingEvent, UndoneTurn } from "./DeskEvents";
@@ -198,7 +198,7 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
   // Who the chat's words name: whoever sits at the desk.
   const botName = useOwnerName();
   const ownerId = deskWho(ticket, ai.id);
-  const nameOf = (id: string) => id && !botName.waiting?.(id) ? "@" + botName(id) : "The teammate";
+  const nameOf = (id: string) => id && !botName.waiting?.(id) ? authorName(botName, id) : "The teammate";
   const claude = nameOf(ownerId);
   /** The AI's own name, for what that AI can't do. */
   const aiName = useBotName(ai.id);

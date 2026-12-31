@@ -158,6 +158,20 @@ pub fn without(roster: &[Value], teammates: &[Obj], name: &str) -> Option<Vec<Va
     (changed && out != roster).then_some(out)
 }
 
+/// `without` for a teammate with a permanent ID: the seats that name `id` go, and those an older version saved under one
+/// of its names (`old`).
+pub fn without_bot(roster: &[Value], id: &str, old: &std::collections::HashSet<&str>) -> Option<Vec<Value>> {
+    let mine = |e: &Value| {
+        let Some(o) = e.as_object() else { return false };
+        match text(o, "botId") {
+            Some(b) => b == id,
+            None => text(o, "teammate").or_else(|| text(o, "preset")).is_some_and(|n| old.contains(n)),
+        }
+    };
+    let out: Vec<Value> = roster.iter().filter(|e| !mine(e)).cloned().collect();
+    (out.len() != roster.len()).then_some(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -196,6 +210,14 @@ mod tests {
         assert_eq!(without(&roster(json!([{ "preset": "designer" }])), &ts, "pixel"), None);
         // The gallery entry it was made from doesn't come back in its place.
         assert_eq!(without(&roster(json!([{ "preset": "qa" }])), &ts, "owl"), Some(vec![]));
+    }
+
+    #[test]
+    fn a_squad_loses_the_seats_of_a_deleted_permanent_id() {
+        let (a, b) = ("a".repeat(32), "b".repeat(32));
+        let roster = vec![json!({ "botId": a, "handle": "pip" }), json!({ "preset": "claude" }), json!({ "preset": "qa", "teammate": "claude" }), json!({ "botId": b, "preset": "claude" }), json!({ "role": "Tester" })];
+        assert_eq!(without_bot(&roster, &a, &["claude"].into()), Some(roster[3..].to_vec()));
+        assert_eq!(without_bot(&roster, &"c".repeat(32), &Default::default()), None);
     }
 
     #[test]

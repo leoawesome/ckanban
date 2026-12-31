@@ -20,7 +20,7 @@ The Memory page (`MemoryPage.tsx`) is the one memory all teammates share, on one
 
 The Team page reports an unsaved edit through `onDirty` (App asks before leaving) and what it shows through `onPlace` (so Back can show it again).
 
-Sheets (all `Modal.tsx`) live in `TeamSheets.tsx`: `EditSheet` (face, name with the handle shown while typing, what it does, its instructions, and under More: files, meetings, lead, which boards), `JobSheet` (give a job to someone else), `DeleteSheet` (who takes each job and desk, prefilled; what it leaves; Undo afterwards), `NewDefaultSheet` (pick a new default before deleting the default). What it runs on uses `RunsOnSheet.tsx`.
+Sheets (all `Modal.tsx`) live in `TeamSheets.tsx`: `EditSheet` (face, name with the handle shown while typing, what it does, its instructions, and under More: files, meetings, lead, which boards), `JobSheet` (give a job to someone else), `DeleteSheet` (who takes each job and desk, prefilled; what it leaves; Undo afterwards; when the team changed meanwhile the board's 409 carries the choices of now and they show in place, with one line only if they differ), `NewDefaultSheet` (pick a new default before deleting the default). What it runs on uses `RunsOnSheet.tsx`.
 
 - `teamPageText.ts`: the pages' pure rules and words (order, filters, a card's line and tag, a place's words, the hand-over's prefill), tested in `teamPageText.test.ts`.
 - `TeammateEditor.tsx`: the full editor, now only for a teammate an AI proposes in a chat (`propose_teammate`).

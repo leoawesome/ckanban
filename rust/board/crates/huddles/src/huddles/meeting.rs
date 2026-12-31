@@ -397,22 +397,26 @@ impl Huddles {
     }
 
     /// Open seats whose teammate the user deleted since (`gone`): the seat keeps its own copy of the job and the AI, so
-    /// it works on. None for a closed meeting, whose seats keep what they were at the end.
-    pub(super) fn gone_names(&self, slug: &str, h: &Obj) -> Option<Vec<String>> {
-        if s(h, "status") == "closed" {
-            return None;
-        }
+    /// it works on. One with a permanent ID stays known in a closed meeting too (hidden isn't deleted); an older one's seat
+    /// keeps there what it was at the end.
+    pub(super) fn gone_seats(&self, slug: &str, h: &Obj) -> Vec<String> {
+        let closed = s(h, "status") == "closed";
         // The user's own only: the gallery still has the one a deleted teammate was made from.
-        let have: Vec<String> = self.team.own_teammates(slug).iter().map(|p| s(p, "name").to_string()).collect();
-        let bots = self.team.room_catalogue(slug).ok();
-        Some(participants(h).into_iter().filter_map(|p| {
+        let have: Vec<String> = if closed { vec![] } else { self.team.own_teammates(slug).iter().map(|p| s(p, "name").to_string()).collect() };
+        let who = self.team.who(slug);
+        participants(h).into_iter().filter_map(|p| {
             if s(p, "kind") != "agent" { return None; }
             if let Some(id) = text(p, "botId") {
-                return (!bots.as_ref().is_some_and(|c| c.bots.select(id).is_ok())).then(||id.to_owned());
+                // Not on the list at all: an older version of the board dropped what the list keeps of deleted ones.
+                let unknown = who.bot_error.is_none() && who.get(id).is_none();
+                return (who.is_deleted(id) || unknown).then(|| id.to_owned());
+            }
+            if closed {
+                return b(p, "gone").then(|| text(p, "preset").unwrap_or_default().to_owned());
             }
             let name = text(p, "preset")?;
             (!have.iter().any(|x|x == name)).then(||name.to_owned())
-        }).collect())
+        }).collect()
     }
 
     /// A teammate was renamed (on `boards`; None inside: every board): seats of open meetings name it by its new name,

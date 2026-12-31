@@ -1,3 +1,5 @@
+import { useDeleted } from "../../hooks/botNames";
+import { DeletedMark } from "../../components/DeletedMark";
 import { useLookOnly } from "../../lib/lookOnly";
 import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from "react";
 import { copy } from "../../lib/api";
@@ -30,8 +32,8 @@ function useSpeaker(): { who: string; name: string } {
 /** The speaker’s face is absent when historical authorship is unknown. */
 export function ClaudeFace({ mood = "idle", size, live }: { mood?: AvatarMood; size: number; live?: boolean }) {
   const { who } = useSpeaker();
-  const look = useAvatar(who);
-  return who ? <AvatarFace look={look} mood={mood} size={size} live={live} /> : null;
+  const look = useAvatar(who), gone = useDeleted(who);
+  return who ? <AvatarFace look={look} mood={mood} size={size} live={live} className={gone ? "gone" : undefined} /> : null;
 }
 
 /**
@@ -41,13 +43,13 @@ export function ClaudeFace({ mood = "idle", size, live }: { mood?: AvatarMood; s
  */
 export function ClaudeAvatar() {
   const { who, name } = useSpeaker();
-  const look = useLookOnly();
+  const look = useLookOnly(), gone = useDeleted(who);
   const label = `Change ${possessive(name)} avatar`;
   // Its blink pauses while scrolled out of view (stillOffscreen.ts).
   const ref = useRef<HTMLButtonElement>(null);
   useEffect(() => (ref.current ? stillOffscreen(ref.current) : undefined), []);
   if (!who) return null;
-  if (look) return <span className="turn-av claude"><ClaudeFace size={36} /></span>;
+  if (look || gone) return <span className="turn-av claude"><ClaudeFace size={36} /></span>;
   return (
     <button ref={ref} type="button" className="turn-av claude turn-av-btn" aria-label={label} title={label}
       onClick={(e) => { e.stopPropagation(); openAvatarEditor(who); }}>
@@ -104,20 +106,21 @@ export function Turn({ start, avatar = <ClaudeAvatar />, name: given, sub, at, c
   entry?: string;
   children: ReactNode;
 }) {
-  const { name: claude } = useSpeaker();
-  const name = given ?? claude;
+  const { who, name: claude } = useSpeaker();
+  const name = given ?? claude, gone = useDeleted(who);
   return (
     <div className={`turn${start ? " start" : ""}${className ? ` ${className}` : ""}`} style={style} data-entry={entry}>
       {avatar}
       {start && (
         <div className="turn-name">
           <b>{name}</b>
+          {given === undefined && <DeletedMark who={who} />}
           {sub && <span>{sub}</span>}
           {at && <time dateTime={at} title={fullTime(at)}>{timeAgo(at)}</time>}
         </div>
       )}
       <div className="turn-body">
-        {!start && typeof name === "string" && <span className="sr-only">{name}:</span>}
+        {!start && typeof name === "string" && <span className="sr-only">{name}{given === undefined && gone ? ", deleted" : ""}:</span>}
         {children}
       </div>
     </div>

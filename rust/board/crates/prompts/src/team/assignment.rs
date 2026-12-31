@@ -68,14 +68,23 @@ impl Store {
         let board = slug.and_then(|s| read::<Obj>(&root.join("profiles").join(s).join("profile.json")).ok());
         let mut w = Who::new(layers::merge_layers(&[], &g.rows, &b.rows), Some(&g.settings), Some(&b.settings));
         w.personal = true;
-        w.origins = i.bots.iter().filter_map(|bot| Some((bot.origin.clone()?, bot.id.clone()))).collect();
+        // A deleted one's old names still lead to it, never to somebody else.
+        let ever = || i.bots.iter().chain(i.gone.iter().map(|g| &g.bot));
+        w.origins = ever().filter_map(|bot| Some((bot.origin.clone()?, bot.id.clone()))).collect();
         w.starts_off = i.bots.iter().filter(|bot| bot.starts_off).map(|bot| bot.id.clone()).collect();
-        w.brought = i
-            .bots
-            .iter()
+        w.brought = ever()
             .filter_map(|bot| Some((bot.from.as_ref()?, &bot.id)))
             .filter(|(f, _)| f.board.is_none() || f.board.as_deref() == slug)
             .map(|(f, id)| ((f.board.is_some(), f.name.clone()), id.clone()))
+            .collect();
+        w.gone = i
+            .gone
+            .iter()
+            .map(|g| {
+                let p = &g.bot.profile;
+                let row = json!({"name":g.bot.id,"botId":g.bot.id,"origin":g.bot.origin,"handle":p.name,"label":p.label,"provider":p.agent.provider,"deletedAt":g.at});
+                row.as_object().unwrap().clone()
+            })
             .collect();
         w.archive = std::mem::take(&mut w.rows);
         w.replace_jobs(global.as_ref(), board.as_ref());

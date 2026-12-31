@@ -1,3 +1,4 @@
+import { DeletedMark } from "../../components/DeletedMark";
 import { alertsMateWords } from "../helper/alertsMateText";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { alertMeta, alertSays, alertTarget, hashMoved, helperApi, isSignInCard, useHelper, waitedFor } from "../helper/helper";
@@ -136,7 +137,7 @@ export function WaitingCard({ card: c, now, onDone, inbox }: { card: AlertCard; 
         <p className="alert-text">{c.oneLine}</p>
         {ask && <p className={`alert-ask${inbox!.brief ? " brief" : ""}${inbox!.said ? " said" : ""}`} title={ask}>{ask}</p>}
         <p className="alert-meta">
-          {c.by && <span className="msg-by"><AlertsMateFace name={c.by.name} size={16} />{alertsMateWords(c.by).who} · </span>}
+          {c.by && <span className="msg-by"><AlertsMateFace name={c.by.name} size={16} />{alertsMateWords(c.by).who}<DeletedMark who={c.by.name} /> · </span>}
           {where && <>{where} · </>}
           <span className="alert-wait">{waited}</span>
           {inbox?.told ? <> · {inbox.told}</> : reminded && <> · {reminded}</>}

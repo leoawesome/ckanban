@@ -517,7 +517,7 @@ impl RunLoop {
             let owner = self.tickets.at_desk(slug, t, profile, &w).and_then(|s| s.row);
             self.check_agent(t, &w, crate::index::desk::existing_agent(t))?;
             if owner.is_none() {
-                return Err("The owner is missing. Choose a saved teammate.".into());
+                return Err(nobody_here(t, &w));
             }
         }
         Ok(())
@@ -525,7 +525,7 @@ impl RunLoop {
 
     pub(super) fn check_agent(&self, t: &Tk, w: &crate::team::who::Who, ai: Option<&str>) -> Result<(), String> {
         if t.s("teammate").is_some_and(crate::team::memory::personal_id) {
-            let row = crate::index::desk::personal_agent(t, w).ok_or("The owner is missing. Choose a saved teammate.")?;
+            let row = crate::index::desk::personal_agent(t, w).ok_or_else(|| nobody_here(t, w))?;
             if ai.is_some_and(|a| row["provider"] != a) {
                 return Err("This teammate changed agents. Hand over the ticket at the desk to continue in a new conversation.".into());
             }
@@ -1665,6 +1665,13 @@ impl RunLoop {
 /// (/compact) and the short turn that only updates the status file end without a new answer, so the last one stays.
 fn takes_answer_back(chat: Option<&Chat>) -> bool {
     chat.is_none_or(|c| c.slash.as_deref() != Some("local") && !c.nudge)
+}
+
+/// Why nothing starts on a ticket whose teammate can't work any more: a deleted one stays on its finished tickets.
+fn nobody_here(t: &Tk, w: &crate::team::who::Who) -> String {
+    let gone = t.s("teammate").filter(|id| w.is_deleted(id)).and_then(|id| w.known(id));
+    let name = gone.and_then(|r| r.get("handle").or_else(|| r.get("name"))).and_then(Value::as_str);
+    format!("{} Switch this ticket to another teammate first.", name.map_or("Its teammate isn't on the team any more.".to_string(), |n| format!("@{n} was deleted.")))
 }
 
 #[cfg(test)]

@@ -1149,7 +1149,7 @@ impl RunLoop {
         if gone {
             // Deleted while this waited behind its earlier answer: kept, so an Undo of the deletion still gets it answered.
             let now = self.now();
-            let mut stub = obj(json!({ "status": super::guest_held::HELD, "statusLine": super::guest_held::gone_line(&pick.key), "restsTill": null, "heldAt": ckanban_core::time::iso(now), "gone": true }));
+            let mut stub = obj(json!({ "status": super::guest_held::HELD, "statusLine": super::guest_held::gone_line(self.who(slug).as_deref(), &pick.key), "restsTill": null, "heldAt": ckanban_core::time::iso(now), "gone": true }));
             stub.extend(super::guest_held::full_text(&job.text));
             let (me, s, i, turn) = (self.clone(), slug.to_string(), id.to_string(), job.turn.clone());
             let _ = tokio::task::spawn_blocking(move || me.guest_patch(&s, &i, &turn, stub, None, None)).await;

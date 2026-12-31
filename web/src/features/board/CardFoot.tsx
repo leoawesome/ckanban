@@ -1,7 +1,8 @@
 // The bottom of a board card: the time or step bar, then one line with the teammate, one status and the card's button
 // (or when the work is usually done). A Backlog row's face is here too. The words and progress come from cardDesk.
 import { type ReactNode, useMemo } from "react";
-import { useOwnerName } from "../../hooks/botNames";
+import { DeletedMark } from "../../components/DeletedMark";
+import { authorName, useOwnerName } from "../../hooks/botNames";
 import { useSavedAvatars } from "../avatar/AvatarFace";
 import { deskMate } from "../desk/desk";
 import { Letter } from "../desk/DeskRoom";
@@ -18,14 +19,15 @@ function useMate(who: string | null, ai: string) {
   return useMemo(() => {
     if (!who) return null;
     const unnamed = !!name.waiting?.(who);
-    return { ...deskMate(who, { ai, saved }), handle: name(who), unnamed, label: unnamed ? "Teammate" : `@${name(who)}` };
+    return { ...deskMate(who, { ai, saved }), handle: name(who), gone: name.deleted?.(who) !== undefined, unnamed, label: unnamed ? "Teammate" : authorName(name, who) };
   }, [who, ai, saved, name]);
 }
 
 /** A row's face alone (Backlog, when its teammate isn't the board's usual one). */
 export function RowFace({ who, ai }: { who: string; ai: string }) {
   const mate = useMate(who, ai)!;
-  return <span className="card-face" role="img" title={mate.label} aria-label={mate.label}><DeskFace size={FACE} mate={mate} still /></span>;
+  const label = mate.gone ? `${mate.label}, deleted` : mate.label;
+  return <span className="card-face" role="img" title={label} aria-label={label}><DeskFace size={FACE} mate={mate} still /></span>;
 }
 
 interface Props {
@@ -60,7 +62,7 @@ export function CardFoot({ desk: d, ai, id, title, status, bar, action, quiet, o
             list of teammates is here. */}
         {mate ? <span className="card-who"><span className="card-face" role="img" title={mate.label} aria-label={mate.label}>
           <DeskFace size={FACE} mate={mate} state={d.state} still={!working} showMark={working} />
-        </span>{!mate.unnamed && <span aria-hidden className="card-handle">{mate.label}</span>}</span> : <EmptySeat size={FACE} />}
+        </span>{!mate.unnamed && <span aria-hidden className="card-handle">{mate.label}</span>}{mate.gone && <DeletedMark on />}</span> : <EmptySeat size={FACE} />}
         {working && onDelivered && (
           <svg aria-hidden="true" width="16" height="16" viewBox="144 86 50 50" className="card-delivery" onAnimationEnd={onDelivered}><Letter /></svg>
         )}

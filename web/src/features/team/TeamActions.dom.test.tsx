@@ -11,9 +11,9 @@ const { settled, until } = await import("../../lib/pageWait");
 
 const parts = {
   undo: "Undo survives a list change before the delete receipt",
-  delete: "a changed teammate cannot inherit Delete, default lookup or Runs on",
+  delete: "Delete stays open while the team changes and lets the board decide; Runs on closes for a changed teammate",
   save: "a late answer to an old Runs on save or Delete look changes nothing in the one open now",
-  wide: "a changed teammate cannot inherit Delete or Runs on beside the list either",
+  wide: "beside the list Delete stays with its teammate, and Runs on can't save for a changed one",
 };
 for (const part of Object.keys(parts) as (keyof typeof parts)[]) test(parts[part], async () => {
   window.happyDOM.setInnerWidth(390);
@@ -91,15 +91,17 @@ for (const part of Object.keys(parts) as (keyof typeof parts)[]) test(parts[part
     await click(".tp-tail .danger-text");
     await refresh(rows.filter(m => m.name !== "birch"));
     await resolve(h("birch"));
-    expect(document.querySelector(".tp-foot .danger")).toBeNull();
-    expect(document.querySelector(".tp-sheet")?.textContent).toContain("Reopen");
+    expect(document.querySelector(".tp-sheet")?.textContent).toContain("Delete @birch?");
+    await click(".tp-foot .danger");
+    await resolve(Response.json({ error: "There is no teammate birch any more." }, { status: 404 }));
+    expect(document.querySelector(".tp-sheet")?.textContent).toContain("There is no teammate birch any more.");
     await close();
     await refresh(rows);
     await pick("amber");
     await click(".tp-tail .danger-text");
     await resolve(h("amber"));
     await refresh(rows.map(m => ({ ...m, isDefault: m.name === "cedar" })));
-    expect(document.querySelector(".tp-opts")).toBeNull();
+    expect(document.querySelectorAll(".tp-opts button")).toHaveLength(2);
     await close();
     await pick("birch");
     await click(".tp-side button","Change");
@@ -108,8 +110,8 @@ for (const part of Object.keys(parts) as (keyof typeof parts)[]) test(parts[part
     expect(document.querySelector(".ro-sheet h3")?.textContent).toContain("@birch");
     expect(document.querySelector(".ro-model.on")?.textContent).toContain("Codex");
     expect(document.querySelector<HTMLButtonElement>(".ro-foot .primary")?.disabled).toBe(true);
-    expect(requests).toEqual(handover(["birch","amber"]));
-    expect(writes).toHaveLength(0);
+    expect(requests).toEqual([handover(["birch"])[0], "/api/profiles/sample/teammates/birch/delete", handover(["amber"])[0]]);
+    expect(writes).toHaveLength(1);
   };
   try {
     if (part === "save") return await lateSaves();
@@ -131,8 +133,7 @@ for (const part of Object.keys(parts) as (keyof typeof parts)[]) test(parts[part
       return;
     }
     await refresh(rows.filter(m=>m.name!=="birch"));
-    expect(document.body.textContent).toContain("Reopen");
-    expect(document.querySelector(".tp-foot .danger")).toBeNull();
+    expect(document.querySelector(".tp-foot .danger")).toBeTruthy();
     await close(); if (host.querySelector(".tp-back")) await back(); await pick("cedar");
     expect(document.querySelector(".tp-sheet")).toBeNull();
     await refresh(rows); await back(); await pick("amber"); await click(".tp-tail .danger-text");
@@ -141,12 +142,9 @@ for (const part of Object.keys(parts) as (keyof typeof parts)[]) test(parts[part
     expect(document.querySelector(".tp-opts")).toBeNull();
     await resolve(h("amber"));
     await click(".tp-opts button","cedar");
-    expect(document.querySelector(".tp-foot .danger")).toBeNull();
-    await resolve(h("amber"));
     await refresh(rows.map(m=>({...m,isDefault:m.name==="birch"})));
-    expect(document.querySelector(".tp-foot .danger")).toBeNull();
-    await close(); await refresh(rows);
-    await click(".tp-tail .danger-text"); await resolve(h("amber")); await click(".tp-opts button","cedar"); await resolve(h("amber"));
+    expect(document.querySelector(".tp-foot .danger")).toBeTruthy();
+    await refresh(rows);
     await click(".tp-foot .danger");
     await render("other"); await pick("birch"); await click(".tp-tail .danger-text");
     await resolve(Response.json({deleted:{id:"old"}}));
@@ -157,14 +155,14 @@ for (const part of Object.keys(parts) as (keyof typeof parts)[]) test(parts[part
     await resolve(h("birch"));
     expect(document.querySelector(".tp-foot .danger")?.textContent).toContain("birch");
     await refresh(rows.map(m=>({...m,scope:"global",shared:true})));
-    expect(document.querySelector(".tp-foot .danger")).toBeNull();
+    expect(document.querySelector(".tp-foot .danger")).toBeTruthy();
     await close();
     await click(".tp-side button","Claude");
     await click(".ro-model","Codex");
     await refresh(rows);
     expect(document.querySelector<HTMLButtonElement>(".ro-foot .primary")?.disabled).toBe(true);
     expect(document.querySelector(".ro-model.on")?.textContent).toContain("Codex");
-    expect(requests).toEqual(handover(["birch","amber","amber","amber","amber","amber"])
+    expect(requests).toEqual(handover(["birch","amber","amber"])
       .concat("/api/profiles/sample/teammates/amber/delete","/api/profiles/other/teammates/birch/handover?scope=checked-board"));
     expect(writes).toEqual([expect.objectContaining({scope:"checked-board", default:"cedar", takers:{}})]);
     await render("other");

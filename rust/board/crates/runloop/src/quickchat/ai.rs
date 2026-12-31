@@ -124,7 +124,8 @@ pub fn face_now(id: &str, who: Option<&Who>) -> String {
 /// The plain name of the deleted teammate chat `c` was with.
 pub fn gone_of(c: &Map<String, Value>, who: Option<&Who>) -> Option<String> {
     if let Some(w) = who.filter(|w| w.personal) {
-        return owner(c, w).and_then(|id| w.choice(id)).is_none().then(|| missing_name(c));
+        let id = owner(c, w);
+        return id.and_then(|id| w.choice(id)).is_none().then(|| id.and_then(|id| w.known(id)).map_or_else(|| missing_name(c), label));
     }
     let name = text(c, "teammate").filter(|_| mate(c, who).is_none())?;
     Some(text(c, "teammateLabel").unwrap_or(name).to_string())
@@ -140,7 +141,7 @@ pub fn talk(c: &Map<String, Value>, who: Option<&Who>) -> Talk {
         {
             return Talk { face, ai, row: Some(row.clone()), name: label(row), gone: None };
         }
-        let name = missing_name(c);
+        let name = id.and_then(|id| w.known(id)).map(label).unwrap_or_else(|| missing_name(c));
         return Talk { face, ai: ai_kind(text(c, "ai")), row: None, name: name.clone(), gone: Some(name) };
     }
     let Some(row) = mate(c, who) else {

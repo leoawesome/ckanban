@@ -146,9 +146,6 @@ impl Teammates {
     }
 
     fn run(self: &Arc<Self>, slug: &str, ask: &Ask, call: &Call) -> Result<Value, Refused> {
-        if matches!(ask, Ask::Delete(_) | Ask::UndoDelete | Ask::Handover(_)) && self.team.personal_enabled() {
-            return Err(refused(409, "Use hide or restore to keep existing work."));
-        }
         match ask {
             Ask::Manage => self.manage(slug, &body(call)?, call.by.as_deref()),
             Ask::List => self.list(slug),

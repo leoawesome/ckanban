@@ -270,9 +270,14 @@ impl People {
         seat.or_else(|| t.s("teammate").filter(|n| !n.is_empty()).map(str::to_string)).unwrap_or_else(|| ai_of(list, t, profile).to_string())
     }
 
-    /// The plain name of who `sits` gives, also of a hidden teammate; an AI's name when no teammate has that id.
+    /// The handle of who `sits` gives, also of a hidden or deleted teammate.
+    pub fn handle_of(&self, who: &str) -> Option<&str> {
+        self.who.as_ref()?.known(who).map(crate::team::jobs::handle_of)
+    }
+
+    /// The plain name of who `sits` gives, also of a hidden or deleted teammate; an AI's name when no teammate has that id.
     pub fn label_of(&self, who: &str) -> Option<String> {
-        let row = self.who.as_ref().and_then(|w| w.get(who)).map(crate::team::people::label);
+        let row = self.who.as_ref().and_then(|w| w.known(who)).map(crate::team::people::label);
         row.or_else(|| crate::provider::choice::ai_id(who).map(|ai| crate::provider::provider_name(ai).to_string()))
     }
 

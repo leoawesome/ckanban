@@ -19,6 +19,8 @@ mod tests;
 mod upgrade;
 #[path = "assignment.rs"]
 mod assignment;
+#[path = "gone.rs"]
+mod gone;
 
 fn bad(s: impl Into<String>) -> io::Error {
     io::Error::other(s.into())
@@ -106,6 +108,9 @@ struct Index {
     enabled: bool,
     upgraded: bool,
     bots: Vec<Bot>,
+    /// Deleted ones (`gone.rs`), so old work still says who did it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    gone: Vec<gone::Gone>,
 }
 #[derive(Serialize, Deserialize, Default)]
 struct Scope {
@@ -171,6 +176,10 @@ impl Store {
             {
                 return Err(bad("Incomplete teammate store"));
             }
+        }
+        // Their handles may be somebody else's by now, their ids never.
+        if !index.gone.iter().all(|g| ids.insert(&g.bot.id)) {
+            return Err(bad("Incomplete teammate store"));
         }
         Ok((f, index))
     }

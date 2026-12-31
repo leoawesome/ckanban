@@ -6,7 +6,8 @@ import { useState, type ReactNode } from "react";
 import { api, showTicket, type Huddle, type SessionEntry, type Ticket } from "../../lib/api";
 import { toast } from "../../components/toast";
 import { fullTime } from "../../lib/time";
-import { useOwnerName } from "../../hooks/botNames";
+import { DeletedMark } from "../../components/DeletedMark";
+import { authorName, useOwnerName } from "../../hooks/botNames";
 import { seatsIn } from "../huddle/meetingPeople";
 import { at } from "../ticket/deskView";
 import { EarlierChat } from "./EarlierChat";
@@ -28,9 +29,9 @@ export function CarriedOn({ slug, ticket, entry, old, tries, onError }: {
   const h = entry.handoff!;
   // A handoff can stay paused. Only the event records both sides of the transfer.
   const name = useOwnerName();
-  const from = h.fromTeammate && name(h.fromTeammate, true);
-  const to = h.toTeammate && name(h.toTeammate, true);
-  const title = from ? `Earlier chat with @${from}` : "Earlier chat";
+  const said = (id?: string | null) => id && name(id, true) && authorName(name, id);
+  const from = said(h.fromTeammate), to = said(h.toTeammate);
+  const title = from ? `Earlier chat with ${from}` : "Earlier chat";
   const canUndo = !old && ticket.desk?.undo?.at === h.at;
   const undo = async () => {
     setBusy(true);
@@ -46,13 +47,14 @@ export function CarriedOn({ slug, ticket, entry, old, tries, onError }: {
   };
   return (
     <>
-      {h.reason === "limit" && <DeskEvent time={h.at} old={old}>{from ? `@${from}` : "The teammate"} ran out of credit</DeskEvent>}
+      {h.reason === "limit" && <DeskEvent time={h.at} old={old}>{from ? <>{from}<DeletedMark who={h.fromTeammate} /></> : "The teammate"} ran out of credit</DeskEvent>}
       <DeskEvent time={h.at} old={old}>
-        <span>{to ? `Handed to @${to}` : "Ticket handed over"}</span>
+        <span>{to ? <>Handed to {to}<DeletedMark who={h.toTeammate} /></> : "Ticket handed over"}</span>
         {canUndo && <button type="button" className="link-btn" disabled={busy || deskLocked(ticket)} onClick={() => void undo()}>Undo</button>}
         <button type="button" className="link-btn quiet" aria-haspopup="dialog" onClick={() => setOpen(true)}>{title}</button>
+        <DeletedMark who={h.fromTeammate} />
       </DeskEvent>
-      {open && <EarlierChat slug={slug} ticketId={ticket.id} earlier={h.earlier} title={title} summary={h.summary} author={from} tries={tries} onClose={() => setOpen(false)} />}
+      {open && <EarlierChat slug={slug} ticketId={ticket.id} earlier={h.earlier} title={title} summary={h.summary} author={from} by={h.fromTeammate} tries={tries} onClose={() => setOpen(false)} />}
     </>
   );
 }
@@ -62,14 +64,14 @@ export function UndoneTurn({ slug, ticketId, entry, old }: { slug: string; ticke
   const [open, setOpen] = useState(false);
   const u = entry.undone!;
   const name = useOwnerName();
-  const who = u.who && name(u.who, true);
+  const who = u.who && name(u.who, true) && authorName(name, u.who);
   return (
     <>
       <DeskEvent time={entry.at} old={old}>
-        <span>{who ? `@${who}'s turn was undone` : "The turn was undone"}</span>
+        <span>{who ? <>{who}'s turn was undone<DeletedMark who={u.who} /></> : "The turn was undone"}</span>
         <button type="button" className="link-btn quiet" aria-haspopup="dialog" onClick={() => setOpen(true)}>Its chat</button>
       </DeskEvent>
-      {open && <EarlierChat slug={slug} ticketId={ticketId} earlier={u.earlier} title={who ? `Chat with @${who}` : "Earlier chat"} undone author={who} onClose={() => setOpen(false)} />}
+      {open && <EarlierChat slug={slug} ticketId={ticketId} earlier={u.earlier} title={who ? `Chat with ${who}` : "Earlier chat"} undone author={who} by={u.who} onClose={() => setOpen(false)} />}
     </>
   );
 }

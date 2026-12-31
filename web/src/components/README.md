@@ -23,3 +23,6 @@ other file; ✕ removes the line or cancels the upload. A photo the board found 
 `lib/chatUploads.ts`) says so beside its tile until the page reloads. A tile opens `PhotoViewer.tsx`, the full-size photo viewer shared
 with the question form and the chat history (previous and next by button, ← → or a swipe; a tap or the slider makes the
 photo bigger; Open original). `ZoomPicture.tsx` is that slider and its stage, also used by the live browser picture.
+
+`DeletedMark.tsx` is the small grey "Deleted" by the name of a teammate that was deleted, wherever a message or past work
+says who did it; its face gets the class `gone`. Names come from `authorName` in `hooks/botNames.ts`. A hidden teammate has no mark.

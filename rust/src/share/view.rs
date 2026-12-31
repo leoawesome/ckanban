@@ -5,6 +5,7 @@ use std::sync::Arc;
 
 use ckanban_board::index::family;
 use ckanban_board::team::memory::personal_id;
+use ckanban_board::team::people::label;
 use ckanban_core::time::now_ms;
 use serde_json::{Map, Value, json};
 
@@ -236,9 +237,16 @@ impl Shares {
         // The page can't read the list of teammates, so it gets the names of those this ticket holds.
         let mut names = Map::new();
         if let Some(who) = b.runs.who(&s.profile) {
-            names_in(&v, &|id| who.get(id).and_then(handle_of).map(str::to_string), &mut names);
+            names_in(&v, &|id| who.known(id).and_then(handle_of).map(str::to_string), &mut names);
         }
+        // A deleted one keeps its plain name, for the "Deleted" mark.
+        let gone: Map<String, Value> = b.runs.who(&s.profile).map_or_else(Map::new, |who| {
+            names.keys().filter(|id| who.is_deleted(id)).map(|id| (id.clone(), json!(who.known(id).map(label)))).collect()
+        });
         v["names"] = Value::Object(names);
+        if !gone.is_empty() {
+            v["gone"] = Value::Object(gone);
+        }
         Some(v)
     }
 }

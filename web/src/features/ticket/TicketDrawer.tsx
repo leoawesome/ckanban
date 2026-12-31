@@ -1,5 +1,6 @@
 import type { BadgeReader } from "../schedules/jobBadges";
-import { useOwnerName } from "../../hooks/botNames";
+import { DeletedMark } from "../../components/DeletedMark";
+import { authorName, useOwnerName } from "../../hooks/botNames";
 import { useDraftSave } from "../../hooks/useDraftSave";
 import { LiveTabCard } from "./LiveTabCard";
 import { ShareBanner } from "../share/ShareBanner";
@@ -161,7 +162,7 @@ export function TicketDrawer({ profile, ticket, tickets, familyHere = true, onOp
   const aiName = useBotName(ai.id);
   /** Who the panel's words name: whoever sits at the desk. */
   const names = useOwnerName(), ownerId = deskWho(ticket, ai.id), unnamed = !!names.waiting?.(ownerId);
-  const sits = names(ownerId), claude = sits && !unnamed ? "@" + sits : "The teammate";
+  const sits = names(ownerId), claude = sits && !unnamed ? authorName(names, ownerId) : "The teammate";
   const otherAi = ai.id === "claude" ? null : aiName;
   const settings = useTicketSettings(profile, ticket);
   // Errors from actions in this ticket show here, next to what failed, not in the page's top strip.
@@ -805,7 +806,7 @@ export function TicketDrawer({ profile, ticket, tickets, familyHere = true, onOp
   };
   // Status, actions, links and the description: a sidebar on wider screens, the title sheet on phones.
   const workDetails = ticket.branch && <TicketWorkDetails key={ticket.id} branch={ticket.branch} />;
-  const teammate = ticket.desk?.state === "empty" ? "Empty desk" : claude;
+  const teammate = ticket.desk?.state === "empty" ? "Empty desk" : <>{claude}<DeletedMark who={ownerId} /></>;
   const planChip = usage && hasUsage ? usageChipText(usage, ai.id) : null;
   // A ticket that never had a chat holds nothing in mind: no "Chat memory used", no "Context" in ⋯.
   const hadChat = !!(ticket.sessionStarted || ticket.running || ticket.runCount > 0 || ticket.session || ticket.earlierSessions?.length);
@@ -1055,7 +1056,7 @@ export function TicketDrawer({ profile, ticket, tickets, familyHere = true, onOp
   const stateText = !questionLink && !ps.count && !finish && !resume && (headerRequest || (endedWell && !rests && !restsHere && ps.label !== colLabel)) ? (
     <span className={`head-state tone-${ps.tone}`} title={attLabel || undefined}>· {ps.label}</span>
   ) : null;
-  const face = !settings.who ? <EmptySeat size={28} /> : <DeskFace mate={{ ...deskMate(settings.who, { ai: ai.id, saved: settings.saved }), handle: sits }} size={28} ai={false}
+  const face = !settings.who ? <EmptySeat size={28} /> : <DeskFace mate={{ ...deskMate(settings.who, { ai: ai.id, saved: settings.saved }), handle: sits, gone: names.deleted?.(settings.who) !== undefined }} size={28} ai={false}
                 state={deskView(ticket, ai.id, { phone, now: Date.now(), need: need?.found === null ? need : null, found: need?.found }).state} />;
   const who = <span className="ticket-teammate">{teammate}</span>;
   // Phones: the title on up to two lines, then only the status words (dot, words, run time or the question link), left

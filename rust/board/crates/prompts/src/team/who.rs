@@ -37,7 +37,7 @@ pub const JOBS: [&str; 2] = ["alerts", "small"];
 pub struct Seat<'a> {
     /// The teammate's handle.
     pub name: String,
-    /// Its row as saved (with `source`); None: the ticket names a teammate the board no longer has.
+    /// Its row as saved (with `source`); None: the ticket names a teammate the board no longer has (`Who::known`).
     pub row: Option<&'a Obj>,
 }
 
@@ -54,6 +54,8 @@ pub struct Who {
     /// this board's and those for all boards, so a name never finds another board's teammate.
     pub(super) brought: std::collections::BTreeMap<(bool, String), String>,
     pub archive: Vec<Obj>,
+    /// Deleted ones with a permanent ID, to name them on old work (`known`). Never in `get`: nothing works as one.
+    pub gone: Vec<Obj>,
     pub bot_error: Option<String>,
     pub unresolved_default: bool,
     default: Option<String>,
@@ -133,9 +135,13 @@ impl Who {
     pub fn original(&self, ai: &str) -> Option<&Obj> {
         self.get(self.origins.get(ai)?)
     }
+    /// None: it was deleted.
     pub fn owner_row<'a>(&'a self, row: &'a Obj) -> Option<&'a Obj> {
         if !self.personal || row.contains_key("botId") {
             return Some(row);
+        }
+        if self.gone_owner(row).is_some() {
+            return None;
         }
         // One the upgrade brought along has a permanent ID. A role keeps its existing assignments under its old name.
         let own_board = row.get("source").and_then(Value::as_str) == Some("board");
@@ -143,6 +149,25 @@ impl Who {
             Some(ai) => self.original(ai),
             None => self.brought.get(&(own_board, name_of(row).to_string())).and_then(|id| self.get(id)).or(Some(row)),
         }
+    }
+    fn gone_id(&self, id: &str) -> Option<&str> {
+        self.gone.iter().map(name_of).find(|n| *n == id)
+    }
+    /// The permanent ID of the deleted teammate an older row became. None: it is there, or never got one.
+    pub fn gone_owner(&self, row: &Obj) -> Option<&str> {
+        let own_board = row.get("source").and_then(Value::as_str) == Some("board");
+        self.gone_id(match presets::ai_of(row) {
+            Some(ai) => self.origins.get(ai)?,
+            None => self.brought.get(&(own_board, name_of(row).to_string()))?,
+        })
+    }
+    /// A teammate's row by its name or ID, also of a deleted one: only to show who it is.
+    pub fn known(&self, name: &str) -> Option<&Obj> {
+        self.get(name).or_else(|| self.gone.iter().find(|r| name_of(r) == name))
+    }
+    /// Deleted from the team: only old work names it. A hidden one isn't.
+    pub fn is_deleted(&self, id: &str) -> bool {
+        self.gone.iter().any(|r| name_of(r) == id)
     }
     /// The teammate a board setting names: by its ID, or by the name an older version saved there. Never for a name
     /// somebody types now, which may mean a newer teammate.
@@ -170,7 +195,7 @@ impl Who {
 
     /// The handle of AI `ai`'s own teammate, else the AI's id: whose memory a chat with that AI gets.
     pub fn name_of_ai(&self, ai: &str) -> String {
-        if self.personal { self.original(ai).map(name_of).unwrap_or("").into() } else { self.of_ai(ai).map(name_of).unwrap_or(ai).into() }
+        if self.personal { self.original(ai).map(name_of).or_else(|| self.gone_id(self.origins.get(ai)?)).unwrap_or("").into() } else { self.of_ai(ai).map(name_of).unwrap_or(ai).into() }
     }
 
     /// The board's default teammate. None: the board has none yet.
@@ -216,8 +241,19 @@ impl Who {
     pub fn at_desk(&self, t: &Map<String, Value>, ai: Option<&str>) -> Option<Seat<'_>> {
         if let Some(n) = text(Some(t), "teammate") {
             let at = text(Some(t), "teammateAt").or_else(|| text(Some(t), "createdAt")).unwrap_or("");
-            let row = self.named(n, at).and_then(|r| self.owner_row(r));
-            return Some(Seat { name: row.map(name_of).unwrap_or(n).to_string(), row });
+            let saved = self.named(n, at);
+            let row = saved.and_then(|r| self.owner_row(r));
+            let gone = || saved.and_then(|r| self.gone_owner(r));
+            return Some(Seat { name: row.map(name_of).or_else(gone).unwrap_or(n).to_string(), row });
+        }
+        if self.personal {
+            let id = match ai {
+                Some(ai) => self.origins.get(ai).map(String::as_str),
+                None => self.snapshot_default().and_then(|r| self.gone_owner(r)),
+            };
+            if let Some(id) = id.and_then(|id| self.gone_id(id)) {
+                return Some(Seat { name: id.into(), row: None });
+            }
         }
         if self.personal && ai.is_some() {
             return self.original(ai?).map(|r| Seat { name: name_of(r).into(), row: Some(r) });

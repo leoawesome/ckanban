@@ -28,7 +28,8 @@ export interface BoardTeammate {
 export interface BoardTeammates {
   defaultProblem?: string | null;
   /** `now`: the teammate a setting saved under this name means; null: nobody any more. An older server doesn't say. */
-  legacyOwners?: { name: string; label: string; hidden: boolean; now?: string | null }[];
+  /** `deleted`: only its old work names it now, with a "Deleted" mark. */
+  legacyOwners?: { name: string; handle?: string; label: string; hidden: boolean; deleted?: boolean; now?: string | null }[];
   coreAgent?: string | null;
   coreRevision?: number;
   boardOverride?: string | null;

@@ -652,7 +652,7 @@ impl Reads {
                 let said = last_words(&attention, session.as_ref());
                 let since = ask.as_ref().or(said.as_ref()).map(|_| attention["since"].clone());
                 let who = people.sits(list, t, profile);
-                let handle = bots.iter().find(|b| b.id == who).map_or(who.as_str(), |b| b.profile.name.as_str());
+                let handle = bots.iter().find(|b| b.id == who).map(|b| b.profile.name.as_str()).or_else(|| people.handle_of(&who)).unwrap_or(who.as_str());
                 json!({
                     "board": slug, "boardName": name, "id": t.id, "title": t.title, "status": t.status, "doneAt": t.get("doneAt").filter(|_| t.status == "done"),
                     "running": self.live.running(slug, &t.id), "needs": attention["label"], "ask": ask, "said": said, "since": since, "who": who, "handle": handle,

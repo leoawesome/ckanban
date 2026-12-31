@@ -349,8 +349,8 @@ export const api = {
   handover: (slug: string, m: Teammate) => req<Handover>("GET", `/api/profiles/${encodeURIComponent(slug)}/teammates/${encodeURIComponent(m.name)}/handover?scope=${checkedScope(m)}`),
   /** Hands everything over and deletes the teammate; 409 carries `missing` and a fresh `handover`. */
   deleteTeammate: (slug: string, m: Teammate, review: Handover, takers: Record<string, string>, def: string | null) =>
-    req<Teammates & { deleted: { id: string; name: string; label: string } }>("POST", `/api/profiles/${encodeURIComponent(slug)}/teammates/${encodeURIComponent(m.name)}/delete`,
-      { scope: checkedScope(m), expectedVersion: m.version ?? null, expectedDefault: review.default, expectedSharedVersion: review.sharedVersion, takers, ...(def ? { default: def } : {}) }),
+    req<Teammates & { deleted: { id: string; name: string; handle?: string; label: string } }>("POST", `/api/profiles/${encodeURIComponent(slug)}/teammates/${encodeURIComponent(m.name)}/delete`,
+      { scope: checkedScope(m), expectedVersion: review.version ?? null, expectedDefault: review.default, expectedSharedVersion: review.sharedVersion, takers, ...(def ? { default: def } : {}) }),
   undoDeleteTeammate: (slug: string, id: string) =>
     req<Teammates & { restored: { name: string; desksKept: { title: string; who: string }[] } }>("POST", `/api/profiles/${encodeURIComponent(slug)}/teammates/undo-delete`, { id }),
   /** The shared memory: the rules, the facts, and the titles of Claude's own memory of the project. */

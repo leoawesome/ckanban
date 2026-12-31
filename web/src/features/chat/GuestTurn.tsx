@@ -1,6 +1,7 @@
 // Chat guests in the ticket chat (@codex, @gemini, @grok, @claude or a teammate): their faces, the guest's turn (the
 // user's line, the short status line while it works, its answer as its own message with file chips and notes, the
 // line saying the ticket's AI gets it), and the data behind them. Words: guestText.ts.
+import { DeletedMark } from "../../components/DeletedMark";
 import { useViewedOwner } from "../../lib/lookOnly";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, onReconnect, type GuestOptions, type GuestTurn, type Ticket } from "../../lib/api";
@@ -10,7 +11,7 @@ import type { Lead, LeadRow } from "../board/SnippetPicker";
 import { Markdown } from "./Transcript";
 import { Turn } from "./ConvTurn";
 import { fullTime, timeAgo } from "../../lib/time";
-import { useOwnerName } from "../../hooks/botNames";
+import { useOwnerName, authorName } from "../../hooks/botNames";
 import { aiName, answerState, fileChips, guestName, guestRows, guestTurnsKey, modelOnly, noteLine, pathParts, readOnlyLine, turnNotes, workingWords } from "./guestText";
 
 /** How long the picker's list of who can join is reused before it is asked for again. */
@@ -120,7 +121,8 @@ export function GuestPartView({ p, ticketAi, load, held }: {
   /** A message that waits for a visitor's credit: send it now, or take it back. */
   held?: { now: (t: GuestTurn) => void; back: (t: GuestTurn) => void };
 }) {
-  const who = useOwnerName()(guestName(p.turn));
+  const names = useOwnerName(), id = guestName(p.turn);
+  const who = names.deleted?.(id) ?? names(id);
   const owner = useViewedOwner();
   const t = p.turn.kind === "teammate" ? { ...p.turn, teammate: who } : p.turn;
   const face = (size: number) => <GuestFace kind={t.kind} ai={t.ai} name={p.turn.teammate || p.turn.key} size={size} />;
@@ -130,7 +132,7 @@ export function GuestPartView({ p, ticketAi, load, held }: {
       <>
         <div className="me-wrap guest-ask">
           <div className="conv-msg user"><Markdown text={t.text} handles={t.kind === "teammate" ? [who] : []} /></div>
-          <div className="me-meta">{t.kind === "teammate" ? "To @" + who : "Earlier message"} · <time dateTime={t.at} title={fullTime(t.at)}>{timeAgo(t.at)}</time></div>
+          <div className="me-meta">{t.kind === "teammate" ? <>To {authorName(names, id)}<DeletedMark who={id} /></> : "Earlier message"} · <time dateTime={t.at} title={fullTime(t.at)}>{timeAgo(t.at)}</time></div>
         </div>
         {busy && (
           <div className="chat-note guest-status" role="status">
@@ -177,7 +179,7 @@ export function GuestPartView({ p, ticketAi, load, held }: {
   const at = t.endedAt ?? t.at;
   return (
     <>
-      <Turn start avatar={<span className="turn-av guest-av" aria-hidden>{face(28)}</span>} name={who} className="guest-turn"
+      <Turn start avatar={<span className="turn-av guest-av" aria-hidden>{face(28)}</span>} name={<>{who}<DeletedMark who={id} /></>} className="guest-turn"
         sub={<>asked by {owner ?? "you"}{model ? ` · ${model}` : ""} · <time dateTime={at} title={fullTime(at)}>{clock(at)}</time></>}>
         <div className="guest-bubble">
           <Markdown text={t.answer ?? ""} />

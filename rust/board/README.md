@@ -251,7 +251,8 @@ Every AI is an ordinary teammate: a row with `aiOf` (`presets.rs` `ai_of`, `own_
   guests and schedules ask it through `TicketWriter::at_desk` or `RunLoop::at_desk`, never on their own. A board that
   isn't moved yet, or whose teammates can't be read, is `Who::waiting`: its older settings are the only truth.
 - `jobs.rs`: who does the alerts and small jobs, and on what AI and model (`job_run`); `removal.rs`: the team files'
-  half of deleting a teammate, as a plan that is done or taken back.
+  half of deleting a teammate, as a plan that is done or taken back (`removal_ids.rs`: one with a permanent ID, which
+  `gone.rs` keeps in the list as deleted, to name it on old work: `Who::known`, `Who::is_deleted`).
 - `ai_rows.rs`: an AI's row and the board's older keys (`provider`, `model`, `effort`...) kept equal both ways;
   every `profile.json` writer goes through `save_profile_keeping_team` or `save_profile_changes` (`PROFILE_WRITES`).
 - `moving.rs`: the one-time move of an older data folder (backups, steps safe to cut off, marker `teammates-moved.json`

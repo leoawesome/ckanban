@@ -11,7 +11,7 @@ import { useChatFollow } from "../../hooks/useChatFollow";
 import { useNow } from "../../hooks/useNow";
 import { usePersistentState } from "../../hooks/usePersistentState";
 import { useMedia } from "../../hooks/usePhone";
-import { useOwnerName } from "../../hooks/botNames";
+import { authorName, useOwnerName } from "../../hooks/botNames";
 import { formKey } from "../../lib/drafts";
 import { enterSends } from "../../lib/enterSends";
 import { useImagePaste } from "../../lib/imagePaste";
@@ -258,7 +258,7 @@ export function SharedChat({ slug, ticket, ai, owner, phone, say, hello, foot, m
   };
 
   return (
-    <ChatTeammate.Provider value={mate ? { handle: mate, name: `@${botName(mate)}` } : null}>
+    <ChatTeammate.Provider value={mate ? { handle: mate, name: authorName(botName, mate) } : null}>
       <LiveTabCard slug={slug} ticketId={ticket.id} running={running} />
       <div className="chat ticket-chat">
         <div className="chat-log" data-conversation={entries.length ? "" : undefined} ref={log} role="log" aria-live="off" aria-label="Conversation"

@@ -1,3 +1,4 @@
+import { DeletedMark } from "../../components/DeletedMark";
 import { rememberAlertControl, useAlertReturn } from "./useAlertReturn";
 import { useEffect, useRef, useState } from "react";
 import {
@@ -207,7 +208,7 @@ export function MessagePage({ id, draft, onBack, onOpenTicket }: { id: string; d
       <div className="messages-body">
         <div className="msg-row-head">
           <span className={`msg-badge b-${levelTone(m.level, m.held, m.practice)}`}>{levelLabel(m.level, m.held, m.practice)}</span>
-          {m.by && <span className="msg-by"><AlertsMateFace name={m.by.name} size={20} />{alertsMateWords(m.by).who}</span>}
+          {m.by && <span className="msg-by"><AlertsMateFace name={m.by.name} size={20} />{alertsMateWords(m.by).who}<DeletedMark who={m.by.name} /></span>}
           <span className="muted small">{dayLabel(m.at, now)} {clock(m.at)}{boards.length ? ` · ${boards.join(", ")}` : ""}</span>
         </div>
         {m.heldOvernight && (

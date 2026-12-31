@@ -509,6 +509,7 @@ impl Store {
                 revision: 1,
                 enabled: true,
                 upgraded,
+                gone: Vec::new(),
                 bots,
             },
         )?;

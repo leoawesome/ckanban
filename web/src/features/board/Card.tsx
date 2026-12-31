@@ -1,5 +1,5 @@
 import type { BadgeReader } from "../schedules/jobBadges";
-import { useOwnerName } from "../../hooks/botNames";
+import { authorName, useOwnerName } from "../../hooks/botNames";
 import { Fragment, memo, useEffect, useRef, useState, type ReactNode } from "react";
 import { newestArtifact, safeHref, waitsForSlot, type SessionMessage, type Ticket } from "../../lib/api";
 import { digestPreview } from "../huddle/huddleText";
@@ -281,7 +281,7 @@ export const Card = memo(function Card({ a11yId, ticket, onClick, dragging, queu
   const ai = ticketProvider(ticket);
   const owner = deskWho(ticket, ai);
   const names = useOwnerName(), handle = names(owner);
-  const sits = handle && !names.waiting?.(owner) ? "@" + handle : "Reply";
+  const sits = handle && !names.waiting?.(owner) ? authorName(names, owner) : "Reply";
   const done = ticket.status === "done";
   // The tile it shows in decides its layout: a simple row in Backlog and Done, a card in the others.
   const column = boardColumnOf(ticket);

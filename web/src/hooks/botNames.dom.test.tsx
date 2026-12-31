@@ -109,3 +109,23 @@ test("an open ticket with the list: a deleted teammate is unknown; claude shows 
     expect(said()).toContain("@claude has 2 questions");
   }
 });
+
+test("a deleted teammate keeps its name and gets the mark and a grey face; a hidden one and a new one with its handle don't", async () => {
+  const NEW = "c".repeat(32), HID = "d".repeat(32);
+  const mates = { ...list, teammates: [{ name: NEW, handle: "vera" }], legacyOwners: [
+    { name: GONE, handle: "vera", label: "Vera", hidden: false, deleted: true, now: null }, { name: HID, handle: "hugo", label: "hugo", hidden: true }] } as unknown as BoardTeammates;
+  const marks = () => [...document.querySelectorAll(".gone-mark")].map((e) => e.textContent);
+  await drawCard(GONE, mates);
+  expect(document.querySelector(".card-handle")?.textContent).toBe("Vera");
+  expect(marks()).toEqual(["Deleted"]);
+  expect(document.querySelector(".dk-face")?.className).toContain("gone");
+  await drawCard(NEW, mates);
+  expect(document.querySelector(".card-handle")?.textContent).toBe("@vera");
+  expect(marks()).toEqual([]);
+  await drawCard(HID, mates);
+  expect(marks()).toEqual([]);
+  await drawTicket(GONE, mates, { outcome: "done", desk: { who: GONE, state: "done" }, attention: null });
+  const turn = [...document.querySelectorAll(".turn-name")].find((e) => e.textContent?.includes("Vera"));
+  expect(turn?.querySelector(".gone-mark")?.textContent).toBe("Deleted");
+  expect(document.querySelector(".turn-av .gone, .turn-av.gone")).toBeTruthy();
+});

@@ -13,7 +13,7 @@ Components are PascalCase `.tsx`, the rest camelCase. Unit tests sit next to the
 - AI notes in the chat (limit, pause, "It reads this at", back on, added from the gallery) are tinted pills with the seat's face; a byline names the AI only while a seat runs on another AI than its saved one. The bar counts helpers per AI when they differ: Claude against the budget, the others "on your plan".
 
 ## Meetings
-- `api.meetingOptions`, and `progress`, `doing`, `gone`, `waitUntil`, `leftOut` and `result` in `lib/api/types/huddle.ts`, follow contracts/api.md "Huddles: a meeting called from a desk". The Huddle tab also marks a deleted teammate ("deleted from your team") and a waiting meeting ("starts 16:00").
+- `api.meetingOptions`, and `progress`, `doing`, `gone`, `waitUntil`, `leftOut` and `result` in `lib/api/types/huddle.ts`, follow contracts/api.md "Huddles: a meeting called from a desk". The Huddle tab also marks a deleted teammate (`DeletedMark`) and a waiting meeting ("starts 16:00").
 - `MeetingSheet.tsx` "Call a meeting": one question, a squad or teammates picked by hand, then Start (the likely squad is picked already). With someone resting: "Start with 4" or "Wait for all". Spending limits and own roles stay in the Huddle tab's form (`HuddleStart.tsx`), opened from its last line.
 - `LookIn.tsx`: who is in the meeting and what each one is doing. `MeetingResult.tsx`: the answer in the chat. Words and rules: `meetingText.ts`; who is in, and fetching the result: `meetingPeople.ts`.
 

@@ -534,7 +534,7 @@ export interface PlaceCounts { desks: number; visiting: number; meetings: number
 /** GET /api/profiles/:slug/teammates: the board's teammates, the default one first. */
 export interface Teammates {
   defaultProblem?: string | null;
-  legacyOwners?: { botId?: string | null; origin?: ProviderId | null; name: string; label: string; hidden: boolean }[];
+  legacyOwners?: { botId?: string | null; origin?: ProviderId | null; name: string; handle?: string; label: string; hidden: boolean; deleted?: boolean }[];
   coreAgent?: string | null;
   coreRevision?: number;
   boardOverride?: string | null;
@@ -573,6 +573,7 @@ export interface TeammateNow {
 /** Someone who may take a job or desk in a hand-over. */
 export interface HandoverPerson {
   name: string;
+  handle?: string;
   label: string;
   face: { animal?: string | null; tile?: string | null } | null;
   ai: string;
@@ -601,6 +602,8 @@ export interface HandoverItem {
   step?: number | null;
   steps?: number | null;
   running?: boolean;
+  /** `tasks`: the kinds of task it does by default. */
+  tasks?: string[];
 }
 
 /** GET teammates/:name/handover: what deleting it needs. */
@@ -608,6 +611,7 @@ export interface Handover {
   sharedVersion?: string | null;
   version?: string | null;
   name: string;
+  handle?: string;
   label: string;
   scope: string;
   reset: boolean;

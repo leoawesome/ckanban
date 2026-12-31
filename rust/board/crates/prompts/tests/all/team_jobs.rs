@@ -216,7 +216,7 @@ fn deleting_changes_every_place_that_names_it_once_and_comes_back_whole() {
     assert!(h.default_everywhere && h.alerts && h.small && h.default_on == ["a"] && h.small_on == ["a"] && h.last_on.is_empty(), "{h:?}");
     assert_eq!(w.team.takers(&t, Some("a"), Some("small")), ["claude", "hoot"]);
     assert_eq!(w.team.takers(&t, Some("a"), None), ["claude", "gem", "hoot"]);
-    let to = Takers { default: Some("claude".into()), alerts: Some("hoot".into()), small: Some("claude".into()), small_on: [("a".to_string(), "hoot".to_string())].into() };
+    let to = Takers { default: Some("claude".into()), alerts: Some("hoot".into()), small: Some("claude".into()), small_on: [("a".to_string(), "hoot".to_string())].into(), ..Default::default() };
     let plan = w.team.plan_removal(&t, &to).unwrap();
     assert_eq!(w.texts(), before, "a plan changes nothing");
     let check = |w: &World| {

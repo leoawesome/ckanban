@@ -547,7 +547,7 @@ impl Huddles {
         let runner = self.runner();
         let now_ms = ckanban_core::time::now_ms();
         let clock = |at: f64| crate::runloop::limit::clock_time(at, now_ms);
-        let gone = self.gone_names(slug, h);
+        let gone = self.gone_seats(slug, h);
         let mut ps: Vec<Value> = participants(h)
             .into_iter()
             .map(|p| {
@@ -573,7 +573,7 @@ impl Huddles {
                 v.insert("running".into(), running.into());
                 if s(p, "kind") == "agent" {
                     v.insert("ai".into(), super::seat_ai::view(p, None, &clock));
-                    let is_gone = gone.as_ref().map_or(b(p, "gone"), |g| opt_s(p, "botId").or_else(|| opt_s(p, "preset")).is_some_and(|n| g.iter().any(|x| x == n)));
+                    let is_gone = opt_s(p, "botId").or_else(|| opt_s(p, "preset")).is_some_and(|n| gone.iter().any(|x| x == n));
                     v.insert("gone".into(), is_gone.into());
                     let doing = if s(h, "status") == "closed" { Value::Null } else { super::meeting::doing(p, &msgs, self.working(slug, h, p), now_ms) };
                     v.insert("doing".into(), doing);
@@ -2700,7 +2700,7 @@ impl Huddles {
         }
         // Called off before it started: nothing to sum up.
         let never_started = super::meeting::waiting(&h);
-        let gone = self.gone_names(slug, &h).unwrap_or_default();
+        let gone = self.gone_seats(slug, &h);
         let text = match why {
             Some(w) => format!("Huddle closed: {w}. The history stays, read-only."),
             None if never_started => "Meeting called off by @you before it started.".into(),

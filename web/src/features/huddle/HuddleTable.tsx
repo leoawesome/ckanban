@@ -2,6 +2,7 @@
 // slim face row above the chat, the "Needs a look" list beside the chat and the face sheet a seat opens.
 // Each seat shows its face with the AI it runs on now, the model and one status line; seats whose AI fell back,
 // that wait or are paused, that came new from the gallery or that wait on you need a look. Words: runningSeatText.ts.
+import { DeletedMark } from "../../components/DeletedMark";
 import { useEffect, useMemo, useState, type CSSProperties } from "react";
 import { api, type Huddle, type HuddleMessage, type HuddleParticipant } from "../../lib/api";
 import { Modal } from "../../components/Modal";
@@ -50,7 +51,7 @@ export function useSeats(h: Huddle, messages: HuddleMessage[]): Seat[] {
 /** A seat's face: its look with the AI it runs on now (badge) and its mood (the grey paused face with a clock). */
 export function SeatFace({ p, size, closed }: { p: HuddleParticipant; size: number; closed: boolean }) {
   const look = useAvatar(p);
-  return <AvatarFace look={look} mood={participantMood(p, closed)} size={size} />;
+  return <AvatarFace look={look} mood={participantMood(p, closed)} size={size} className={p.gone ? "gone" : undefined} />;
 }
 
 /** "Codex · Sol" under a seat; a fallen-back seat says "now Claude Opus" (warn). */
@@ -78,7 +79,7 @@ function SeatButton({ s, closed, open, onOpen, lead }: { s: Seat; closed: boolea
       </span>
       <span className="hd-seat-plate">@{s.p.handle}</span>
       {sub && <span className={`hd-seat-sub${sub.warn ? " warn" : ""}`}>{sub.text}</span>}
-      {s.p.gone && <span className="hd-seat-sub">deleted from your team</span>}
+      <DeletedMark on={!!s.p.gone} />
       <span className={`hd-seat-st ${s.v.tone}`}>{s.v.status}</span>
     </button>
   );
@@ -185,7 +186,7 @@ export function FaceStrip({ h, seats, open, onOpen, speaking = null }: {
               <span className={`hd-strip-dot ${dotOf(s)}`} />
             </span>
             <span className="hd-strip-text">
-              <b>@{s.p.handle}{s.p.botId && " · " + s.p.role}</b>
+              <b>@{s.p.handle}{s.p.botId && " · " + s.p.role}</b><DeletedMark on={!!s.p.gone} />
               {s.p.botId && <small>{aiName(s.p.ai?.now.provider)} · Seat {h.participants.filter(p => p.kind === "agent").findIndex(p => p.handle === s.p.handle) + 1}</small>}
               <small className={s.v.tone}>{talk ? "speaking · " : ""}{s.v.status}</small>
             </span>
@@ -225,7 +226,7 @@ export function NeedsLook({ h, seats, open, onOpen }: { h: Huddle; seats: Seat[]
         <button key={s.p.handle} className={`hd-look-row${open === s.p.handle ? " open" : ""}`} onClick={() => onOpen(s.p.handle)} aria-haspopup="dialog">
           <span aria-hidden><SeatFace p={s.p} size={32} closed={closed} /></span>
           <span className="hd-look-text">
-            <span className="hd-look-name"><b>@{s.p.handle}{s.p.botId && " · " + s.p.role}</b>{s.v.flag === "new" && <span className="hd-new-chip">new</span>}</span>
+            <span className="hd-look-name"><b>@{s.p.handle}{s.p.botId && " · " + s.p.role}</b><DeletedMark on={!!s.p.gone} />{s.v.flag === "new" && <span className="hd-new-chip">new</span>}</span>
             <small className={s.v.flag === "new" ? "" : s.v.flag === "you" ? "q" : "warn"}>{lookLine(s, providers)}</small>
           </span>
         </button>

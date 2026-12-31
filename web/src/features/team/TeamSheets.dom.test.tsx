@@ -6,31 +6,27 @@ GlobalRegistrator.register({ url: "http://localhost:4000/", width: 1280, height:
 afterAll(() => GlobalRegistrator.unregister());
 (globalThis as { EventSource?: unknown }).EventSource = class { onmessage = null; onerror = null; onopen = null; addEventListener() {} close() {} };
 
-const handover = (takers: string[]) => ({
-  name: "otter", label: "Otter", scope: "global", reset: false, canDelete: true, why: null,
-  default: { everywhere: true, boards: [{ board: "b", boardName: "B" }], suggested: takers[0], takers, versions: Object.fromEntries(takers.map(t => [t, ["global", true, null]])), effective: {} },
-  jobs: [{ key: "small", kind: "small", title: "Small jobs", board: null, boardName: null, suggested: takers[0], takers }],
-  desks: [], leaves: { meetings: [], visits: [] }, squads: [],
-  people: takers.map((name) => ({ name, label: name, face: null, ai: "claude", canWork: true, restsTill: null, why: null, outsideJobs: null })),
+const HEX = { bear: "b".repeat(32), fox: "f".repeat(32), otter: "0".repeat(32), claude: "c".repeat(32) };
+const people = (names: string[]) => names.map((n) => ({ name: HEX[n as keyof typeof HEX], handle: n, label: n, face: null, ai: "claude", canWork: true, restsTill: null, why: null, outsideJobs: null }));
+const ids = (names: string[]) => names.map((n) => HEX[n as keyof typeof HEX]);
+const view = (names: string[], more: object = {}) => ({
+  name: HEX.otter, handle: "otter", version: "v1", label: "Otter", scope: "global", reset: false, canDelete: true, why: null, default: null,
+  jobs: [], desks: [], leaves: { meetings: [], visits: [] }, squads: [], people: people(names), ...more,
 });
-let there = ["bear", "fox"];
-const sent: { default?: string; takers: Record<string, string> }[] = [];
+const job = (names: string[], key = "small") => ({ key, kind: key, title: key === "small" ? "Small jobs" : "Alerts", board: null, boardName: null, suggested: ids(names)[0], takers: ids(names) });
+const asDefault = (names: string[]) => ({ everywhere: true, boards: [{ board: "b", boardName: "B" }], suggested: ids(names)[0], takers: ids(names), versions: {}, effective: {} });
+/** What the board says now, and its answers to Delete in turn (none left: it is deleted). */
+let now: object = view(["claude"]);
+let answers: [number, object][] = [];
+const sent: Record<string, unknown>[] = [];
 const json = (v: unknown, status = 200) => new Response(JSON.stringify(v), { status, headers: { "content-type": "application/json" } });
 globalThis.fetch = (async (url: string, init?: RequestInit) => {
   const u = String(url);
-  if (u.includes("/legacy/handover")) return json({ ...handover([]), name:"legacy", default:null, jobs:[] });
-  if (u.includes("/layer/delete")) {
-    expect(JSON.parse(String(init?.body))).toEqual({ scope:"checked-override", expectedVersion:null, expectedSharedVersion:"base", expectedDefault:null, takers:{} });
-    return json({ deleted:{ id:"both" } });
-  }
-  if (u.includes("/layer/handover")) return json({ ...handover([]), name:"layer", sharedVersion:"base", default:null, jobs:[] });
-  if (u.includes("/stale/handover")) return json({ ...handover(["fox"]), name:"stale", sharedVersion:"base", default:{...handover(["fox"]).default, versions:{fox:["board",false,"new"]}, effective:{} } });
-  if (u.endsWith("/handover?scope=checked-global")) return json(handover(there));
-  if (u.endsWith("/otter/delete")) {
-    const b = JSON.parse(String(init!.body));
-    sent.push(b);
-    if (!there.includes(b.default)) return json({ error: `@${b.default} can't be the new default: there is no such teammate on this board.`, missing: ["default"], handover: handover(there) }, 409);
-    return json({ deleted: { id: "d1" } });
+  if (u.includes("/handover")) return json(now);
+  if (u.endsWith("/delete")) {
+    sent.push(JSON.parse(String(init!.body)));
+    const a = answers.shift();
+    return a ? json(a[1], a[0]) : json({ deleted: { id: "d1", name: HEX.otter, handle: "otter", label: "Otter" } });
   }
   return json([]);
 }) as unknown as typeof fetch;
@@ -47,49 +43,99 @@ afterEach(() => {
 });
 const settle = () => act(async () => { for (let i = 0; i < 5; i++) await new Promise((r) => setTimeout(r, 5)); });
 
-test("a missing explicit replacement ends confirmation until Delete is reopened", async () => {
-  const done: unknown[] = [];
-  const mate = { name: "otter", scope: "global", isDefault: true } as import("../../lib/api").Teammate;
+const MATE = { name: HEX.otter, handle: "otter", scope: "global", shared: true, canWork: true, runsOn: { ai: "claude" } } as import("../../lib/api").Teammate;
+const done: unknown[] = [];
+const open = async (h: object, mate = MATE) => {
+  now = h;
+  answers = [];
+  sent.length = done.length = 0;
   root = createRoot(document.body.appendChild(document.createElement("div")));
-  const open = async (key: string) => {
-    await act(async () => { root!.render(createElement(DeleteSheet, { key, slug: "b", mate, mates: there.map(name => ({ ...mate, name, shared: true, runsOn: { ai: "claude" } } as typeof mate)), onDone: d => done.push(d), onClose: () => {} })); });
-    await settle();
-    await act(async () => { [...document.querySelectorAll<HTMLElement>(".tp-opts button")].at(-1)!.click(); });
-    await settle();
-  };
-  const go = async () => { await act(async () => { document.querySelector<HTMLElement>(".btn.danger")!.click(); }); await settle(); };
-  await open("first");
-  expect(document.body.textContent).toContain("Everything goes to @fox");
-  there = ["bear"];
+  await act(async () => root!.render(createElement(DeleteSheet, { slug: "b", mate, mates: [mate], onDone: (d) => done.push(d), onClose: () => {} })));
+  await settle();
+};
+const press = async (el: HTMLElement | null | undefined) => { await act(async () => el!.click()); await settle(); };
+const go = () => press(document.querySelector<HTMLElement>(".btn.danger"));
+const words = () => document.body.textContent!;
+/** Every word and label on screen. */
+const everything = () => [words(), ...[...document.querySelectorAll("*")].flatMap((e) => ["aria-label", "title"].map((a) => e.getAttribute(a)))].join("\n");
+
+test("Delete: nothing to hand over is one step, and the shared teammate is named by its handle", async () => {
+  await open(view(["claude"]));
+  expect(words()).toContain("Delete @otter?");
+  expect(words()).toContain("It has no jobs or desks of its own. It leaves the team on every board. Old chats keep its name, marked Deleted.");
+  expect(everything()).not.toMatch(/[0-9a-f]{32}/);
   await go();
-  expect(document.body.textContent).toContain("Reopen Delete");
-  expect(document.activeElement?.textContent).toBe("Close");
-  expect(document.querySelector(".btn.danger")).toBeNull();
-  expect(document.body.textContent).not.toContain("Everything goes");
-  expect(done).toEqual([]);
-  await open("second");
-  expect(document.body.textContent).toContain("Everything goes to @bear");
-  await go();
-  const request = (name: string, options: string[]) => ({
-    scope: "checked-global", expectedVersion: null, expectedDefault: handover(options).default, takers: { small: name }, default: name,
-  });
-  expect(sent).toEqual([request("fox", ["bear", "fox"]), request("bear", ["bear"])]);
-  expect(done).toEqual([{ id: "d1", name: "otter" }]);
+  expect(sent).toEqual([{ scope: "checked-global", expectedVersion: "v1", expectedDefault: null, takers: {} }]);
+  expect(done).toEqual([{ id: "d1", handle: "otter", everywhere: true }]);
 });
 
-for (const name of ["layer","stale","legacy"]) test("reviewed removal " + name, async () => {
-  const done: unknown[] = [];
-  const mate = { name, runsOn:{ai:"claude"}, canWork:true, scope: "board", shared: true, isDefault: name === "stale" } as import("../../lib/api").Teammate;
-  root = createRoot(document.body.appendChild(document.createElement("div")));
-  await act(async () => root!.render(createElement(DeleteSheet, { slug:"b", mate, mates:[{ ...mate, name:"fox", shared:false, version:"old" }], onDone:d=>done.push(d), onClose:()=>{} })));
-  await settle();
-  expect(document.body.textContent).toContain(name === "layer" ? "both this board’s version and the shared version" : "Reopen Delete");
-  expect(document.querySelector(".tp-opts")).toBeNull();
-  if (name === "layer") {
-    await act(async () => document.querySelector<HTMLElement>(".btn.danger")!.click());
-    await settle();
-    expect(done).toEqual([{ id:"both", name }]);
-  } else expect(document.querySelector(".btn.danger")).toBeNull();
+test("Delete: the default first asks who starts from now on, then its jobs go there unless somebody else is picked", async () => {
+  await open(view(["bear", "fox"], { default: asDefault(["bear", "fox"]), jobs: [job(["bear", "fox"])] }));
+  expect(words()).toContain("Pick a new default first");
+  expect(everything()).not.toMatch(/[0-9a-f]{32}/);
+  await press([...document.querySelectorAll<HTMLElement>(".tp-opts button")].at(-1));
+  expect(words()).toContain("@fox is the new default. Everything goes to @fox unless you pick someone else.");
+  expect(everything()).not.toMatch(/[0-9a-f]{32}/);
+  await go();
+  expect(sent[0]).toMatchObject({ default: HEX.fox, takers: { small: HEX.fox } });
+});
+
+test("Delete: when the team really changed it says so in one line, keeps what still holds, and can be finished", async () => {
+  await open(view(["bear", "fox"], { jobs: [job(["bear", "fox"])] }));
+  answers = [[409, { error: "Pick who takes over.", missing: ["alerts"], handover: view(["bear", "fox"], { version: "v2", jobs: [job(["bear", "fox"]), job(["fox"], "alerts")] }) }]];
+  await go();
+  expect(document.querySelector(".tp-changed")?.textContent).toBe("The team changed while this was open. Check who takes over, then delete.");
+  expect(document.querySelector(".tp-changed")?.getAttribute("role")).toBe("status");
+  expect(words()).toContain("Alerts");
+  expect(words()).not.toContain("Reopen");
+  expect(done).toEqual([]);
+  await go();
+  expect(sent[1]).toMatchObject({ expectedVersion: "v2", takers: { small: HEX.bear, alerts: HEX.fox } });
+  expect(done).toHaveLength(1);
+});
+
+test("Delete: a new default who is gone meanwhile is picked again in the same window", async () => {
+  await open(view(["bear", "fox"], { default: asDefault(["bear", "fox"]) }));
+  await press([...document.querySelectorAll<HTMLElement>(".tp-opts button")].at(-1));
+  answers = [[409, { error: "x", missing: ["default"], handover: view(["bear"], { default: asDefault(["bear"]) }) }]];
+  await go();
+  expect(words()).toContain("The team changed while this was open. Pick the new default again.");
+  await press(document.querySelector<HTMLElement>(".tp-opts button"));
+  await go();
+  expect(sent[1]).toMatchObject({ default: HEX.bear });
+  expect(done).toHaveLength(1);
+});
+
+test("Delete: a change that touches no choice goes through without a word; other failures say their own reason", async () => {
+  await open(view(["claude"]));
+  answers = [[409, { error: "It changed.", handover: view(["claude"], { version: "v2" }) }]];
+  await go();
+  expect(sent.map((b) => b.expectedVersion)).toEqual(["v1", "v2"]);
+  expect(done).toHaveLength(1);
+  act(() => root!.unmount());
+  document.body.innerHTML = "";
+  await open(view(["claude"]));
+  answers = [[500, { error: "The disk is full." }], [409, { error: "Another change is being saved." }]];
+  await go();
+  expect(words()).toContain("The disk is full.");
+  expect(document.querySelector(".tp-changed")).toBeNull();
+  await go();
+  expect(words()).toContain("Another change is being saved.");
+  expect(done).toEqual([]);
+});
+
+test("Delete: the only teammate stays, and the window says why", async () => {
+  await open(view([], { canDelete: false, why: "It is your only teammate." }));
+  expect(words()).toContain("@otter can't be deleted");
+  expect(words()).toContain("It is your only teammate.");
+  expect(document.querySelector(".btn.danger")).toBeNull();
+});
+
+test("Delete: a board's version over a shared one says that both go", async () => {
+  await open(view(["bear"], { sharedVersion: "base", scope: "board" }), { ...MATE, scope: "board" });
+  expect(words()).toContain("both this board’s version and the shared version");
+  await go();
+  expect(sent[0]).toMatchObject({ scope: "checked-override", expectedSharedVersion: "base" });
 });
 
 test("the job picker shows handles and assigns by permanent ID", async () => {

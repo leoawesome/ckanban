@@ -6,7 +6,7 @@ import { api, type Handover, type HandoverItem, type Level, type Teammate, type 
 import { Modal, ModalCancel } from "../../components/Modal";
 import { Select } from "../../components/Select";
 import { FormError } from "../../components/formParts";
-import { BoardIcon, ClockIcon, DoorIcon, BellIcon, PenIcon } from "../../components/icons";
+import { BoardIcon, ClockIcon, DoorIcon, BellIcon, PenIcon, WrenchIcon } from "../../components/icons";
 import { saveEditFace, useSavedAvatars } from "../avatar/AvatarFace";
 import { avatarFor, defaultAvatar, type AvatarLook, type SavedAvatars } from "../avatar/avatarLook";
 import { AvatarEditor } from "../avatar/AvatarEditor";
@@ -26,133 +26,141 @@ const MAX_PROMPT = 8000;
 const restsWords = (p: { canWork: boolean; restsTill: string | null; why: string | null }) =>
   p.canWork ? null : tillText(p.restsTill, clock) ? `Resting till ${tillText(p.restsTill, clock)}` : (p.why ?? "Resting").replace(/\.$/, "");
 
+type Person = Handover["people"][number];
+/** How a person of the hand-over is called: never by the permanent id. */
+const handleIn = (people: Person[], name: string | null | undefined): string => {
+  const p = people.find((x) => x.name === name);
+  return p?.handle ?? p?.name ?? name ?? "";
+};
+const faceIn = (people: Person[], name: string, saved: SavedAvatars) => ({ ...deskMate(name, { saved }), handle: handleIn(people, name) });
+
+/** What the user chooses from. The team can change in ways that don't touch it (a new instruction, someone's credit). */
+const choicesOf = (h: Handover): string => JSON.stringify([h.handle ?? h.name, h.canDelete, h.why, h.default && [h.default.boards.map((b) => b.board), h.default.takers],
+  [...h.jobs, ...h.desks].map((i) => [i.key, i.title, i.takers, i.suggested]), h.people.map((p) => p.handle ?? p.name)]);
+
 /** Pick a new default first: deleting the default needs someone who starts at every new desk. */
-function NewDefaultSheet({ name, takers, mates, onPick, onClose }: { name: string; takers: string[]; mates: Teammate[]; onPick: (n: string) => void; onClose: () => void }) {
+function NewDefaultSheet({ handle, takers, people, mates, onPick }: { handle: string; takers: string[]; people: Person[]; mates: Teammate[]; onPick: (n: string) => void }) {
   const saved = useSavedAvatars();
   const options = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => { options.current?.querySelector("button")?.focus({ preventScroll: true }); }, []);
   return (
     <>
-      <p className="tp-sub">@{name} starts at every new desk. Who does that from now on? Next you choose who takes its jobs and desks.</p>
+      <p className="tp-sub">@{handle} starts at every new desk. Who does that from now on? Next you choose who takes its jobs and desks.</p>
       <div ref={options} className="tp-opts">
         {takers.map((t) => {
-          const m = mates.find((x) => x.name === t);
-          return <OptionRow key={t} mate={deskMate(t, { ai: m?.runsOn.ai, saved })} state={m && !m.canWork ? "resting" : "plain"}
-            sub={m ? restsWords(m) ?? m.does : undefined} onPick={() => onPick(t)} />;
+          const p = people.find((x) => x.name === t);
+          return <OptionRow key={t} mate={faceIn(people, t, saved)} state={p && !p.canWork ? "resting" : "plain"}
+            sub={(p && restsWords(p)) ?? mates.find((x) => x.name === t)?.does} onPick={() => onPick(t)} />;
         })}
       </div>
-      <div className="tp-foot"><button type="button" className="btn ghost" onClick={onClose}>Keep @{name}</button></div>
     </>
   );
 }
 
-/** Who takes each job and desk, already filled in; what it still does; who rests; Hand over and delete. */
-export function DeleteSheet({ slug, mate, mates, invalid, onDone, onClose }: {
+const EVERYWHERE = "It leaves the team on every board. Old chats keep its name, marked Deleted.";
+
+/** Who takes each job and desk, already filled in; what it still does; who rests; Hand over and delete. When the team
+ *  changed meanwhile, the board answers with what there is to choose now: it shows in place, for the user to check. */
+export function DeleteSheet({ slug, mate, mates, onDone, onClose }: {
   slug: string;
   mate: Teammate;
   mates: Teammate[];
-  invalid?: boolean;
-  onDone: (deleted: { id: string; name: string }) => void;
+  onDone: (deleted: { id: string; handle: string; everywhere: boolean }) => void;
   onClose: () => void;
 }) {
   const saved = useSavedAvatars();
-  const { name } = mate;
-  const [choice, setChoice] = useState<{ name: string; options: Handover["default"] } | null>(null);
-  const [changed, setChanged] = useState(false);
-  const live = useRef(false);
+  const [def, setDef] = useState<string | null>(null);
   const [h, setH] = useState<Handover | null>(null);
   const [pick, setPick] = useState<Record<string, string>>({});
+  const [changed, setChanged] = useState(false);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
-  const def = choice?.name ?? null;
-  const stale = invalid || changed;
-  const both = mate.scope === "board" && mate.shared;
-  const scopeNote = both ? <p className="tp-sub">Deleting @{name} removes both this board’s version and the shared version used by other boards.</p> : null;
+  const live = useRef(false);
+  const first = useRef(mate);
   useLayoutEffect(() => {
-    if (stale) return;
-    let here = true;
     live.current = true;
-    api.handover(slug, mate).then((x) => {
-      if (!here) return;
-      const candidates = x.default;
-      const mismatch = candidates && (!candidates.effective || candidates.takers.some(t => {
-        const row = mates.find(m => m.name === t);
-        const expected = candidates.versions?.[t];
-        return !row || !expected || row.scope !== expected[0] || (row.scope === "global" || !!row.shared) !== expected[1]
-          || (row.version ?? null) !== expected[2];
-      }));
-      if ((both && x.sharedVersion === undefined) || mismatch || x.name !== name || x.reset || x.scope !== (mate.shared ? "global" : mate.scope) || x.version !== mate.version ||
-        (x.canDelete && !!mate.isDefault !== !!x.default?.boards.some(b => b.board === slug)) ||
-        (choice && (!x.default?.takers.includes(choice.name) || JSON.stringify(choice.options) !== JSON.stringify(x.default)))) {
-        setChanged(true);
-        return;
-      }
+    api.handover(slug, first.current).then((x) => {
+      if (!live.current) return;
       setH(x);
-      setPick(startTakers([...x.jobs, ...x.desks], {}, def));
-    }).catch((e) => {
-      if (!here) return;
-      if ([404, 409].includes(e.status)) setChanged(true);
-      else setErr(e.status === 400 ? "Refresh after the board restarts to review this teammate." : e.message);
-    });
-    return () => { here = false; live.current = false; };
-  }, [slug, mate, mates, name, choice, def, stale, both]);
+      setPick(startTakers([...x.jobs, ...x.desks]));
+    }, (e) => { if (live.current) setErr((e as Error).message); });
+    return () => { live.current = false; };
+  }, [slug]);
   // Keep one dialog (and its original focus return) through both steps.
   const safeButton = useRef<HTMLButtonElement>(null);
   useLayoutEffect(() => {
-    if (stale || choice) safeButton.current?.focus({ preventScroll: true });
-  }, [stale, choice]);
-  if (stale) return (
-    <Modal title={`Delete @${name}?`} onClose={onClose} className="tp-sheet">
-      <p role="alert" className="tp-sub">The team or default choices changed. Reopen Delete to review who takes over.</p>
-      <div className="tp-foot"><button ref={safeButton} type="button" className="btn ghost" onClick={onClose}>Close</button></div>
-    </Modal>
-  );
-  if (h?.canDelete && h.default && !choice) return (
+    if (def || changed) safeButton.current?.focus({ preventScroll: true });
+  }, [def, changed]);
+  const handle = h?.handle ?? mate.handle ?? mate.name;
+  const people = h?.people ?? [];
+  const both = mate.scope === "board" && mate.shared;
+  const scopeNote = both ? <p className="tp-sub">Deleting @{handle} removes both this board’s version and the shared version used by other boards.</p> : null;
+  const note = changed && <p className="tp-changed" role="status">The team changed while this was open. {!h?.canDelete ? "" : h.default && !def ? "Pick the new default again." : "Check who takes over, then delete."}</p>;
+  const keep = <button ref={safeButton} type="button" className="btn ghost" onClick={onClose} disabled={busy}>{h?.canDelete === false ? "Close" : `Keep @${handle}`}</button>;
+  if (h?.canDelete && h.default && !def) return (
     <Modal title="Pick a new default first" onClose={onClose} className="tp-sheet">
+      {note}
       {scopeNote}
-      <NewDefaultSheet name={name} takers={h.default.takers} mates={mates} onClose={onClose}
-        onPick={(n) => { setH(null); setPick({}); setChoice({ name: n, options: h.default }); }} />
+      <NewDefaultSheet key={choicesOf(h)} handle={handle} takers={h.default.takers} people={people} mates={mates}
+        onPick={(n) => { setDef(n); setPick(startTakers([...h.jobs, ...h.desks], {}, n)); }} />
+      <div className="tp-foot">{keep}</div>
     </Modal>
   );
   const items = h ? [...h.jobs, ...h.desks] : [];
   // Everything goes to the default unless the user picks someone else: the words name who most of it goes to.
-  const main = def ?? h?.jobs[0]?.suggested ?? h?.desks[0]?.suggested ?? null;
-  const person = (n: string) => h?.people.find((p) => p.name === n);
-  const resting = [...new Set(Object.values(pick))].map(person).filter((p) => p && !p.canWork);
+  const main = def ?? items.find((i) => i.suggested)?.suggested ?? null;
+  const resting = [...new Set(Object.values(pick))].map((n) => people.find((p) => p.name === n)).filter((p) => p && !p.canWork);
   const leaves = h ? leavesText(h.leaves.meetings.length, h.leaves.visits) : null;
   const go = async () => {
     if (!live.current || !h?.canDelete || busy) return;
     setBusy(true);
     setErr(null);
+    setChanged(false);
+    let now = h;
     try {
-      const r = await api.deleteTeammate(slug, mate, h, pick, def);
-      // A successful operation owns its Undo even after the dialog unmounts.
-      onDone({ id: r.deleted.id, name });
-    } catch (e) {
-      if (!live.current) return;
-      if ([404, 409].includes((e as { status: number }).status)) setChanged(true);
-      else setErr((e as Error).message);
+      for (let again = false; ; again = true) {
+        try {
+          const r = await api.deleteTeammate(slug, first.current, now, pick, def);
+          // A successful operation owns its Undo even after the dialog unmounts.
+          return onDone({ id: r.deleted.id, handle: r.deleted.handle ?? handle, everywhere: now.scope === "global" });
+        } catch (e) {
+          const fresh = (e as { status?: number }).status === 409 ? (e as { body?: { handover?: Handover } }).body?.handover : undefined;
+          if (!live.current) return;
+          if (!fresh) return setErr((e as Error).message);
+          const same = choicesOf(fresh) === choicesOf(now);
+          setH(now = fresh);
+          // Nothing the user looked at is different: their choice still stands.
+          if (same && !again) continue;
+          if (same) return setErr((e as Error).message);
+          const starts = def && fresh.default?.takers.includes(def) ? def : null;
+          setDef(starts);
+          setPick(startTakers([...fresh.jobs, ...fresh.desks], pick, starts));
+          return setChanged(true);
+        }
+      }
     } finally {
       if (live.current) setBusy(false);
     }
   };
   const n = items.length;
-  const title = !h ? `Delete @${name}?` : !h.canDelete ? `@${name} can't be deleted` : n ? `Who takes over from @${name}?` : `Delete @${name}?`;
-  const sub = !h ? null : !h.canDelete ? h.why : `${def ? `@${def} is the new default. ` : ""}${n ? `Everything goes to @${main} unless you pick someone else. ` : "It has no jobs or desks of its own. "}`;
+  const everywhere = !h || h.scope === "global" ? EVERYWHERE : "Old chats keep its name, marked Deleted.";
+  const title = h?.canDelete === false ? `@${handle} can't be deleted` : n ? `Who takes over from @${handle}?` : `Delete @${handle}?`;
+  const sub = !h ? null : !h.canDelete ? h.why : `${def ? `@${handleIn(people, def)} is the new default. ` : ""}${n ? main ? `Everything goes to @${handleIn(people, main)} unless you pick someone else. ` : "" : "It has no jobs or desks of its own. "}${both ? "" : everywhere}`;
   const row = (i: HandoverItem, desk: boolean) => (
     <div className="tp-give" key={i.key}>
-      <span className="tp-ico" aria-hidden="true">{desk ? <BoardIcon size={16} /> : i.kind === "alerts" ? <BellIcon size={16} /> : i.kind === "small" ? <PenIcon size={16} /> : <ClockIcon size={16} />}</span>
+      <span className="tp-ico" aria-hidden="true">{desk ? <BoardIcon size={16} /> : i.kind === "alerts" ? <BellIcon size={16} /> : i.kind === "small" ? <PenIcon size={16} /> : i.kind === "tasks" ? <WrenchIcon size={16} /> : <ClockIcon size={16} />}</span>
       <span className="tp-ln-n"><span className="tp-ln-t">{i.title}</span>
-        <small>{handoverNote(i, h ? h.desks.concat(h.jobs) : [], desk)}</small>
+        <small>{handoverNote(i, items, desk)}</small>
       </span>
-      <TakerPick value={pick[i.key]} takers={i.takers} saved={saved} people={h?.people ?? []} onPick={(v) => setPick((p) => ({ ...p, [i.key]: v }))} />
+      <TakerPick what={i.title} value={pick[i.key]} takers={i.takers} saved={saved} people={people} onPick={(v) => setPick((p) => ({ ...p, [i.key]: v }))} />
     </div>
   );
   return (
     <Modal title={title} onClose={onClose} className="tp-sheet">
+      {note}
       {h?.canDelete && scopeNote}
       {sub && <p className="tp-sub">{sub}</p>}
-      {!h && !err && <p className="tp-muted">Looking at what @{name} does…</p>}
+      {!h && !err && <p className="tp-muted">Looking at what @{handle} does…</p>}
       {h?.canDelete && (
         <div className="tp-gives">
           {h.jobs.length > 0 && h.desks.length > 0 && <p className="tp-grp">Jobs</p>}
@@ -161,29 +169,29 @@ export function DeleteSheet({ slug, mate, mates, invalid, onDone, onClose }: {
           {h.desks.map((i) => row(i, true))}
           {leaves && <p className="tp-waits"><DoorIcon size={16} /><span>{leaves}</span></p>}
           {resting.map((p) => p && (
-            <p key={p.name} className="tp-waits" role="status"><ClockIcon size={16} /><span>@{p.name} {tillText(p.restsTill, clock) ? `rests till ${tillText(p.restsTill, clock)}` : "can't work now"}. Its new work waits until then.</span></p>
+            <p key={p.name} className="tp-waits" role="status"><ClockIcon size={16} /><span>@{p.handle ?? p.name} {tillText(p.restsTill, clock) ? `rests till ${tillText(p.restsTill, clock)}` : "can't work now"}. Its new work waits until then.</span></p>
           ))}
         </div>
       )}
       <FormError>{err}</FormError>
       <div className="tp-foot">
-        {h?.canDelete && <button type="button" className="btn danger" onClick={go} disabled={busy}>{busy ? "Deleting…" : n ? "Hand over and delete" : `Delete @${name}`}</button>}
-        <button ref={safeButton} type="button" className="btn ghost" onClick={onClose} disabled={busy}>{h?.canDelete === false ? "Close" : `Keep @${name}`}</button>
+        {h?.canDelete && <button type="button" className="btn danger" onClick={go} disabled={busy}>{busy ? "Deleting…" : n ? "Hand over and delete" : `Delete @${handle}`}</button>}
+        {keep}
       </div>
     </Modal>
   );
 }
 
 /** Who takes one job or desk: a face and @handle, opening the list of those who may. */
-function TakerPick({ value, takers, people, saved, onPick }: { value: string | undefined; takers: string[]; people: Handover["people"]; saved: SavedAvatars; onPick: (v: string) => void }) {
+function TakerPick({ what, value, takers, people, saved, onPick }: { what: string; value: string | undefined; takers: string[]; people: Person[]; saved: SavedAvatars; onPick: (v: string) => void }) {
   if (!takers.length) return <span className="tp-muted">Nobody may take it: it stops</span>;
   return (
-    <Select<string> ariaLabel="Who takes it" className="tp-to" value={value ?? takers[0]} onChange={onPick}
+    <Select<string> ariaLabel={`Who takes “${what}”`} className="tp-to" value={value ?? takers[0]} onChange={onPick}
       options={takers.map((t) => {
         const p = people.find((x) => x.name === t);
-        return { value: t, label: `@${t}`, hint: p && !p.canWork ? restsWords(p) ?? undefined : undefined };
+        return { value: t, label: `@${handleIn(people, t)}`, hint: p && !p.canWork ? restsWords(p) ?? undefined : undefined };
       })}
-      renderValue={(o) => o && <span className="tp-to-v"><DeskFace mate={deskMate(o.value, { saved })} size={24} ai={false} still /><b>{o.label}</b></span>} />
+      renderValue={(o) => o && <span className="tp-to-v"><DeskFace mate={faceIn(people, o.value, saved)} size={24} ai={false} still /><b>{o.label}</b></span>} />
   );
 }
 

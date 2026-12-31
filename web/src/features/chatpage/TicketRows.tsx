@@ -1,5 +1,6 @@
 // The tickets under a reply, and the board's news: the state once, the title, "Board · who", and what the user can do: a question is
 // answered right there. One that asks for nothing is a single line, and an older place of a ticket is only its name.
+import { useDeleted } from "../../hooks/botNames";
 import { Fragment, useContext, useEffect, useState } from "react";
 import type { PageTicket } from "../../lib/api";
 import { useNow } from "../../hooks/useNow";
@@ -14,7 +15,7 @@ import { asksElsewhere, askWords, checksItself, checkWords, MatesContext, paused
 import type { TicketToOpen } from "./place";
 
 export function MateFace({ who, size }: { who: string; size: number }) {
-  return <AvatarFace look={useAvatar(who)} size={size} />;
+  return <AvatarFace look={useAvatar(who)} size={size} className={useDeleted(who) ? "gone" : undefined} />;
 }
 
 /** When the board said it, at the end of its line. */

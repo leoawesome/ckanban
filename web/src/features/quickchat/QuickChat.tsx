@@ -1,3 +1,4 @@
+import { useOwnerName } from "../../hooks/botNames";
 import { accountBlock, type Unsent } from "./accountBlock";
 import { findSent } from "../chat/findSent";
 import { checkAnswer, SendRecovery, useSendRecovery } from "../chat/SendRecovery";
@@ -599,6 +600,12 @@ function ChatThread({ available, targets, onAssigned, onMissing, slug, ai, claud
   // The next recipient can change while an earlier teammate is still replying.
   const speakers = useMemo(() => new Map(targets.filter(t => t.id.startsWith("teammate:"))
     .map(t => [t.id, { handle: t.id.slice("teammate:".length), name: t.name }])), [targets]);
+  const names = useOwnerName();
+  /** Who wrote a reply: one of the team, or a deleted teammate under its old name. */
+  const speakerOf = (face?: string | null) => {
+    const id = face?.startsWith("teammate:") ? face.slice("teammate:".length) : "", gone = names.deleted?.(id);
+    return speakers.get(face ?? "") ?? (gone === undefined ? null : { handle: id, name: gone });
+  };
   const [target, setTarget] = useState(ai);
   const choice = targets.find(t => t.id === target && t.id.startsWith("teammate:"));
   const [assigning, setAssigning] = useState(false);
@@ -644,7 +651,7 @@ function ChatThread({ available, targets, onAssigned, onMissing, slug, ai, claud
   const [stream, setStream] = useState<{ text: string; chatFace?: string }>({ text: "" });
   const live = stream.text;
   const liveFace = chat?.runningFace ?? stream.chatFace ?? "";
-  const liveSpeaker = speakers.get(liveFace) ?? null;
+  const liveSpeaker = speakerOf(liveFace);
   const liveRef = useRef(stream);
   liveRef.current = stream;
   const [handoff, setHandoff] = useState<(Handoff & { chatFace?: string })[]>([]);
@@ -1165,8 +1172,8 @@ function ChatThread({ available, targets, onAssigned, onMissing, slug, ai, claud
             const lastTools = b.kind === "tools" && i === blocks.length - 1 ? stepsLive : false;
             // Its "3m ago": the text, not the clock, so old messages aren't drawn again every 30 seconds.
             const at = (b.kind !== "entry" ? b.items[0] : b.e).at;
-            const speaker = speakers.get(faceOf(b) ?? "") ?? null;
-            const base = [slug, id, speaker, at ? timeAgo(at) : "", l.start, l.lastReply, l.divider, i === newest];
+            const speaker = speakerOf(faceOf(b));
+            const base = [slug, id, speaker?.handle, speaker?.name, at ? timeAgo(at) : "", l.start, l.lastReply, l.divider, i === newest];
             // What the block shows that can change besides its entries: it is drawn again only then.
             const deps = b.kind !== "entry" ? [...base, running, lastTools, lastTools ? liveActivity : null, ...b.items]
               : b.e.role === "user" ? [...base, b.e, actionsOff, chat?.title, closed, counts.textAfter[b.index], i === lastUser, seenBy]
@@ -1192,14 +1199,14 @@ function ChatThread({ available, targets, onAssigned, onMissing, slug, ai, claud
               ))}
               <ChatTeammate.Provider value={liveSpeaker}>
                 {waitingHandoff.map((h) => (
-                  <ChatTeammate.Provider key={h.at} value={speakers.get(h.chatFace ?? "") ?? null}>
+                  <ChatTeammate.Provider key={h.at} value={speakerOf(h.chatFace)}>
                     <Turn start={tailStart(h.chatFace)} className="live">
                       {liveView(h.text).text && <div className="reply-text"><Markdown text={liveView(h.text).text} drafts /></div>}
                     </Turn>
                   </ChatTeammate.Provider>
                 ))}
                 {live && (
-                  <ChatTeammate.Provider value={speakers.get(stream.chatFace ?? "") ?? null}>
+                  <ChatTeammate.Provider value={speakerOf(stream.chatFace)}>
                     <Turn start={tailStart(stream.chatFace)} className="live">
                       <div aria-busy="true">{liveView(live).text && <div className="reply-text writing"><Markdown text={liveView(live).text} drafts /></div>}</div>
                     </Turn>

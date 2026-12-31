@@ -17,6 +17,7 @@ use super::jobs::{ALERTS, SMALL, job_refusal};
 use super::jsv::Obj;
 use super::layers::{self, Level};
 use super::presets::{self, MAIN_PRESET};
+use super::removal_ids::TASK;
 use super::{handed_on, seats, seats_back};
 use super::store::{Fail, Team, WRITES};
 use super::who::{DEFAULT_KEY, JOBS_KEY, Who, read_global};
@@ -35,6 +36,10 @@ fn name_of(p: &Obj) -> &str {
 #[derive(Debug, Clone)]
 pub struct Target {
     pub name: String,
+    /// What people read after the @; `name` may be a permanent ID.
+    pub handle: String,
+    /// Changes when the teammate does, for a window that was opened earlier.
+    pub version: Value,
     /// As this board has it.
     pub row: Obj,
     pub level: Level,
@@ -46,6 +51,8 @@ pub struct Target {
     pub reset: bool,
     /// This board's own version of a teammate of all boards goes too.
     pub with_own: bool,
+    /// It has a permanent ID and is on every board (`removal_ids.rs`).
+    pub by_id: bool,
 }
 
 /// What it does besides desks and schedules, and whether it is somebody's default.
@@ -59,6 +66,9 @@ pub struct Holds {
     pub small: bool,
     /// Boards where it does the small jobs apart from the pick for all boards.
     pub small_on: Vec<String>,
+    /// The kinds of task it does by "Who does tasks" of all boards, and of single boards.
+    pub tasks: Vec<String>,
+    pub tasks_on: Vec<(String, Vec<String>)>,
     /// Boards where nobody else is left.
     pub last_on: Vec<String>,
 }
@@ -70,6 +80,8 @@ pub struct Takers {
     pub alerts: Option<String>,
     pub small: Option<String>,
     pub small_on: HashMap<String, String>,
+    pub tasks: Option<String>,
+    pub tasks_on: HashMap<String, String>,
 }
 
 /// The visible row and whether removing it also removes a shared version.
@@ -86,6 +98,9 @@ impl Team {
             return Err(Fail::new(404, format!("board {slug} not found")));
         }
         let scope = scope.filter(|s| !s.is_empty());
+        if self.personal_enabled() {
+            return self.bot_target(slug, name, scope);
+        }
         let checked = scope.and_then(|s| s.strip_prefix("checked-")).filter(|_| !exact);
         let asked = match scope {
             _ if checked.is_some() => None,
@@ -112,13 +127,17 @@ impl Team {
             Level::Board => vec![slug.to_string()],
             Level::Global => self.boards().into_iter().filter(|b| (with_own && b == slug) || layers::find(&self.level_presets(Some(b)), &name).is_none()).collect(),
         };
-        Ok(Target { name, row, level, board: slug.to_string(), boards, reset: level == Level::Board && shared, with_own })
+        let version = row.get("updatedAt").cloned().unwrap_or(Value::Null);
+        Ok(Target { handle: name.clone(), name, version, row, level, board: slug.to_string(), boards, reset: level == Level::Board && shared, with_own, by_id: false })
     }
 
     /// What `t` holds now. Nothing for a version of a shared teammate, whose place the shared one takes.
     pub fn holds(&self, t: &Target) -> Holds {
         if t.reset {
             return Holds::default();
+        }
+        if t.by_id {
+            return self.bot_holds(t);
         }
         let is = |r: Option<&Obj>| r.is_some_and(|r| name_of(r) == t.name);
         let does = |slug: Option<&str>, job: &str| self.job_of(slug, job).is_some_and(|r| name_of(&r) == t.name);
@@ -152,6 +171,9 @@ impl Team {
     /// Who could take job `job` ("alerts", "small", or None for work at a desk or a schedule) from `t` on board `slug`
     /// (None: for all boards), by name, the AIs' order aside; the default first.
     pub fn takers(&self, t: &Target, slug: Option<&str>, job: Option<&str>) -> Vec<String> {
+        if t.by_id {
+            return self.bot_takers(t, slug, job);
+        }
         let ais = self.ais();
         let (rows, default) = match slug {
             Some(b) => {
@@ -178,7 +200,7 @@ impl Team {
 
     /// The squads that have a seat for `t`: what each becomes without it. The squads the board comes with name gallery
     /// entries and stay, so automatic reviews go on as before.
-    fn squads_without(&self, t: &Target) -> Vec<Value> {
+    pub(super) fn squads_without(&self, t: &Target) -> Vec<Value> {
         if t.reset {
             return Vec::new();
         }
@@ -192,7 +214,8 @@ impl Team {
             };
             for squad in self.level_templates(l.as_deref()) {
                 let roster = squad.get("roster").and_then(Value::as_array).cloned().unwrap_or_default();
-                let Some(rest) = seats::without(&roster, &own, &t.name) else { continue };
+                let rest = if t.by_id { self.without_bot(t, l.as_deref(), &roster) } else { seats::without(&roster, &own, &t.name) };
+                let Some(rest) = rest else { continue };
                 // Nobody but the ticket's own teammate left: no squad.
                 let left = rest.iter().any(|e| e.get("preset").and_then(Value::as_str) != Some(MAIN_PRESET));
                 let now = left.then(|| {
@@ -213,6 +236,9 @@ impl Team {
 
     /// The whole change of the team's files for deleting `t`, with who takes over: `{picks, squads, rows, memory}`.
     pub fn plan_removal(&self, t: &Target, to: &Takers) -> Result<Value, Fail> {
+        if t.by_id {
+            return self.plan_bot(t, to);
+        }
         let h = self.holds(t);
         let global = read_global(&self.dir.root).unwrap_or_default();
         let mut picks = Vec::new();
@@ -299,6 +325,9 @@ impl Team {
             if let Some(r) = last {
                 self.drop_row(r["board"].as_str(), name)?;
             }
+            if Self::is_bot(p) {
+                self.drop_bot(&p["bot"])?;
+            }
         }
         self.teammate_changed(slug, level, None);
         Ok(())
@@ -320,6 +349,9 @@ impl Team {
             let _w = WRITES.lock();
             if fresh && self.name_taken(p) {
                 return Err(Fail::new(409, "A new teammate has that name. Rename it before undoing."));
+            }
+            if Self::is_bot(p) {
+                self.bring_back_bot(plans, at)?;
             }
             for r in p["rows"].as_array().into_iter().flatten().rev() {
                 let (board, row) = (r["board"].as_str(), r["row"].as_object().cloned().unwrap_or_default());
@@ -344,6 +376,9 @@ impl Team {
 
     /// Whether somebody has the name again on a level the plan took it from.
     pub fn name_taken(&self, p: &Value) -> bool {
+        if Self::is_bot(p) {
+            return self.bot_name_taken(p);
+        }
         p["rows"].as_array().into_iter().flatten().any(|r| layers::find(&self.level_presets(r["board"].as_str()), r["row"]["name"].as_str().unwrap_or("")).is_some())
     }
 
@@ -368,6 +403,7 @@ impl Team {
             match x["board"].as_str() {
                 Some(b) if !self.has_board(b) => {}
                 Some(b) => self.patch_board(b, |m, _| swap(m, key, JOBS_KEY, DEFAULT_KEY, from, to))?,
+                None if key.starts_with(TASK) => self.put_task_defaults(|m| swap(m, key, JOBS_KEY, DEFAULT_KEY, from, to))?,
                 None => {
                     let _w = WRITES.lock();
                     self.patch_global(|m| swap(m, key, "jobs", "default", from, to))?;
@@ -428,16 +464,16 @@ impl Team {
     }
 }
 
-fn each_pick(p: &Value) -> impl Iterator<Item = &Value> {
+pub(super) fn each_pick(p: &Value) -> impl Iterator<Item = &Value> {
     p["picks"].as_array().into_iter().flatten()
 }
 
 /// The board's own pick for the small jobs.
-fn board_job(p: Option<&Map<String, Value>>) -> Option<&str> {
+pub(super) fn board_job(p: Option<&Map<String, Value>>) -> Option<&str> {
     p?.get(JOBS_KEY)?.get(SMALL)?.as_str().filter(|s| !s.is_empty())
 }
 
-/// `m`'s pick `key` ("default", or a job in `jobs_key`) from `from` to `to`; anything else it reads stays.
+/// `m`'s pick `key` ("default", "task:<kind>", or a job in `jobs_key`) from `from` to `to`; anything else it reads stays.
 fn swap(m: &mut Map<String, Value>, key: &str, jobs_key: &str, default_key: &str, from: &Value, to: &Value) {
     let set = |m: &mut Map<String, Value>, k: &str| {
         if m.get(k).unwrap_or(&Value::Null) != from {
@@ -458,6 +494,7 @@ fn swap(m: &mut Map<String, Value>, key: &str, jobs_key: &str, default_key: &str
     if key == "default" {
         return set(m, default_key);
     }
+    let (jobs_key, key) = key.strip_prefix(TASK).map_or((jobs_key, key), |kind| ("taskModels", kind));
     let mut jobs = m.get(jobs_key).and_then(Value::as_object).cloned().unwrap_or_default();
     set(&mut jobs, key);
     if jobs.is_empty() {

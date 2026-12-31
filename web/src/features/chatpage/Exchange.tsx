@@ -1,5 +1,6 @@
 // What one teammate wrote to another and what came back (the server's `talk`): the quiet line in the other one's chat, and
 // the whole of it, read only, opened from there, from the line that is still going on, or from "Asked Mira".
+import { DeletedMark } from "../../components/DeletedMark";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Modal } from "../../components/Modal";
 import { api, type ChatAsked, type ExchangeLine } from "../../lib/api";
@@ -96,7 +97,7 @@ function Line({ l }: { l: ExchangeLine }) {
     <div className="exchange-line">
       <MateFace who={l.from} size={24} />
       <div>
-        <div className="exchange-who"><b>{l.fromName} to {l.toName}</b> {time}</div>
+        <div className="exchange-who"><b>{l.fromName}<DeletedMark who={l.from} /> to {l.toName}</b> {time}</div>
         <Markdown text={replyText(splitReplies(l.text).text)} />
       </div>
     </div>

@@ -1,5 +1,6 @@
 // The running huddle's view tabs (Chat / Table / Threads / Timeline), the Threads and Timeline views and the bar of
 // the person filter. Grouping and placing live in huddleViewData.ts; both views use only the messages loaded in the log.
+import { DeletedMark } from "../../components/DeletedMark";
 import { useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { MoreSheet } from "../../app/PhoneNav";
 import { CheckIcon, ChevronDownIcon } from "../../components/icons";
@@ -119,7 +120,7 @@ export function TimelineView({ h, seats, messages, hasMore, onJump }: {
             aria-label={`@${l.handle}: wrote ${l.wrote.length}, tagged ${l.tagged.length} time${l.tagged.length === 1 ? "" : "s"}`}>
             <span className="hd-lane-label" aria-hidden>
               {byHandle.get(l.handle) && <SeatFace p={byHandle.get(l.handle)!} size={28} closed={closed} />}
-              <span className="hd-lane-name">@{l.handle}</span>
+              <span className="hd-lane-name">@{l.handle}</span><DeletedMark on={!!byHandle.get(l.handle)?.gone} />
             </span>
             <div className="hd-track" ref={i === 0 ? track : undefined}>
               {l.tagged.map(({ m, at }) => (

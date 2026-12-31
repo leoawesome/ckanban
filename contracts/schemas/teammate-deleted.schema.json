@@ -10,7 +10,8 @@
     "id": { "type": "string" },
     "at": { "type": "string", "description": "ISO time of the deletion." },
     "state": { "enum": ["doing", "done", "undoing"] },
-    "name": { "type": "string", "description": "The deleted teammate's handle." },
+    "name": { "type": "string", "description": "The deleted teammate's permanent id; without one its handle." },
+    "handle": { "type": "string", "description": "What people read after the @. Missing in older records: `name` is it." },
     "label": { "type": "string" },
     "level": { "enum": ["board", "global"] },
     "board": { "type": "string", "description": "The board it was deleted from." },
@@ -44,11 +45,11 @@
       "properties": {
         "picks": {
           "type": "array",
-          "description": "The default and who does alerts and small, for all boards (board null) or one board's own.",
+          "description": "Who has a role: the default, alerts, small, and each row of \"Who does tasks\" (`task:<kind>`, the whole row), for all boards (board null) or one board's own.",
           "items": {
             "type": "object",
             "required": ["board", "key", "was", "now"],
-            "properties": { "board": { "type": ["string", "null"] }, "key": { "enum": ["default", "alerts", "small"] }, "was": { "type": ["string", "null"] }, "now": { "type": ["string", "null"] } }
+            "properties": { "board": { "type": ["string", "null"] }, "key": { "type": "string", "pattern": "^(default|coreAgent|coreOverride|alerts|small|task:.+)$" }, "was": { "type": ["string", "object", "null"] }, "now": { "type": ["string", "object", "null"] } }
           }
         },
         "squads": {
@@ -61,7 +62,22 @@
           "description": "Its rows as they were in huddle-presets.json, per level (board null: for all boards).",
           "items": { "type": "object", "required": ["board", "row"], "properties": { "board": { "type": ["string", "null"] }, "row": { "type": ["object", "null"] } } }
         },
-        "memory": { "type": ["string", "null"], "description": "The folder in huddle-notes/set-aside/ with what it learned." }
+        "memory": { "type": ["string", "null"], "description": "The folder in huddle-notes/set-aside/ with what it learned." },
+        "bot": {
+          "type": "object",
+          "description": "Only with a permanent id: it leaves the list in bots-v1/active/index.json, and these defaults there go on. `rows` is empty then and `memory` null.",
+          "required": ["id", "handle", "defaults"],
+          "properties": {
+            "id": { "type": "string" },
+            "handle": { "type": "string" },
+            "row": { "type": "object", "description": "What the list keeps of it under `gone` (contracts/data-files.md), with an empty `at`: Undo works from this when an older version dropped that." },
+            "defaults": {
+              "type": "array",
+              "description": "board null: for all boards. A value is an id, \"inherit\" (the board follows the one for all boards) or null (never set).",
+              "items": { "type": "object", "required": ["board", "key", "was", "now"], "properties": { "board": { "type": ["string", "null"] }, "key": { "enum": ["default"] }, "was": { "type": ["string", "null"] }, "now": { "type": ["string", "null"] } } }
+            }
+          }
+        }
       }
     }
   },

@@ -1,5 +1,6 @@
 import { useContext, useState, type ComponentType } from "react";
-import { useOwnerName } from "../../hooks/botNames";
+import { DeletedMark } from "../../components/DeletedMark";
+import { authorName, useDeleted, useOwnerName } from "../../hooks/botNames";
 import { useAvatar } from "../avatar/AvatarFace";
 import type { ResultCard as Card } from "../../lib/api";
 import { FileLinkContext } from "../../lib/fileLinkContext";
@@ -23,7 +24,7 @@ const MATE_ICON: Record<string, ComponentType<{ size?: number }>> = {
 type ResultCard = Card & { author: string | null; delivery?: Delivery };
 
 function AuthorFace({ author, size }: { author: string; size: number }) {
-  return <DeskFace mate={{ handle: author, look: useAvatar(author) }} size={size} ai={false} still />;
+  return <DeskFace mate={{ handle: author, look: useAvatar(author), gone: useDeleted(author) }} size={size} ai={false} still />;
 }
 
 function MateFace({ r, turn = false }: { r: ResultCard; turn?: boolean }) {
@@ -78,7 +79,7 @@ function TeamRow({ r, onOpenTicket }: { r: ResultCard; onOpenTicket: (id: string
         <MateFace r={r} />
         <span className="result-main">
           <span className="result-by">
-            {r.author && <b>@{ownerName(r.author)}</b>}
+            {r.author && <><b>{authorName(ownerName, r.author)}</b><DeletedMark who={r.author} /></>}
             <Role kind={r.kind} />
             <time dateTime={r.at} title={time.title}>{time.text}</time>
           </span>
@@ -108,7 +109,7 @@ function AttentionMessage({ r, seenUntil, onOpenTicket }: { r: ResultCard; seenU
   const badge = resultBadge(r);
   const ask = badge.tone === "ask";
   return (
-    <Turn start at={r.at} name={r.author ? `@${ownerName(r.author)}` : <Role kind={r.kind} />} sub={r.author && <Role kind={r.kind} />} avatar={<MateFace r={r} turn />}
+    <Turn start at={r.at} name={r.author ? <>{authorName(ownerName, r.author)}<DeletedMark who={r.author} /></> : <Role kind={r.kind} />} sub={r.author && <Role kind={r.kind} />} avatar={<MateFace r={r} turn />}
       className={`mate-turn k-${m.key}`}>
       <div className={`alert-msg ${ask ? "ask" : "bad"}${open ? " open" : ""}`}>
         <button type="button" className="result-head" aria-expanded={open} aria-controls={open ? rid(r) : undefined} onClick={() => setOpen(!open)}>

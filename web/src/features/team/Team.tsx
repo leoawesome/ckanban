@@ -2,6 +2,7 @@
 // that teammate at full width (TeammatePage.tsx) with a way back to the cards. Every change goes through a sheet
 // (TeamSheets.tsx, RunsOnSheet.tsx). Squads lists who is invited to a meeting and the past meetings under them; Defaults
 // is the settings editor. What teammates know has a page of its own (MemoryPage.tsx).
+import { useDeleted } from "../../hooks/botNames";
 import { TeamDefaults } from "../settings/BoardSettingsDialog";
 import { BotEditor } from "./BotProfile";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
@@ -58,7 +59,7 @@ export type TeamRequest = { action: "show"; view: TeamView; board?: boolean; acc
 
 /** One teammate's saved or default face. */
 export function TeammateAvatar({ name, big, size, mood, live }: { name: string; big?: boolean; size?: number; ai?: string | null; mood?: FaceMood; live?: boolean }) {
-  return <AvatarFace look={useAvatar(name)} mood={mood} size={size ?? (big ? 36 : 22)} live={live} className="tm-face" />;
+  return <AvatarFace look={useAvatar(name)} mood={mood} size={size ?? (big ? 36 : 22)} live={live} className={useDeleted(name) ? "tm-face gone" : "tm-face"} />;
 }
 
 type Sheet =
@@ -264,8 +265,7 @@ export function TeamPage({ onDirty, slug, boardName, request, onPlace, onStartHu
   if (action) {
     if (view !== "teammates" || proposal || adding || (action.slug !== slug && (action.kind === "delete" || action.saving))) {
       setSheet(null);
-    } else if (!action.invalid && (action.slug !== slug || !sameRow(action.mate, cur) || (action.kind === "delete" &&
-      (mates.length !== action.roster.length || action.roster.some((m, i) => !sameRow(m, mates[i]) || m.isDefault !== mates[i].isDefault))))) {
+    } else if (action.kind === "runs" && !action.invalid && (action.slug !== slug || !sameRow(action.mate, cur))) {
       setSheet({ ...action, invalid: true, saving: false });
     }
   }
@@ -273,7 +273,7 @@ export function TeamPage({ onDirty, slug, boardName, request, onPlace, onStartHu
     setErr(null);
     setSheet({ kind, mate, slug, roster: mates, id: ++nextAction.current });
   };
-  const deleted = (d: { id: string; name: string }) => {
+  const deleted = (d: { id: string; handle: string; everywhere: boolean }) => {
     if (!action) return;
     // A list refresh may invalidate this sheet before the receipt arrives.
     if (current.current?.id === action.id) {
@@ -285,7 +285,7 @@ export function TeamPage({ onDirty, slug, boardName, request, onPlace, onStartHu
       loadTemplates();
     }
     // Identical strings are deduplicated by the toaster. Each receipt has its own Undo.
-    toast(<>@{d.name} was deleted from {boardName}</>, {
+    toast(<>@{d.handle} was deleted from {d.everywhere ? "all boards" : boardName}</>, {
       // Under the 10 s after which the work at its desks goes on with whoever took them.
       ms: 8000,
       action: { label: "Undo", run: () => { void api.undoDeleteTeammate(action.slug, d.id).then(() => { void reload(); }, (e) => toast((e as Error).message, { tone: "error" })); } },
@@ -448,7 +448,7 @@ export function TeamPage({ onDirty, slug, boardName, request, onPlace, onStartHu
           }} />
       )}
       {action?.kind === "delete" && (
-        <DeleteSheet key={action.id} slug={action.slug} mate={action.mate} mates={action.roster} invalid={action.invalid}
+        <DeleteSheet key={action.id} slug={action.slug} mate={action.mate} mates={action.roster}
           onClose={() => setSheet(null)} onDone={deleted} />
       )}
     </div>

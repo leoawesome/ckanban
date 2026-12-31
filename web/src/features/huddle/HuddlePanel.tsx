@@ -1,3 +1,4 @@
+import { DeletedMark } from "../../components/DeletedMark";
 import { useLookOnly, useViewedOwner } from "../../lib/lookOnly";
 import { PersonFace } from "../share/PersonFace";
 import { BotRoster, rosterProblem, useCatalogue } from "./BotRoster";
@@ -837,9 +838,10 @@ export function Message({ m, p, handles, forYou, byline, byHandle, closed, dim =
       <div className="hd-msg-body">
         <div className="hd-msg-head">
           <b>{owners ? owner : mine ? "You" : `@${m.from}`}</b>
+          <DeletedMark on={!mine && !owners && !!p?.gone} />
           {byline && <span className="hd-byline-ai">· {byline}</span>}
           {/* Role, mode and "for you" are for the wide screen; a phone shows the name and time only. */}
-          {!mine && p && p.kind !== "human" && participantRole(p) && <span className="muted hd-wide">{participantRole(p)}</span>}
+          {!mine && p && p.kind !== "human" && !p.gone && participantRole(p) && <span className="muted hd-wide">{participantRole(p)}</span>}
           <time className="muted" dateTime={m.ts} title={[fullTime(m.ts), sourceLabel(m.source)].filter(Boolean).join(" · ")}>· {clock(m.ts)}</time>
           {p?.mode === "monitor" && p.kind !== "human" && <span className="hd-mode monitor hd-wide">{MODE_LABEL.monitor}</span>}
           {forYou && <span className="hd-for-you hd-wide">· for you</span>}
@@ -879,7 +881,7 @@ export function HandInCard({ slug, huddle: h, m, p, handles, onError, dim = fals
     <div className={`hd-handin ${x?.status ?? "waiting"}${dim ? " hd-dim" : ""}`} data-seq={m.seq}>
       <HelperFace p={p ?? { handle: m.from }} size={24} />
       <button className="hd-handin-line" aria-expanded={more} onClick={() => setMore((o) => !o)} title={x ? handInStatus(x) : undefined}>
-        <b>@{m.from}</b> {line?.what ?? "handed in changes"}
+        <b>@{m.from}</b><DeletedMark on={!!p?.gone} /> {line?.what ?? "handed in changes"}
         {line?.state && <span className={`hd-handin-state ${x!.status}`}> · {line.state}</span>}
         <time className="muted" dateTime={m.ts} title={fullTime(m.ts)}> · {clock(m.ts)}</time>
       </button>

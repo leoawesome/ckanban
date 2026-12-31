@@ -37,9 +37,9 @@ pub fn held_line(ai: &str, who: &str, till: Option<f64>, now: f64) -> String {
 }
 
 /// "@gpt was deleted, so nobody answers this. Take it back, or ask someone else."
-pub(super) fn gone_line(key: &str) -> String {
-    let key = super::seat::mention(None, key);
-    format!("{key} was deleted, so nobody answers this. Take it back, or ask someone else.")
+pub(super) fn gone_line(who: Option<&crate::team::who::Who>, key: &str) -> String {
+    let who = super::seat::mention(who, key);
+    format!("{who} was deleted, so nobody answers this. Take it back, or ask someone else.")
 }
 
 /// The fields that make a turn stub held.
@@ -183,7 +183,7 @@ impl RunLoop {
             RunError::from(not_held(t.as_ref().and_then(|t| t.get("guestTurns")).and_then(Value::as_array).map_or(&[], Vec::as_slice), turn))
         })?;
         if let Some(p) = pick_of(self, slug, &stub).filter(|p| self.guest_gone(slug, p)) {
-            return Err(RunError::conflict(gone_line(&p.key)));
+            return Err(RunError::conflict(gone_line(self.who(slug).as_deref(), &p.key)));
         }
         self.release_held_guest(slug, id, &stub)
     }
@@ -239,7 +239,7 @@ impl RunLoop {
                     let Some(pick) = pick_of(self, &slug, &stub) else { continue };
                     // Deleted: nobody answers in its place.
                     if self.guest_gone(&slug, &pick) {
-                        self.mark_gone(&slug, &t.id, &stub, true, gone_line(&pick.key));
+                        self.mark_gone(&slug, &t.id, &stub, true, gone_line(self.who(&slug).as_deref(), &pick.key));
                         continue;
                     }
                     if self.seat_key(&slug, &t) == pick.key {

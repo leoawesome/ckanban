@@ -56,7 +56,13 @@ impl Teammates {
                     self.look_at_alerts();
                     return self.list(slug);
                 }
-                "delete" | "undo_delete" | "handover" => return Err(refused(409, "Use hide or restore to keep existing work.")),
+                "handover" => return self.handover(slug, name()?, Some("global")),
+                "delete" => {
+                    if scope != Some(Level::Global) {
+                        return Err(refused(400, "A teammate is deleted from all boards: scope must be global"));
+                    }
+                    return self.delete(slug, name()?, b);
+                }
                 _ => {}
             }
         }
@@ -152,7 +158,9 @@ impl Teammates {
                 }
                 Ok(result)
             }
-            "undo_delete" => self.undo_delete(slug, b),
+            // `name`: the deletion's id, or whose newest one it is.
+            "undo_delete" if b["id"].is_string() => self.undo_delete(slug, b),
+            "undo_delete" => self.undo_delete(slug, &json!({ "id": name()? })).or_else(|e| if e.status == 404 { self.undo_delete(slug, &json!({ "name": name()? })) } else { Err(e) }),
             _ => Err(refused(400, "Unknown teammate action.")),
         }
     }

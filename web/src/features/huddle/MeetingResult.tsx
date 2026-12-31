@@ -49,7 +49,7 @@ export function MeetingResultCard({ huddle: h, result, open, busy, onFix, onRead
               <>
                 <b aria-hidden={picked ? true : undefined}>{i.n}</b>
                 <div className="dk-result-t"><Markdown text={i.text} /></div>
-                {i.by.length > 0 && <FaceStack mates={i.by.map((w) => deskMate(people.get(w) ?? w, { saved }))} size={24} max={3} still label={`Found by ${handleList(i.by.map((handle) => ({ handle })))}`} />}
+                {i.by.length > 0 && <FaceStack mates={i.by.map((w) => ({ ...deskMate(people.get(w) ?? w, { saved }), gone: people.get(w)?.gone }))} size={24} max={3} still label={`Found by ${handleList(i.by.map((handle) => ({ handle })))}`} />}
               </>
             );
             return picked ? (

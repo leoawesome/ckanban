@@ -9,6 +9,8 @@ export interface DeskMate {
   /** The plain name, only used on the close-up desk's nameplate ("Claude"). */
   name?: string;
   look: AvatarLook;
+  /** Deleted from the team: a grey face, on old work only. */
+  gone?: boolean;
 }
 
 /**

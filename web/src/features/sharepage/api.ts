@@ -4,7 +4,7 @@ import { req, type ShareMe, type ShareMessage, type ShareMessagePage, type Ticke
 import { shareApi } from "../../lib/shareMode";
 
 /** TicketView cut to what the owner shares. names: the teammates' handles by id. Any missing field is empty. */
-export type SharedTicket = Ticket & { names?: Record<string, string> };
+export type SharedTicket = Ticket & { names?: Record<string, string>; /** The deleted ones, with their plain name. */ gone?: Record<string, string> };
 
 export function shareClient(sid: string) {
   const at = shareApi(sid);

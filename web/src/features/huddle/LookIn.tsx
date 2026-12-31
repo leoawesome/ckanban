@@ -1,5 +1,6 @@
 // "Look in": the meeting a desk waits for, from the doorway: the question, who is in and what each one is doing. The
 // whole conversation is the Huddle tab's.
+import { DeletedMark } from "../../components/DeletedMark";
 import { useState } from "react";
 import { api, type Huddle } from "../../lib/api";
 import { Modal } from "../../components/Modal";
@@ -45,8 +46,8 @@ export function LookIn({ slug, huddle: h, onRead, onSay, onError, onClose }: {
           const state: DeskState = s.done ? "done" : s.resting ? "resting" : s.working ? "working" : "plain";
           return (
             <div key={s.handle} className="dk-opt dk-still">
-              <DeskFace mate={deskMate(s, { ai: s.ai, saved })} state={state} />
-              <span className="dk-opt-n"><b>@{s.handle}</b>{s.doing && <small>{s.doing}</small>}</span>
+              <DeskFace mate={{ ...deskMate(s, { ai: s.ai, saved }), gone: s.gone }} state={state} />
+              <span className="dk-opt-n"><b>@{s.handle}<DeletedMark on={!!s.gone} /></b>{s.doing && <small>{s.doing}</small>}</span>
               {s.done && <span className="dk-done"><CheckIcon size={14} />Done</span>}
             </div>
           );

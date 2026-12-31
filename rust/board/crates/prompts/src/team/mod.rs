@@ -37,6 +37,7 @@ pub mod people;
 pub mod plan_review;
 pub mod presets;
 pub mod removal;
+mod removal_ids;
 pub mod proposal;
 pub mod room;
 pub mod roster;

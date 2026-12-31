@@ -151,7 +151,7 @@ export function everyoneResting(list: MateFacts[], clock: (iso: string) => strin
   if (list.length < 2 || list.some((m) => m.canWork)) return null;
   const timed = list.filter((m) => m.restsTill).sort((a, b) => Date.parse(a.restsTill!) - Date.parse(b.restsTill!));
   const first = timed[0];
-  const back = first ? `@${first.name} is back first, at ${tillText(first.restsTill, clock, now)}. ` : "";
+  const back = first ? `@${first.handle ?? first.name} is back first, at ${tillText(first.restsTill, clock, now)}. ` : "";
   return `${back}Each desk carries on by itself when its own teammate is back.`;
 }
 

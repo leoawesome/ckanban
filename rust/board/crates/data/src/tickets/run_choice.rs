@@ -76,7 +76,7 @@ pub(super) fn check_effort(who: &str, ai: &str, model: Option<&str>, effort: &st
 
 /// "@designer": a teammate by its handle now (a permanent id is only for routing).
 pub(super) fn mention(who: &Who, key: &str) -> String {
-    let handle = if personal_id(key) { who.get(key).and_then(|r| r.get("handle")).and_then(Value::as_str).unwrap_or("") } else { key };
+    let handle = if personal_id(key) { who.known(key).and_then(|r| r.get("handle")).and_then(Value::as_str).unwrap_or("") } else { key };
     if handle.trim().is_empty() || personal_id(handle) { "the teammate".into() } else { format!("@{handle}") }
 }
 

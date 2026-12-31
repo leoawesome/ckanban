@@ -3,6 +3,7 @@
 // (DeskEvents.tsx).
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { api, type SessionEntry } from "../../lib/api";
+import { DeletedMark } from "../../components/DeletedMark";
 import { Modal } from "../../components/Modal";
 import { fullTime, timeAgo } from "../../lib/time";
 import { earlierText } from "../usage/handoffText";
@@ -11,10 +12,12 @@ import { FileLinksProvider } from "../files/FileViewer";
 import { shownAnswers } from "../ticket/questionForms";
 
 /** The old chat, read-only, newest page first with "Show earlier messages" (GET /conversation?earlier=n). */
-export function EarlierChat({ slug, ticketId, earlier = 0, visit, title, summary, undone, author, tries, onClose }: {
+export function EarlierChat({ slug, ticketId, earlier = 0, visit, title, summary, undone, author, by, tries, onClose }: {
   slug: string; ticketId: string; earlier?: number;
   /** `ticketId` is the chat of a teammate's visit from the Chat page. */
-  visit?: boolean; title: string; summary?: string; undone?: boolean; author?: string | null; tries?: ReactNode[]; onClose: () => void;
+  visit?: boolean; title: string; summary?: string; undone?: boolean; 
+  /** Who wrote its replies, as shown, and the teammate's id. */
+  author?: string | null; by?: string | null; tries?: ReactNode[]; onClose: () => void;
 }) {
   const [entries, setEntries] = useState<SessionEntry[] | null>(null);
   const [start, setStart] = useState(0);
@@ -55,7 +58,7 @@ export function EarlierChat({ slug, ticketId, earlier = 0, visit, title, summary
               <button type="button" className="btn small earlier-more" disabled={busy} onClick={() => void load(start)}>Show earlier messages</button>
             )}
             {entries.length === 0 && <p className="muted">No messages.</p>}
-            {entries.map((e) => <EarlierEntry key={e.uuid} e={e} author={author} visit={visit} />)}
+            {entries.map((e) => <EarlierEntry key={e.uuid} e={e} author={author} by={by} visit={visit} />)}
             {tries}
           </div>
         )}
@@ -66,7 +69,7 @@ export function EarlierChat({ slug, ticketId, earlier = 0, visit, title, summary
   );
 }
 
-function EarlierEntry({ e, author, visit }: { e: SessionEntry; author?: string | null; visit?: boolean }) {
+function EarlierEntry({ e, author, by, visit }: { e: SessionEntry; author?: string | null; by?: string | null; visit?: boolean }) {
   const when = e.at ? <time className="muted small" dateTime={e.at} title={fullTime(e.at)}>{timeAgo(e.at)}</time> : null;
   if (e.kind === "tool" || e.kind === "agent" || e.kind === "workflow") return <div className="earlier-step muted">{e.text.split("\n")[0]}</div>;
   if (e.kind === "board") return <div className="earlier-note">{e.text.split("\n")[0]}</div>;
@@ -84,7 +87,7 @@ function EarlierEntry({ e, author, visit }: { e: SessionEntry; author?: string |
   if (!text) return null;
   return (
     <div className="earlier-msg">
-      <div className="earlier-who">{author ? `@${author}` : "Reply"} {when}</div>
+      <div className="earlier-who">{author ?? "Reply"}<DeletedMark who={by} /> {when}</div>
       <div className="earlier-bubble"><Markdown text={text} /></div>
     </div>
   );

@@ -44,7 +44,7 @@ export function TicketSheet({ title, desk, details, columns, current, moveOff, o
   teammate, model, modelUsed, doing, editing, face, tags, footer }: {
   /** The ticket's tag editor, under the teammate line. */
   tags?: ReactNode;
-  teammate: string;
+  teammate: ReactNode;
   /** The model button at the right of the teammate's name, and the "Last run used …" line under what it does now. */
   model?: ReactNode;
   modelUsed?: ReactNode;

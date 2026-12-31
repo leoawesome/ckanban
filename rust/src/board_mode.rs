@@ -1508,7 +1508,7 @@ impl BoardMode {
             let call = team::routes::Call { method: &method, parts: &parts, scope, by_ai, ticket, by, body: &body };
             let a = if of_mates { mates.answer(&call) } else { team::routes::answer(&t, &call) };
             if a.success && mutation && let Some(l) = &live {
-                let words = team_words(&method, &parts, &body);
+                let words = team_words(&method, &parts, &body, &a.value);
                 if !words.is_empty() {
                     tickets.log_change(Some(l), &words);
                 }
@@ -3100,7 +3100,7 @@ fn joined(h: &HeaderMap, name: &str) -> Option<String> {
 /// The ticket routes only the user changes whose caller is checked (`BoardMode::from_user`): the desk, its limit wait, the
 /// hand-off and a waiting message.
 /// What an AI's change of the team routes did, for its ticket's history.
-fn team_words(method: &str, parts: &[String], body: &[u8]) -> String {
+fn team_words(method: &str, parts: &[String], body: &[u8], answer: &Value) -> String {
     let b: Value = serde_json::from_slice(body).unwrap_or(Value::Null);
     let p = |i: usize| parts.get(i).map(String::as_str).unwrap_or("");
     let text = |k: &str| b.get(k).and_then(Value::as_str).unwrap_or("").trim().to_string();
@@ -3116,6 +3116,9 @@ fn team_words(method: &str, parts: &[String], body: &[u8]) -> String {
             let verb = if text("action") == "undo_instructions" { "Took back a change of" } else { "Changed" };
             format!("{verb} the instructions of the teammate {} ({})", text("name"), text("place"))
         }
+        ("teammates", _, "manage", _) if matches!(text("action").as_str(), "handover") => String::new(),
+        _ if answer["deleted"]["handle"].is_string() => format!("Deleted the teammate @{}", answer["deleted"]["handle"].as_str().unwrap_or("")),
+        _ if answer["restored"]["handle"].is_string() => format!("Took the deletion of the teammate @{} back", answer["restored"]["handle"].as_str().unwrap_or("")),
         ("teammates", _, "manage", _) => format!("Changed a teammate ({} {})", text("action"), text("name")),
         ("teammates", _, "default", _) => format!("Made @{} the default teammate", text("name")),
         ("teammates", _, "first", _) => "Set up the first teammate".into(),
