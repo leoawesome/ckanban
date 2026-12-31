@@ -10612,7 +10612,8 @@ button.tp-ln:focus-visible { outline-offset: -2px; }
 .chatp > .chatp-mates { position: relative; display: flex; flex-direction: column; overflow: visible; }
 .chatp-mates .chatp-head { padding: 0 var(--sp-4) 0 var(--sp-5); }
 .chatp-mates .chatp-head h2 { flex: 1; }
-.chatp-mates-list { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; padding: 0 0 var(--sp-3) var(--sp-3); }
+/* relative, as the tickets' list: the rows' words for screen readers then scroll with it. Else they stick out under the page, and something scrolled into view in the open ticket slides the whole page up. */
+.chatp-mates-list { position: relative; flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; padding: 0 0 var(--sp-3) var(--sp-3); }
 /* The page has no top bar on a computer. Its Inbox, plan use and ⋯ stand in a row under the teammates and open
    upwards: the column (.chatp-mates) is what their windows hang in. While it isn't on screen the icon column has them. */
 .chatp-foot { flex: none; display: flex; align-items: center; gap: var(--sp-1); min-height: 60px; padding: 0 var(--sp-3); border-top: 1px solid var(--border); }
@@ -10981,7 +10982,7 @@ button.tk-go:active { opacity: 0.75; }
 .chatp-side .chatp-head { padding: 0 var(--sp-5); }
 .chatp-side .chatp-head h2 { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .chatp-side .chatp-head h2 small { display: block; font-size: var(--fs-xs); font-weight: 400; color: var(--muted); }
-.chatp-scroll { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+.chatp-scroll { position: relative; flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
 .chatp-list { display: flex; flex-direction: column; gap: var(--sp-3); padding: 0 calc(var(--scroll-w) - var(--bar-room)) var(--sp-5) var(--sp-3); }
 /* One group of tickets: its name with a dot, and flat rows with a thin line between them. */
 .chatp-tile { flex: none; }

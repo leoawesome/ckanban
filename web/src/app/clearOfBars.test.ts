@@ -123,3 +123,7 @@ test("the room for the sharing bar stays inside the page, so the window never sc
   expect(rule(css, ".app").some(r => /margin-top: var\(--share-bar\)/.test(r))).toBe(true);
   expect(rule(css, "#root").some(r => /display: flow-root/.test(r))).toBe(true);
 });
+
+test("the Chat page's lists hold their hidden words, so nothing can slide the whole page up", () => {
+  for (const s of [".chatp-mates-list", ".chatp-scroll"]) expect(rule(css, s).some(r => /position: relative/.test(r) && /overflow-y: auto/.test(r))).toBe(true);
+});
