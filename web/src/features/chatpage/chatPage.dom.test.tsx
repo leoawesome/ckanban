@@ -98,8 +98,8 @@ test("the teammates: who is main, the last line, and what needs the user", async
   all = [ticket("Hours", "asks"), ticket("Menu", "working")];
   await open();
   const rows = () => [...document.querySelectorAll<HTMLElement>(".chatp-mate")];
-  await until(() => rows()[0]?.textContent!.includes("1 needs you"));
-  expect(rows()[0].textContent).toMatch(/Pip, Main teammate.*Opus 5.6.*, On it\.(?!.*CKANBAN).*1 needs you.*2/);
+  await until(() => rows()[0]?.textContent!.includes("Needs you"));
+  expect(rows()[0].textContent).toMatch(/^Pip, Main teammate, on Opus 5\.6.*, 2 new, Needs you · On it\.\d\d:\d\d$/);
   expect(rows()[1].textContent).toContain("Ready to check: Rose boxes");
   rows()[1].click();
   await until(() => document.querySelector(".chatp-chat")!.getAttribute("aria-label") === "Chat with Moss");
@@ -113,26 +113,47 @@ test("a teammate's line about a ticket that needed the user says how that ticket
     all = state ? [ticket("Other", "working"), ticket("Hours", state, more)] : [ticket("Other", "working")];
     await open();
     await until(() => document.querySelector(".chatp-row"));
-    const text = document.querySelector(".chatp-said")!.textContent;
+    const text = document.querySelector(".chatp-lead small")!.textContent;
     root.unmount(); document.body.innerHTML = "";
     root = createRoot(document.body.appendChild(document.createElement("div")));
     return text;
   };
-  expect(await tile("working")).toBe(", Working: Hours");
-  expect(await tile("check")).toBe(", Ready to check: Hours");
-  expect(await tile("asks")).toBe(", Needs you: Hours");
-  expect(await tile("waiting", { rests: { until: null, auto: true } })).toBe(", Paused: Hours");
+  expect(await tile("working")).toBe("2 working · Hours");
+  expect(await tile("check")).toBe("Working · Ready to check: Hours");
+  // Not "Needs you" twice.
+  expect(await tile("asks")).toBe("Needs you · Hours");
+  expect(await tile("waiting", { rests: { until: null, auto: true } })).toBe("Working · Paused: Hours");
   // The same state, or not in the list: as the board said it.
-  expect(await tile("stuck")).toBe(", Stuck: Hours");
-  expect(await tile(null)).toBe(", Stuck: Hours");
+  expect(await tile("stuck")).toBe("Needs you · Stuck: Hours");
+  expect(await tile(null)).toBe("Working · Stuck: Hours");
   chats = [mate(PIP, "Pip", last("ready", "Hours"))];
-  expect(await tile("working")).toBe(", Working: Hours");
-  expect(await tile("done")).toBe(", Done: Hours");
-  expect(await tile("check")).toBe(", Ready to check: Hours");
-  expect(await tile(null)).toBe(", Ready to check: Hours");
+  expect(await tile("working")).toBe("2 working · Hours");
+  expect(await tile("done")).toBe("Working · Done: Hours");
+  expect(await tile(null)).toBe("Working · Ready to check: Hours");
 });
 
-test("the model stands in the list and in the header; a quiet teammate says what it does, and nobody is taken off", async () => {
+test("the second line starts with what waits or runs: needing the user wins, and a teammate that writes still says so", async () => {
+  const last = { at, from: "teammate", text: "Two loaves left." };
+  chats = [mate(PIP, "Pip"), mate(MOSS, "Moss", { last })];
+  const line = async (states: string[], running = false) => {
+    chats[1] = { ...chats[1], running };
+    all = [...states.map((s, i) => ticket(`T${i}`, s, { by: MOSS, who: MOSS })), ticket("Other", "done")];
+    await open();
+    await until(() => document.querySelector(".chatp-row, .chatp-group"));
+    const small = others()[0].querySelector("small")!, text = [small.textContent, small.querySelector("i")?.className ?? null];
+    root.unmount(); document.body.innerHTML = "";
+    root = createRoot(document.body.appendChild(document.createElement("div")));
+    return text;
+  };
+  expect(await line([])).toEqual(["Two loaves left.", null]);
+  expect(await line(["working"])).toEqual(["Working · Two loaves left.", "working"]);
+  expect(await line(["working", "working"])).toEqual(["2 working · Two loaves left.", "working"]);
+  expect(await line(["asks", "working"])).toEqual(["Needs you · Two loaves left.", "needs"]);
+  expect(await line(["asks", "stuck"], true)).toEqual(["2 need you · Writing…", "needs"]);
+  expect(await line([], true)).toEqual(["Writing…", null]);
+});
+
+test("the model is heard in the list and stands in the header; a quiet teammate says what it does, and nobody is taken off", async () => {
   const codex = { ai: "codex", aiName: "Codex", model: null, effort: null, modelLabel: "Codex GPT-6.1 Sol" };
   chats.push(mate(MOSS, "Moss", { does: "Sorts customer mail", runsOn: codex }), mate("c".repeat(32), "Rosa"));
   await open();
@@ -146,18 +167,21 @@ test("the model stands in the list and in the header; a quiet teammate says what
   expect([...document.querySelectorAll("[role=menuitem]")].map((e) => e.textContent)).toEqual(["Start freshSame as /clear", "What Moss keeps in mind", "Open Moss in Team", "Make main"]);
 });
 
-test("a home board starts the line in the list and stands in the header, on a phone after the model; its changes are read", async () => {
+test("a home board is a heading in the list and stands in the header, on a phone after the model; its changes are read", async () => {
   chats = [mate(PIP, "Pip", { homeBoard: { slug: "shop", name: "Flower shop" } }), mate(MOSS, "Moss", { does: "Sorts customer mail", homeBoard: { slug: "bakery", name: "Bakery" }, last: { at, from: "teammate", text: "Two loaves left." } })];
   await open();
   const rows = () => [...document.querySelectorAll<HTMLElement>(".chatp-mate")];
-  expect(rows()[0].querySelector(".chatp-said")!.textContent).toBe(", Flower shop · No messages yet");
-  expect(rows()[1].querySelector("small")!.innerHTML).toBe("<em>Bakery</em> · Two loaves left.");
+  const headings = () => [...document.querySelectorAll(".chatp-others")].map((e) => e.textContent);
+  // The main one has none, also with a home board; pointing at a row names it.
+  expect([rows()[0].querySelector("small")!.textContent, headings()]).toEqual(["No messages yet", ["Bakery"]]);
+  expect(rows().map((e) => e.title)).toEqual(["Pip, your main teammate\nOpus 5.6 · at home on Flower shop\nNo messages yet", "Moss\nOpus 5.6 · at home on Bakery\nTwo loaves left."]);
+  expect(document.querySelector<HTMLElement>(".chatp-lead .chatp-main")!.title).toBe("Main teammate");
   expect(document.querySelector(".chatp-who small")!.textContent).toBe("Opus 5.6 · your main teammate, at home on Flower shop");
   rows()[1].click();
   await until(() => document.querySelector(".chatp-who small")!.textContent === "Opus 5.6 · at home on Bakery");
   chats = [chats[0], mate(MOSS, "Moss", { homeBoard: { slug: "bakery", name: "Bread shop" } })];
   await event({ type: "profile.updated", slug: "bakery" });
-  await until(() => rows()[1].textContent!.includes("Bread shop"));
+  await until(() => headings()[0] === "Bread shop");
   root.unmount(); document.body.innerHTML = "";
   root = createRoot(document.body.appendChild(document.createElement("div")));
   await open({ phone: true });
@@ -166,11 +190,10 @@ test("a home board starts the line in the list and stands in the header, on a ph
   expect(top.getAttribute("aria-label")).toBe("Teammates. Open: Pip, main teammate, Opus 5.6, at home on Flower shop");
 });
 
-test("a model nobody chose is named, with a title that says it is the default; a chosen one has none", async () => {
+test("a model nobody chose is named in the header, with a title that says it is the default", async () => {
   const runs = { ai: "claude", aiName: "Claude", model: "opus", effort: null, modelLabel: "Claude Opus 5.6", modelDefault: true };
   chats = [mate(PIP, "Pip", { runsOn: runs }), mate(MOSS, "Moss")];
   await open();
-  expect([...document.querySelectorAll<HTMLElement>(".chatp-model")].map((e) => [e.textContent, e.title])).toEqual([[", on Opus 5.6", "The default now"], [", on Opus 5.6", ""]]);
   expect(document.querySelector<HTMLElement>(".chatp-who small b")!.title).toBe("The default now");
 });
 
@@ -205,14 +228,22 @@ async function lift() {
   mouse("mousemove", document, 300, 400); await settled();
 }
 
-test("the main teammate stands in a tile, the others under a heading; alone it has none, and the open chat is marked on either", async () => {
+test("the main teammate stands first, the others under their home boards, without headings while nobody has one; the open chat is marked on either", async () => {
   await open();
   expect(leads()).toBe("Pip");
   expect(document.querySelector(".chatp-others")).toBeNull();
   expect(lead().querySelector("i")).toBeNull();
   chats = [...chats, mate(MOSS, "Moss")];
   await event({ type: "chatpage.updated", bot: null });
-  await until(() => document.querySelector(".chatp-others")?.textContent === "Others");
+  await until(() => others().length === 1);
+  expect(document.querySelector(".chatp-others")).toBeNull();
+  chats = [...chats, mate("c".repeat(32), "Rosa", { homeBoard: { slug: "bakery", name: "Bakery" } })];
+  await event({ type: "chatpage.updated", bot: null });
+  await until(() => document.querySelector(".chatp-others"));
+  expect([...document.querySelector(".chatp-mates-list")!.children].map((e) => e.querySelector("b")?.textContent ?? `# ${e.textContent}`)).toEqual(["Pip", "# Bakery", "Rosa", "# No home board", "Moss"]);
+  chats = chats.slice(0, 2);
+  await event({ type: "chatpage.updated", bot: null });
+  await until(() => others().length === 1);
   expect(lead().getAttribute("aria-current")).toBe("true");
   others()[0].click();
   await until(() => others()[0].getAttribute("aria-current") === "true");
@@ -287,7 +318,7 @@ test("another main teammate, picked in another window, doesn't take the open cha
 test("a board from before the models: names alone", async () => {
   chats = [mate(PIP, "Pip", { runsOn: undefined })];
   await open();
-  expect(document.querySelector(".chatp-model")).toBeNull();
+  expect(lead().textContent).toBe("Pip, Main teammate, No messages yet");
   expect(document.querySelector(".chatp-who small")!.textContent).toBe("your main teammate, on all boards");
 });
 
@@ -1250,7 +1281,7 @@ test("a reply that came while he was in another chat has a dot, never the open c
   await open();
   expect(dots()).toEqual(["Moss"]);
   const row = document.querySelectorAll<HTMLElement>(".chatp-mate")[1];
-  expect(row.textContent).toContain("Which one do you like?, new reply");
+  expect(row.textContent).toMatch(/^Moss, on Opus 5\.6, new reply, Which one do you like\?/);
   expect(row.classList.contains("unread")).toBe(true);
   expect(sent("/seen")).toEqual([]);
   row.click();
@@ -1447,7 +1478,7 @@ test("the main tile counts what needs the user as the list does, also what nobod
   const rows = () => [...document.querySelectorAll<HTMLElement>(".chatp-mate")];
   await until(() => rows()[0]?.textContent!.includes("need you"));
   expect(rows()[0].textContent).toContain("5 need you");
-  expect(rows()[1].textContent).toContain("1 needs you");
+  expect(rows()[1].textContent).toContain("Needs you");
 });
 
 test("the arrow to the newest message steps aside while a button of a ticket's row lies under it, and is back after", async () => {
@@ -1785,7 +1816,7 @@ test("a ticket another teammate works on: this chat says who asks, and its butto
   expect(row().textContent).not.toContain("Which cover?");
   // Counted with the one who asks.
   const mates = [...document.querySelectorAll(".chatp-mate")].map((m) => m.textContent!);
-  expect([mates[0].includes("needs you"), mates[1].includes("1 needs you")]).toEqual([false, true]);
+  expect([/needs? you/i.test(mates[0]), mates[1].includes("Needs you")]).toEqual([false, true]);
   const into: Element[] = [];
   Element.prototype.scrollIntoView = function () { into.push(this); };
   entries = [newsOf("n2", "Roses")];

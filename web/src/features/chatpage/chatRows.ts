@@ -1,7 +1,7 @@
 // The chat's rows from its entries: whose turn, the day marks, the board's news in a row together, and which row of a ticket is
 // its newest (only that one has buttons). No React here, so the tests need no page.
 import type { ChatAsked, ChatEntry, ChatFresh, ChatNews, ChatReminder, ChatReply, ChatSaid, PageChat, PageTicket } from "../../lib/api";
-import { plainPreview } from "../../lib/time";
+import { plainPreview, sentTime } from "../../lib/time";
 import { dividerLabel, layoutTurns, type TurnLayout } from "../chat/chatTurns";
 
 /** One ticket in a row: where it is, and its title as the entry had it. */
@@ -133,3 +133,31 @@ export const unknownTicket = (t: NamedTicket): PageTicket =>
 /** A kept line was taken out or replaced (the board's words, `keep_rule` in rust/board/src/chatpage/rules.rs): the reply
  *  says which, so none goes unseen. */
 export const ruleChanged = (saved: string) => /^No longer kept: | \(instead of: /m.test(saved);
+
+const midnight = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+
+/** When a teammate's last message came, for its row: "14:05" today, "Thu" in the six days before, then "28 Dec". The year
+ *  only once that day has come round again since: before that, "28 Dec" can mean one day only. */
+export function rowTime(at: string, now = new Date()): string {
+  const d = new Date(at), { text, title } = sentTime(at, now);
+  // Rounded: a day is 23 or 25 hours long when the clocks change.
+  const days = Math.round((midnight(now) - midnight(d)) / 86_400_000);
+  if (days >= 1 && days <= 6) return title.slice(0, 3);
+  const again = new Date(d.getFullYear() + 1, d.getMonth(), d.getDate()).getTime() <= midnight(now);
+  return text.split(",")[0].replace(/ \d{4}$/, (year) => again ? year : "");
+}
+
+/** The teammates under their home boards, in the list's order: the board of the first one stands first, those without one
+ *  last. A board is its slug, so two with the same name stay two. Nobody at home anywhere: one group without a name. */
+export function byBoard(chats: PageChat[]): { slug: string | null; name: string | null; chats: PageChat[] }[] {
+  const groups = new Map<string | null, { slug: string | null; name: string | null; chats: PageChat[] }>();
+  for (const c of chats) {
+    const slug = c.homeBoard?.slug ?? null;
+    if (!groups.has(slug)) groups.set(slug, { slug, name: c.homeBoard?.name ?? null, chats: [] });
+    groups.get(slug)!.chats.push(c);
+  }
+  const none = groups.get(null);
+  if (!none) return [...groups.values()];
+  groups.delete(null);
+  return [...groups.values(), groups.size ? { ...none, name: "No home board" } : none];
+}

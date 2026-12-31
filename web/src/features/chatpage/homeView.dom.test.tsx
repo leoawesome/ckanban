@@ -106,7 +106,7 @@ test("the line's words: one, one alone, and none", async () => {
 test("what the main teammate's own number counts is in its list, also when nobody handed it out; then the heading doesn't say it started it", async () => {
   all = [ticket(SHOP, "Orphan", "asks"), ticket(SHOP, "Vases", "asks", MOSS)];
   await open();
-  expect(get(".chatp-lead")!.textContent).toContain("1 needs you");
+  expect(get(".chatp-lead")!.textContent).toContain("Needs you");
   expect([titles(), heading(), line()!.textContent]).toEqual([["Orphan"], "Corner bakery", "1 more on other boards needs you"]);
   // It is nobody's for Moss, who isn't the main one, but it stands on its home board.
   await pick(MOSS);

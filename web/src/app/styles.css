@@ -10628,23 +10628,20 @@ div.phone-who > .ticket-title, .pw-status .question-link { min-height: var(--tap
 .chatp-mate-text { flex: 1; min-width: 0; }
 .chatp-mate-line { display: flex; align-items: center; gap: var(--sp-3); min-width: 0; font-size: var(--fs-xs); color: var(--muted); }
 .chatp-mate-line + .chatp-mate-line { margin-top: var(--sp-1); }
-.chatp-mate-line > :is(b, small, .chatp-model) { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chatp-mate-line > :is(b, small) { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .chatp-mate-line > b { color: var(--text); font-size: var(--fs-md); font-weight: 600; }
-.chatp-mate em { font-style: normal; font-weight: 600; color: var(--text); }
-/* A long name is cut before its model is. */
-.chatp-model { flex: 0 0 auto; max-width: 60%; }
-.chatp-mate-line > time { flex: none; margin-left: auto; }
-/* A column dragged narrow: the star stands for "Main", the model is cut before the name, the Inbox shows its icon and count. */
-:root[data-mates-slim] .chatp :is(.chatp-main-word, .chatp-foot .btn-word) { display: none; }
-:root[data-mates-slim] .chatp .chatp-mates-list .chatp-model { flex-shrink: 99; min-width: var(--sp-7); }
-:root[data-mates-slim] .chatp .chatp-mates-list .chatp-mate-line > b { flex-shrink: 0; max-width: 60%; }
+.chatp-mate-line > time { flex: none; }
+.chatp-mate-line > :is(.chatp-fresh, .chatp-newreply) { margin-left: auto; }
+/* A column dragged narrow: the Inbox shows its icon and count. */
+:root[data-mates-slim] .chatp .chatp-foot .btn-word { display: none; }
 :root[data-mates-slim] .chatp-foot { gap: 0; }
 :root[data-mates-slim] .chatp-foot .btn { padding-inline: var(--sp-3); }
 .chatp-mate-line > small { flex: 1; font-size: var(--fs-sm); }
 .chatp-main { flex: none; display: inline-flex; align-items: center; gap: var(--sp-2); color: var(--muted); font-size: var(--fs-xs); font-weight: 600; white-space: nowrap; }
 .chatp-open small > .chatp-main { vertical-align: -2px; }
+.chatp-mate .chatp-main > .icon { fill: currentColor; }
 .chatp-mate.chatp-lead { position: relative; }
-.chatp-others { flex: none; margin: 0; padding: var(--sp-4) var(--sp-3) var(--sp-2); font-size: var(--fs-xs); font-weight: 600; color: var(--muted); }
+.chatp-others { flex: none; margin: 0; padding: var(--sp-4) var(--sp-3) var(--sp-2); font-size: var(--fs-xs); font-weight: 600; color: var(--muted); overflow-wrap: anywhere; }
 /* A teammate dragged onto the main one's row becomes the main one. That row stays in view while the list scrolls. */
 .chatp-mates-list.dragging > .chatp-lead { position: sticky; top: 0; z-index: var(--z-raised); background: var(--surface); }
 .chatp-drop { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; gap: var(--sp-3); padding: 0 var(--sp-4); border: 2px dashed var(--border-strong); border-radius: inherit; background: var(--surface); color: var(--text); font-size: var(--fs-md); font-weight: 600; }
@@ -11096,6 +11093,7 @@ button.tk-go:active { opacity: 0.75; }
 @media (max-width: 720px) {
   .chatp-sheet .chatp-list { padding-top: 0; }
   .chatp-sheet .chatp-mate { min-height: 56px; }
+  .chatp-sheet .chatp-mates-list { padding-inline: var(--sp-3); }
   .chatp-alone > .tk-answer { padding: 0 var(--sp-3); }
 }
 @media (prefers-reduced-motion: reduce) { .chatp-row { transition: none; } }

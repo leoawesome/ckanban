@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
-import type { ChatEntry, ChatNews, PageTicket } from "../../lib/api";
+import type { ChatEntry, ChatNews, PageChat, PageTicket } from "../../lib/api";
 import { dividerLabel } from "../chat/chatTurns";
-import { chatRows, firstNews, foldable, newestRows, newReply, oneLine, sinceFresh, ticketPlaces, splitReplies, withoutIds } from "./chatRows";
+import { byBoard, chatRows, firstNews, foldable, newestRows, newReply, oneLine, rowTime, sinceFresh, ticketPlaces, splitReplies, withoutIds } from "./chatRows";
 
 const NOW = Date.parse("2026-12-26T15:00:00Z");
 const at = (min: number) => new Date(NOW - min * 60_000).toISOString();
@@ -141,4 +141,26 @@ test("what the user has to answer is never folded", () => {
   const t = (more: object) => ({ state: "done", ...more }) as PageTicket;
   expect([{ state: "asks" }, { state: "stuck" }, { state: "working", answer: { id: "q" } }].map((x) => foldable(t(x)))).toEqual([false, false, false]);
   expect([{}, { state: "check" }, { state: "working" }].map((x) => foldable(t(x)))).toEqual([true, true, true]);
+});
+
+test("a row's time: the clock today, the weekday for six days, then the date, with the year once that day came round again", () => {
+  const now = new Date(2027, 0, 5, 9, 0);
+  const time = (...d: [number, number, number, number?, number?]) => rowTime(new Date(...d).toISOString(), now);
+  expect([time(2027, 0, 5, 0, 5), time(2027, 0, 4, 23, 59), time(2026, 11, 30, 0, 1)]).toEqual(["00:05", "Mon", "Wed"]);
+  // Over New Year, the seventh day and later: no year, since only one 28 Dec can be meant.
+  expect([time(2026, 11, 29, 23, 59), time(2026, 11, 28), time(2026, 0, 6)]).toEqual(["29 Dec", "28 Dec", "6 Jan"]);
+  expect([time(2026, 0, 5, 23, 0), time(2025, 11, 28), rowTime("nonsense", now)]).toEqual(["5 Jan 2026", "28 Dec 2025", ""]);
+  // Later in the same year.
+  expect(rowTime(new Date(2027, 2, 9).toISOString(), new Date(2027, 10, 9))).toBe("9 Mar");
+  expect(rowTime(new Date(2028, 1, 29).toISOString(), new Date(2029, 1, 28))).toBe("29 Feb");
+});
+
+test("teammates stand under their home boards in the list's order, those without one last; the board tells groups apart", () => {
+  const c = (label: string, slug?: string, name = slug) => ({ label, homeBoard: slug ? { slug, name } : null }) as PageChat;
+  const groups = (l: PageChat[]) => byBoard(l).map((g) => [g.name, g.chats.map((x) => x.label).join(" ")]);
+  expect(groups([c("Rosa"), c("Wren", "shop", "Flower shop"), c("Moss", "east", "Bakery"), c("Otto"), c("Olive", "shop", "Flower shop"), c("Ivy", "west", "Bakery")]))
+    .toEqual([["Flower shop", "Wren Olive"], ["Bakery", "Moss"], ["Bakery", "Ivy"], ["No home board", "Rosa Otto"]]);
+  expect(groups([c("Rosa"), c("Otto")])).toEqual([[null, "Rosa Otto"]]);
+  expect(groups([c("Wren", "shop")])).toEqual([["shop", "Wren"]]);
+  expect(groups([])).toEqual([]);
 });

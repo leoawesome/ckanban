@@ -86,7 +86,7 @@ async function open(phone = false) {
 
 test("questions stand before the tickets, say whose chat they are in, and count; a tapped choice goes to that question", async () => {
   await open();
-  expect([titles(), needs(), mates()]).toEqual([["Reply to Nora", "Ribbon", "Hours"], 3, ["2 need you", "1 needs you"]]);
+  expect([titles(), needs(), mates()]).toEqual([["Reply to Nora", "Ribbon", "Hours"], 3, ["2 need you", "Needs you"]]);
   expect(get(".chatp-meta")!.textContent).toBe("Question in Pip's chat");
   // On the page once: the chat's own suggestion steps aside while the row is open.
   await until(() => chips() === 1);
@@ -99,7 +99,7 @@ test("questions stand before the tickets, say whose chat they are in, and count;
   yes.click(); yes.click();
   await until(() => titles().length === 2);
   expect(calls).toEqual([{ path: "questions/q_tarts/answer", body: { text: "Yes, send it", typed: false, rev: 1, requestId: expect.any(String) } }]);
-  expect([needs(), mates()]).toEqual([2, ["1 needs you", "1 needs you"]]);
+  expect([needs(), mates()]).toEqual([2, ["Needs you", "Needs you"]]);
 });
 
 test("a later reply that offers the choices again: they step aside too, its other answers stay", async () => {
@@ -150,7 +150,7 @@ test("snooze, unsnooze and dismiss with Undo; when the board refuses, the row is
   get('[data-ticket="question:q_tarts"]')!.focus();
   await press("s");
   await until(() => titles()[0] === "Ribbon" && calls.length === 1);
-  expect([needs(), mates(), calls[0]]).toEqual([2, ["1 needs you", "1 needs you"], { path: "questions/q_tarts/snooze", body: {} }]);
+  expect([needs(), mates(), calls[0]]).toEqual([2, ["Needs you", "Needs you"], { path: "questions/q_tarts/snooze", body: {} }]);
   await until(() => button("Snoozed 1"));
   await click("Snoozed 1");
   await new Promise((r) => setTimeout(r, 500));
