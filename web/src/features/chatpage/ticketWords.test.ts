@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import type { PageTicket } from "../../lib/api";
-import { askWords, checkWords, countGroups, groupOf, needsText, openWho, rowWho } from "./ticketWords";
+import { askWords, checkWords, countGroups, groupOf, needsText, openWho, rowWho, worksOn } from "./ticketWords";
 
 const t = (state: PageTicket["state"], by: string | null = null) => ({ state, by }) as PageTicket;
 
@@ -31,6 +31,15 @@ test("the main teammate also counts what needs the user and nobody in the list h
 test("a question counts with the teammate in whose chat it stands, not with the one who handed the ticket out", () => {
   const all = [{ ...t("asks", "a"), asksIn: "b" }, { ...t("asks"), asksIn: "b" }, { ...t("asks", "b"), asksIn: "a" }, t("stuck", "a")];
   expect([countGroups(all, "a", new Set(["a", "b"])).needs, countGroups(all, "b").needs, countGroups(all).needs]).toEqual([2, 2, 4]);
+});
+
+test("a teammate works on the tickets at its desk that run now, whoever handed them out and on whatever board", () => {
+  const on = (state: PageTicket["state"], who: string | null, more: object = {}) => ({ ...t(state, "a"), who, ...more });
+  const mine = [on("working", "b"), on("working", "b", { board: "bakery", by: null })];
+  const rests = { until: null, auto: true };
+  const all = [...mine, on("working", "a"), on("working", null), on("asks", "b"), on("check", "b"), on("snoozed", "b"), on("done", "b"), on("waiting", "b"), on("waiting", "b", { rests })];
+  expect(worksOn(all, "b")).toEqual(mine);
+  expect(worksOn(all, "c")).toEqual([]);
 });
 
 test("a rest whose time has passed names no time any more", () => {

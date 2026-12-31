@@ -59,6 +59,9 @@ export function countGroups(tickets: PageTicket[], by?: string, mates?: Readonly
   return n;
 }
 
+/** The tickets this teammate works on right now, on every board: it sits at their desk, whoever handed them out. */
+export const worksOn = (tickets: PageTicket[], bot: string): PageTicket[] => tickets.filter((t) => t.state === "working" && t.who === bot);
+
 /** The page's teammates, for the names and models beside a ticket. */
 export type Mate = Pick<PageChat, "bot" | "label" | "main"> & { handle?: string; runsOn?: PageChat["runsOn"] | null };
 export const MatesContext = createContext<readonly Mate[]>([]);

@@ -94,13 +94,15 @@ const sent = (end: string) => calls.filter((c) => c.path.endsWith(end) && c.how 
 const sentIds = () => calls.filter((c) => c.path.endsWith("/messages") && c.how !== "GET").map((c) => c.body.requestId);
 
 test("the teammates: who is main, the last line, and what needs the user", async () => {
-  chats = [mate(PIP, "Pip", { last: { at, from: "teammate", text: 'On it.\nCKANBAN_RESULT: {"status":"done"}' }, fresh: 2 }), mate(MOSS, "Moss", { last: { at, from: "board", what: "ready", text: "Rose boxes" } })];
-  all = [ticket("Hours", "asks"), ticket("Menu", "working")];
+  chats = [mate(PIP, "Pip", { last: { at, from: "teammate", text: 'On it.\nCKANBAN_RESULT: {"status":"done"}' }, fresh: 2 }), mate(MOSS, "Moss", { last: { at, from: "board", what: "ready", text: "Rose boxes", board: "shop", ticketId: "Roses" } })];
+  all = [ticket("Hours", "asks"), ticket("Menu", "working"), ticket("Roses", "check")];
   await open();
   const rows = () => [...document.querySelectorAll<HTMLElement>(".chatp-mate")];
   await until(() => rows()[0]?.textContent!.includes("Needs you"));
   expect(rows()[0].textContent).toMatch(/^Pip, Main teammate, on Opus 5\.6.*, 2 new, Needs you · On it\.\d\d:\d\d$/);
-  expect(rows()[1].textContent).toContain("Ready to check: Rose boxes");
+  // Heard although the line says Needs you.
+  expect(rows()[0].textContent).toContain(", working on 1 ticket");
+  expect(rows()[1].textContent).toContain("Ready to check · Rose boxes");
   rows()[1].click();
   await until(() => document.querySelector(".chatp-chat")!.getAttribute("aria-label") === "Chat with Moss");
   expect(place.bot).toBe(MOSS);
@@ -109,27 +111,36 @@ test("the teammates: who is main, the last line, and what needs the user", async
 test("a teammate's line about a ticket that needed the user says how that ticket is now", async () => {
   const last = (what: string, ticketId: string) => ({ last: { at, from: "board", what, text: ticketId, board: "shop", ticketId } });
   chats = [mate(PIP, "Pip", last("stuck", "Hours"))];
+  let busy = true;
   const tile = async (state: string | null, more: object = {}) => {
-    all = state ? [ticket("Other", "working"), ticket("Hours", state, more)] : [ticket("Other", "working")];
+    all = [ticket("Other", busy ? "working" : "done"), ...(state ? [ticket("Hours", state, more)] : [])];
     await open();
-    await until(() => document.querySelector(".chatp-row"));
+    await until(() => document.querySelector(".chatp-group"));
     const text = document.querySelector(".chatp-lead small")!.textContent;
     root.unmount(); document.body.innerHTML = "";
     root = createRoot(document.body.appendChild(document.createElement("div")));
     return text;
   };
+  // One status only: what runs or needs the user goes before how this ticket is.
   expect(await tile("working")).toBe("2 working · Hours");
-  expect(await tile("check")).toBe("Working · Ready to check: Hours");
-  // Not "Needs you" twice.
+  expect(await tile("check")).toBe("Working · Hours");
   expect(await tile("asks")).toBe("Needs you · Hours");
-  expect(await tile("waiting", { rests: { until: null, auto: true } })).toBe("Working · Paused: Hours");
-  // The same state, or not in the list: as the board said it.
-  expect(await tile("stuck")).toBe("Needs you · Stuck: Hours");
-  expect(await tile(null)).toBe("Working · Stuck: Hours");
-  chats = [mate(PIP, "Pip", last("ready", "Hours"))];
-  expect(await tile("working")).toBe("2 working · Hours");
-  expect(await tile("done")).toBe("Working · Done: Hours");
-  expect(await tile(null)).toBe("Working · Ready to check: Hours");
+  expect(await tile("stuck")).toBe("Needs you · Hours");
+  // Nothing else runs: the ticket's own status, in the same form.
+  busy = false;
+  expect(await tile("check")).toBe("Ready to check · Hours");
+  expect(await tile("done")).toBe("Done · Hours");
+  expect(await tile("snoozed")).toBe("Snoozed · Hours");
+  expect(await tile("waiting", { rests: { until: null, auto: true } })).toBe("Paused · Hours");
+  // Another teammate works on it, or its question stands in another's chat: the word is in that one's row.
+  expect(await tile("working", { who: MOSS })).toBe("Hours");
+  chats.push(mate(MOSS, "Moss"));
+  expect(await tile("asks", { asksIn: MOSS })).toBe("Hours");
+  // Not in the list any more: it doesn't need the user, whatever the board said then. Done stays true.
+  expect(await tile(null)).toBe("Hours");
+  chats = [mate(PIP, "Pip", last("done", "Hours"))];
+  expect(await tile(null)).toBe("Done · Hours");
+  expect(await tile("working")).toBe("Working · Hours");
 });
 
 test("the second line starts with what waits or runs: needing the user wins, and a teammate that writes still says so", async () => {
@@ -150,7 +161,39 @@ test("the second line starts with what waits or runs: needing the user wins, and
   expect(await line(["working", "working"])).toEqual(["2 working · Two loaves left.", "working"]);
   expect(await line(["asks", "working"])).toEqual(["Needs you · Two loaves left.", "needs"]);
   expect(await line(["asks", "stuck"], true)).toEqual(["2 need you · Writing…", "needs"]);
+  expect(await line(["working"], true)).toEqual(["Working · Writing…", "working"]);
   expect(await line([], true)).toEqual(["Writing…", null]);
+});
+
+test("who works on a ticket has the dot and the word, not who handed it out; both go when its last ticket ends", async () => {
+  const last = { at, from: "teammate", text: "Two loaves left." };
+  chats = [mate(PIP, "Pip", { last }), mate(MOSS, "Moss", { last })];
+  const rows = () => [lead(), others()[0]].map((r) => [!!r.querySelector(".chatp-mate-face > .chatp-works"), r.querySelector("small")!.textContent]);
+  const now = async (tickets: any[], want: [boolean, string][]) => { all = tickets; await event({ type: "ticket.updated" }); await until(() => JSON.stringify(rows()) === JSON.stringify(want), 5000); };
+  const moss = (id: string, state = "working", more: object = {}) => ticket(id, state, { who: MOSS, ...more });
+  all = [moss("Hours")];
+  await open();
+  await until(() => rows()[1][0]);
+  // Pip handed it out and says nothing.
+  expect(rows()).toEqual([[false, "Two loaves left."], [true, "Working · Two loaves left."]]);
+  expect(others()[0].title).toBe("Moss\nOpus 5.6\nTwo loaves left.\nWorking on 1 ticket:\nHours");
+  await now([moss("Hours"), moss("Menu", "working", { board: "bakery" }), moss("Sign", "waiting"), moss("Cart", "snoozed"), moss("Oven", "waiting", { rests: { until: null, auto: true } })], [[false, "Two loaves left."], [true, "2 working · Two loaves left."]]);
+  // Heard once: the word on the line is for the eyes only, and the row's description doesn't count them again.
+  expect(others()[0].textContent!.match(/working on 2 tickets/g)).toHaveLength(1);
+  expect(others()[0].querySelector("small > [aria-hidden]")!.textContent).toBe("2 working · ");
+  expect(others()[0].getAttribute("aria-description")).toBe("Moss\nOpus 5.6\nTwo loaves left.\nHours\nMenu");
+  // A question of its own ticket stands in front; the dot stays.
+  await now([moss("Hours"), moss("Menu", "asks", { asksIn: MOSS })], [[false, "Two loaves left."], [true, "Needs you · Two loaves left."]]);
+  await now([moss("Hours", "done")], [[false, "Two loaves left."], [false, "Two loaves left."]]);
+  expect(others()[0].title).toBe("Moss\nOpus 5.6\nTwo loaves left.");
+  expect(others()[0].hasAttribute("aria-description")).toBe(false);
+}, 20_000);
+
+test("pointing at a teammate with many tickets names the first few and how many more", async () => {
+  all = Array.from({ length: 8 }, (_, i) => ticket(`T${i}`, "working"));
+  await open();
+  await until(() => lead().querySelector(".chatp-works"));
+  expect(lead().title).toEndWith("\nWorking on 8 tickets:\nT0\nT1\nT2\nT3\nT4\nand 3 more");
 });
 
 test("the model is heard in the list and stands in the header; a quiet teammate says what it does, and nobody is taken off", async () => {

@@ -12,37 +12,45 @@ import { byBoard, newReply, oneLine, rowTime } from "./chatRows";
 import { makeMain } from "./makeMain";
 import { defaultTitle, modelWords } from "./modelWords";
 import { MateFace } from "./TicketRows";
-import { countGroups, needsText, pausedItself, STATE_WORDS } from "./ticketWords";
+import { countGroups, needsText, pausedItself, STATE_WORDS, worksOn } from "./ticketWords";
 import type { ChatPageData } from "./useChatPage";
 import { asking, useQuestionList } from "./useQuestions";
 import { useSteady } from "./useSteady";
 
-/** The last thing said, in one line; nothing yet: what the teammate does. The board's own line names its ticket, so it says what happened with it.
- *  When that ticket needed the user or was ready to check, and is another way by now (`tickets`: the page's list), it says how it is now. */
-export function lastText({ last, does }: PageChat, tickets: PageTicket[] | null): string {
-  if (!last) return does || "No messages yet";
-  if (last.from === "you") return `You: ${plainPreview(last.text)}`;
-  if (last.from === "teammate") return oneLine(last.text);
-  const t = last.text;
-  if (last.what === "asks" || last.what === "stuck" || last.what === "ready") {
-    const now = tickets?.find((x) => x.board === last.board && x.id === last.ticketId);
-    if (now) return `${pausedItself(now) ? "Paused" : STATE_WORDS[now.state]}: ${t}`;
+/** What stands in bold before a row's last message, in its own colour. */
+interface RowStatus { kind: "needs" | "check" | "working" | "done" | "rest"; words: string }
+
+const DONE: RowStatus = { kind: "done", words: STATE_WORDS.done };
+
+/** How a ticket is now, in a row whose last line is about it. Not what `leadWords` counts: a ticket that needs the user or runs
+ *  counts with one teammate, and only that one's row says so. */
+function ticketStatus(t: PageTicket): RowStatus | null {
+  if (pausedItself(t)) return { kind: "rest", words: "Paused" };
+  switch (t.state) {
+    case "check": return { kind: "check", words: STATE_WORDS.check };
+    case "done": return DONE;
+    case "snoozed": case "waiting": return { kind: "rest", words: STATE_WORDS[t.state] };
+    default: return null;
   }
-  switch (last.what) {
-    case "asks": return `Needs you: ${t}`;
-    case "ready": return `Ready to check: ${t}`;
-    case "stuck": return `Stuck: ${t}`;
-    case "done": return `Done: ${t}`;
-    case "reminder": return `Reminder: ${t}`;
-    default: return t;
-  }
+}
+
+/** The last thing said, in one line; nothing yet: what the teammate does. The board's own line names its ticket, with how that
+ *  is now (`tickets`: the page's list). One missing there needs nobody any more, whatever the board said then. */
+export function lastLine({ last, does }: PageChat, tickets: PageTicket[] | null): { text: string; status: RowStatus | null } {
+  const plain = (text: string) => ({ text, status: null });
+  if (!last) return plain(does || "No messages yet");
+  if (last.from === "you") return plain(`You: ${plainPreview(last.text)}`);
+  if (last.from === "teammate") return plain(oneLine(last.text));
+  if (last.what === "reminder") return { text: last.text, status: { kind: "rest", words: "Reminder" } };
+  const now = tickets?.find((x) => x.board === last.board && x.id === last.ticketId);
+  return { text: last.text, status: now ? ticketStatus(now) : last.what === "done" ? DONE : null };
 }
 
 interface Mates {
   page: ChatPageData;
   /** The chat showing. */
   chat: PageChat | null;
-  /** For "1 needs you" and "2 working", the tickets this chat handed out (`by`; the main one's also those nobody here did), and for how the last line's ticket is now. */
+  /** For "1 needs you", the tickets this chat handed out (`countsFor`), for the dot and "2 working", those the teammate itself is on (`worksOn`), and for how the last line's ticket is now. */
   tickets: PageTicket[] | null;
   onPick: (bot: string) => void;
 }
@@ -65,53 +73,61 @@ export function othersNews(chats: PageChat[], open: PageChat | null) {
   return replied.length ? { mark: <span className="chatp-newreply" />, words: `. New reply from ${names(replied)}` } : { mark: null, words: "" };
 }
 
-/** What stands in front of the last message: "Needs you", "2 need you", "Working", "2 working". Needing the user wins. */
-function leadWords(needs: number, working: number) {
-  if (needs) return { kind: "needs", words: needs === 1 ? "Needs you" : needsText(needs) };
-  return working ? { kind: "working", words: working === 1 ? "Working" : `${working} working` } : null;
+/** "Needs you", "2 need you", "Working", "2 working". Needing the user wins, and both win over the last line's own status. */
+function leadWords(needs: number, working: number): RowStatus | null {
+  if (needs) return { kind: "needs", words: needs === 1 ? STATE_WORDS.asks : needsText(needs) };
+  return working ? { kind: "working", words: working === 1 ? STATE_WORDS.working : `${working} working` } : null;
 }
 
-/** The last message after those words, which don't come twice: "Needs you · Hours", not "Needs you · Needs you: Hours". */
-const afterLead = (kind: string, text: string) => {
-  const same = kind === "needs" ? "Needs you: " : "Working: ";
-  return text.startsWith(same) ? text.slice(same.length) : text;
-};
+const onTickets = (n: number) => `on ${n} ${n === 1 ? "ticket" : "tickets"}`;
 
 interface MateProps { c: PageChat; tickets: PageTicket[] | null; open: boolean; /** Everybody in the list, for the main one's count. */ mates?: ReadonlySet<string> }
 
-/** The name with its count or dot, then what waits or runs, the last message and its time. Which model it runs on and
+/** The face, with a blue dot while it works on a ticket. The name with its count or dot, then what waits or runs, the last message and its time. Which model it runs on and
  *  where it is at home show on pointing at the row (`rowTip`) and over the open chat. */
 function RowInside({ c, tickets, open, mates }: MateProps) {
   const questions = useQuestionList().list;
   const n = tickets ? countGroups(tickets, c.bot, mates) : null;
-  const lead = leadWords((n?.needs ?? 0) + asking(questions, c.bot).length, n?.working ?? 0);
-  const said = c.running ? "Writing…" : lastText(c, tickets);
+  const works = tickets ? worksOn(tickets, c.bot).length : 0;
+  const said = c.running ? { text: "Writing…", status: null } : lastLine(c, tickets);
+  const status = leadWords((n?.needs ?? 0) + asking(questions, c.bot).length, works) ?? said.status;
   const model = modelWords(c.runsOn), replied = unread(c, open);
   return <>
-    <span className="chatp-mate-face"><MateFace who={c.bot} size={40} /></span>
+    <span className="chatp-mate-face"><MateFace who={c.bot} size={40} />{works > 0 && <span className="chatp-works" />}</span>
     <span className="chatp-mate-text">
       <span className="chatp-mate-line">
         <b>{c.label}</b>
         {c.main && <span className="chatp-main" title="Main teammate"><StarIcon size={12} aria-hidden /><span className="sr-only">, Main teammate</span></span>}
         {model && <span className="sr-only">, on {model}</span>}
+        {works > 0 && <span className="sr-only">, working {onTickets(works)}</span>}
         {c.fresh > 0 && <><span className="chatp-fresh" aria-hidden>{count(c.fresh)}</span><span className="sr-only">, {c.fresh} new</span></>}
         {replied && <><span className="chatp-newreply" aria-hidden /><span className="sr-only">, new reply</span></>}
       </span>
       <span className="chatp-mate-line">
         <span className="sr-only">, </span>
-        <small>{lead ? <><i className={lead.kind}>{lead.words}</i> · {afterLead(lead.kind, said)}</> : said}</small>
+        <small>{status && <span aria-hidden={status.kind === "working" || undefined}><i className={status.kind}>{status.words}</i> · </span>}{said.text}</small>
         {c.last && <time dateTime={c.last.at} title={fullTime(c.last.at)}>{rowTime(c.last.at)}</time>}
       </span>
     </span>
   </>;
 }
 
-/** On pointing at a row: its name in full, what it runs on and its home board, and the last message. */
-const rowTip = (c: PageChat, tickets: PageTicket[] | null) => [
-  c.main ? `${c.label}, your main teammate` : c.label,
-  [modelWords(c.runsOn), c.homeBoard && `at home on ${c.homeBoard.name}`].filter(Boolean).join(" · "),
-  c.running ? "Writing…" : lastText(c, tickets),
-].filter(Boolean).join("\n");
+/** So many titles fit on pointing at a row. */
+const TIP_TICKETS = 5;
+
+/** On pointing at a row: its name in full, what it runs on and its home board, the last message, and the tickets it works on.
+ *  A screen reader has heard how many in the row itself, so its description only names them. */
+function rowTip(c: PageChat, tickets: PageTicket[] | null) {
+  const works = worksOn(tickets ?? [], c.bot), more = works.length - TIP_TICKETS;
+  const about = [
+    c.main ? `${c.label}, your main teammate` : c.label,
+    [modelWords(c.runsOn), c.homeBoard && `at home on ${c.homeBoard.name}`].filter(Boolean).join(" · "),
+    c.running ? "Writing…" : lastLine(c, tickets).text,
+  ].filter(Boolean);
+  if (!works.length) return { title: about.join("\n") };
+  const names = [...works.slice(0, TIP_TICKETS).map((t) => t.title ?? t.id), ...(more > 0 ? [`and ${more} more`] : [])];
+  return { title: [...about, `Working ${onTickets(works.length)}:`, ...names].join("\n"), "aria-description": [...about, ...names].join("\n") };
+}
 
 const rowClass = (c: PageChat, open: boolean) => `chatp-mate${!c.last && !c.running ? " quiet" : ""}${unread(c, open) ? " unread" : ""}`;
 
@@ -120,7 +136,7 @@ function MateRow({ c, tickets, open, onPick }: MateProps & { onPick: (bot: strin
   // Without its attributes: for the keyboard and for touch there is "Make main" in the chat's menu.
   const { setNodeRef, listeners, isDragging } = useDraggable({ id: c.bot });
   return (
-    <button ref={setNodeRef} type="button" className={`${rowClass(c, open)}${isDragging ? " lifted" : ""}`} aria-current={open ? "true" : undefined} title={rowTip(c, tickets)} onClick={() => onPick(c.bot)} {...listeners}>
+    <button ref={setNodeRef} type="button" className={`${rowClass(c, open)}${isDragging ? " lifted" : ""}`} aria-current={open ? "true" : undefined} {...rowTip(c, tickets)} onClick={() => onPick(c.bot)} {...listeners}>
       <RowInside c={c} tickets={tickets} open={open} />
     </button>
   );
@@ -130,7 +146,7 @@ function MateRow({ c, tickets, open, onPick }: MateProps & { onPick: (bot: strin
 function MainTile({ c, tickets, mates, open, onPick, dragged }: MateProps & { onPick: (bot: string) => void; dragged: PageChat | null }) {
   const { setNodeRef, isOver } = useDroppable({ id: "main" });
   return (
-    <button ref={setNodeRef} type="button" className={`chatp-mate chatp-lead${unread(c, open) ? " unread" : ""}`} aria-current={open ? "true" : undefined} title={rowTip(c, tickets)} onClick={() => onPick(c.bot)}>
+    <button ref={setNodeRef} type="button" className={`chatp-mate chatp-lead${unread(c, open) ? " unread" : ""}`} aria-current={open ? "true" : undefined} {...rowTip(c, tickets)} onClick={() => onPick(c.bot)}>
       <RowInside c={c} tickets={tickets} open={open} mates={mates} />
       {dragged && <span className={`chatp-drop${isOver ? " over" : ""}`} aria-hidden><StarIcon size={16} /><span>Make {dragged.label} main</span></span>}
     </button>
