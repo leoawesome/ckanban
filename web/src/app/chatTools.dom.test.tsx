@@ -1,4 +1,4 @@
-// The Chat page on a computer has no top bar: its Inbox, plan use and ⋯ stand at the bottom left, a panel left open on the
+// The Chat page on a computer has no top bar: its Inbox, plan use and ⋯ stand under the teammates, or in the icon column while those aren't on screen; a panel left open on the
 // board waits out of sight, and the keys of what isn't there do nothing.
 import { GlobalRegistrator } from "@happy-dom/global-registrator";
 import { afterAll, afterEach, beforeEach, expect, mock, test } from "bun:test";
@@ -59,7 +59,7 @@ const start = async (there: string, width = 1440, hash = "#/~chat") => {
 test("a wide window: no bar, and Inbox, plan use and ⋯ in a row under the teammates", async () => {
   await start(".chatp-mates .chatp-foot");
   expect(get(".topbar")).toBeNull();
-  expect(get(".chatp-corner")).toBeNull();
+  expect(get(".rail-inbox, .rail-browser, .rail-more")).toBeNull();
   const row = get(".chatp-foot")!;
   expect(row.querySelector("button")!.textContent).toStartWith("Inbox");
   get(".chatp-foot .more-btn")!.click();
@@ -76,23 +76,26 @@ test("a wide window: no bar, and Inbox, plan use and ⋯ in a row under the team
   expect(get(".topbar")).not.toBeNull();
 });
 
-test("a narrow window: Inbox and ⋯ in the corner beside both sides, plan use first in the menu", async () => {
-  await start(".chatp.narrow .chatp-corner", 1100);
-  expect([get(".topbar"), get(".chatp-foot"), get(".chatp-corner .usage-pill")]).toEqual([null, null, null]);
+test("a narrow window: Inbox, Browser and ⋯ in the icon column, plan use first in the menu; under the teammates once they show", async () => {
+  await start(".rail .more-btn", 1100);
+  expect([get(".topbar"), get(".chatp-foot"), get(".rail .usage-pill")]).toEqual([null, null, null]);
+  expect([...document.querySelectorAll(".rail button")].map((b) => b.getAttribute("aria-label")!.split(",")[0]).slice(-4)).toEqual(["Inbox", "Browser", "More", "Board settings"]);
+  get(".rail .more-btn")!.click();
+  await wait(() => get(".rail [role=menu]"));
+  expect(names(".rail")).toEqual(["Plan usage", ...TODAY]);
+  get(".rail [role=menuitem]")!.click();
+  await wait(() => get(".rail .usage-pop"));
+  expect(document.activeElement).toBe(get(".rail .more-btn"));
+  press("Escape");
+  await wait(() => !get(".usage-pop"));
   get(".chatp-other")!.click();
-  await wait(() => get(".chatp.side-mates"));
-  expect([!!get(".chatp-corner .topbar-btn"), get(".chatp-foot")]).toEqual([true, null]);
-  get(".chatp-corner .more-btn")!.click();
-  await wait(() => get(".chatp-corner [role=menu]"));
-  expect(names(".chatp-corner")).toEqual(["Plan usage", ...TODAY]);
-  get(".chatp-corner [role=menuitem]")!.click();
-  await wait(() => get(".chatp-corner .usage-pop"));
-  expect(document.activeElement).toBe(get(".chatp-corner .more-btn"));
+  await wait(() => get(".chatp.side-mates .chatp-foot"));
+  expect(get(".rail-inbox, .rail-browser, .rail-more")).toBeNull();
 });
 
-for (const [width, there] of [[1440, ".chatp-foot .usage-pop"], [1100, ".chatp-corner .usage-pop"]] as const) {
+for (const [width, there] of [[1440, ".chatp-foot .usage-pop"], [1100, ".rail .usage-pop"]] as const) {
   test(`G then U opens plan use from its place at ${width}px, once: the board doesn't open it again`, async () => {
-    await start(width === 1440 ? ".chatp-foot" : ".chatp-corner", width);
+    await start(width === 1440 ? ".chatp-foot" : ".rail .more-btn", width);
     await go("u", there);
     press("Escape");
     await wait(() => !get(".usage-pop"));
@@ -129,12 +132,12 @@ test("the keys of the board picker, Terminal and Files do nothing here, and no l
   await wait(() => get(".board-switcher"));
 });
 
-test("a panel left open on the board is hidden here and back on the board, by the dock and by Back", async () => {
+test("a panel left open on the board is hidden here and back on the board, by the icon column and by Back", async () => {
   await start(".board.bento", 1440, "#/east");
   press("f");
   await wait(panel);
   for (const back of [() => press("g") && press("b"), () => history.back()]) {
-    [...document.querySelectorAll<HTMLElement>(".dock-item")].find((b) => b.getAttribute("aria-label")?.startsWith("Chat"))!.click();
+    [...document.querySelectorAll<HTMLElement>(".rail-item")].find((b) => b.getAttribute("aria-label")?.startsWith("Chat"))!.click();
     await wait(() => get(".chatp") && !get(".topbar"));
     expect(panel()).toBe(false);
     expect(get(".app")!.style.getPropertyValue("--right-cover")).toBe("0px");
@@ -144,6 +147,24 @@ test("a panel left open on the board is hidden here and back on the board, by th
     await wait(() => get(".board.bento") && get(".topbar"));
     expect(panel()).toBe(true);
   }
+});
+
+test("no number on Board and Chat while the Chat page shows: its columns say it, and the names keep it", async () => {
+  answers["/api/chat-page"] = () => Response.json({ on: true, home: "east", homeName: "east", chats: [{ ...pip, fresh: 2 }], fresh: 2 });
+  await start(".chatp-foot");
+  const board = () => [get(".rail-board .rail-badge")?.textContent, get(".rail-chat .rail-badge")?.textContent];
+  expect(board()).toEqual([undefined, undefined]);
+  await wait(() => get(".rail-board")!.getAttribute("aria-label") === "Board, 1 ticket needs you");
+  expect(get(".rail-chat")!.getAttribute("aria-label")).toStartWith("Chat, 2");
+  await go("m", ".team-page .mem-tools");
+  expect(board()).toEqual(["1", "2"]);
+});
+
+test("three columns from a 1280px window on, one side from 1279px", async () => {
+  await start(".chatp.wide", 1280);
+  root.unmount();
+  document.body.innerHTML = "";
+  await start(".chatp.narrow", 1279);
 });
 
 test("a waiting restart has a line above the row, in a narrow window under both columns", async () => {
@@ -157,17 +178,17 @@ test("a waiting restart has a line above the row, in a narrow window under both 
 });
 
 test("Inbox and ⋯ are there while boards or chats load, when they can't, and without a teammate", async () => {
-  const there = () => [!!get(".topbar-btn[aria-label^=Inbox]"), !!get(".chatp-corner .more-btn"), get(".topbar")];
+  const there = () => [!!get(".rail-inbox"), !!get(".rail .more-btn"), get(".topbar")];
   const again = () => { root.unmount(); document.body.innerHTML = ""; resetBackEntries(); };
   const boards = answers["/api/profiles"];
   answers["/api/profiles"] = never;
-  await start(".chatp-corner");
+  await start(".rail .more-btn");
   expect(there()).toEqual([true, true, null]);
   again();
   answers["/api/profiles"] = boards;
   for (const bad of [never, () => Response.json({ error: "no" }, { status: 500 })]) {
     answers["/api/chat-page"] = bad;
-    await start(".chatp-corner");
+    await start(".rail .more-btn");
     expect(there()).toEqual([true, true, null]);
     again();
   }
@@ -176,25 +197,25 @@ test("Inbox and ⋯ are there while boards or chats load, when they can't, and w
   expect([!!get(".chatp-foot .more-btn"), get(".topbar")]).toEqual([true, null]);
 });
 
-test("a message's page and one without a board have the bar, and a phone has neither row nor corner", async () => {
+test("a message's page and one without a board have the bar, and a phone has neither row nor column", async () => {
   await start(".chatp-foot");
   location.hash = "#/~messages/m_1";
   await wait(() => get(".messages-page"));
-  expect([!!get(".topbar"), get(".chatp-foot"), get(".chatp-corner")]).toEqual([true, null, null]);
+  expect([!!get(".topbar"), get(".chatp-foot"), get(".rail-more")]).toEqual([true, null, null]);
   root.unmount();
   document.body.innerHTML = "";
   resetBackEntries();
   const boards = answers["/api/profiles"];
-  // Without any board it is the same page, with the dock.
+  // Without any board it is the same page, with the icon column.
   answers["/api/profiles"] = () => Response.json([]);
   await start(".chatp-foot");
-  expect([get(".topbar"), get(".chatp-corner"), !!get(".dock-chat")]).toEqual([null, null, true]);
+  expect([get(".topbar"), get(".rail-more"), !!get(".rail-chat")]).toEqual([null, null, true]);
   root.unmount();
   document.body.innerHTML = "";
   resetBackEntries();
   answers["/api/profiles"] = boards;
   await start(".chatp-chat", 390);
-  expect([get(".chatp-foot"), get(".chatp-corner"), !!get(".app.chat-route > .topbar")]).toEqual([null, null, true]);
+  expect([get(".chatp-foot"), get(".rail"), !!get(".app.chat-route > .topbar")]).toEqual([null, null, true]);
 });
 
 test("⋯, Open in Team shows that teammate's own page: Team knows teammates by their permanent id", async () => {

@@ -225,19 +225,19 @@ test("the side columns: arrow keys, Shift, a drag and a double click; the widths
   expect(edges().map((e) => [e.getAttribute("role"), e.getAttribute("aria-label")])).toEqual([["separator", "Width of the teammates"], ["separator", "Width of the tickets"]]);
   await key(edges()[0], "ArrowRight");
   await key(edges()[1], "ArrowLeft", { shiftKey: true });
-  // The chat keeps 600px: 1440 - 340 - 600.
-  expect(widths()).toEqual(["340px", "500px"]);
+  // The chat keeps 600px beside the 56px icon column: 1440 - 56 - 340 - 600.
+  expect(widths()).toEqual(["340px", "444px"]);
   await drag(edges()[0], 260);
-  expect(widths()).toEqual(["260px", "500px"]);
+  expect(widths()).toEqual(["260px", "444px"]);
   // The window loses the keyboard in the middle of a drag: as it was, and nothing sticks.
   await drag(edges()[0], 300, "blur");
   edges()[0].dispatchEvent(new PointerEvent("pointermove", { bubbles: true, clientX: 320, pointerId: 1 })); await settled();
-  expect([widths(), !!document.querySelector(".dragging")]).toEqual([["260px", "500px"], false]);
+  expect([widths(), !!document.querySelector(".dragging")]).toEqual([["260px", "444px"], false]);
   root.unmount(); document.body.innerHTML = "";
   expect(widths()).toEqual(["", ""]);
   root = createRoot(document.body.appendChild(document.createElement("div")));
   await open();
-  expect(widths()).toEqual(["260px", "500px"]);
+  expect(widths()).toEqual(["260px", "444px"]);
   edges()[1].dispatchEvent(new MouseEvent("dblclick", { bubbles: true })); await settled();
   expect([widths(), localStorage.getItem("ckanban.chatpage.widths")]).toEqual([["260px", "380px"], '{"mates":260}']);
 });

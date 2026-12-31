@@ -160,7 +160,7 @@ test("beside the ticket: Esc closes the file and not the ticket, another file ta
     await draw(780);
     await open("a");
     expect(file()!.classList.contains("beside")).toBe(true);
-    expect((file() as HTMLElement).style.width).toBe("452px");
+    expect((file() as HTMLElement).style.width).toBe("396px");
     expect(document.activeElement!.className).toBe("output-body");
     // The ticket's own keys go on working.
     expect(isTop()).toBe(true);

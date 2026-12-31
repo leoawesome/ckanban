@@ -90,7 +90,7 @@ test("only the ticket shows, and nothing of the board around it", async () => {
   await wait(() => shown() === "Opening hours");
   await settled(100);
   expect(document.documentElement.hasAttribute(IN_FRAME)).toBe(true);
-  expect([".topbar", ".phone-nav", ".dock", ".board", ".banner", ".ai-stack", ".push-prompt", "h1", ".modal"].filter(get)).toEqual([]);
+  expect([".topbar", ".phone-nav", ".rail", ".board", ".banner", ".ai-stack", ".push-prompt", "h1", ".modal"].filter(get)).toEqual([]);
   expect(document.title).toBe("outer");
   expect(said[0]).toMatchObject({ do: "shows", board: "east", id: "t_one", n: 0, first: true });
   expect(last("shows")).toMatchObject({ title: "Opening hours" });

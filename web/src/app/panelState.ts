@@ -72,8 +72,10 @@ export const togglePanel = (s: PanelsState, id: PanelId): PanelsState => ({ ...s
 export const PANEL_DEFAULT = 440;
 export const PANEL_MIN = 320;
 export const PANEL_MAX = 900;
-/** The panel leaves at least this much of the window to its left, so the board's edge always shows. */
-export const PANEL_GAP = 48;
+/** The icon column at the window's left edge (features/rail; `--rail-w` in styles.css). */
+export const RAIL_W = 56;
+/** The panel leaves at least this much of the window to its left: the icon column, and the board's edge. */
+export const PANEL_GAP = RAIL_W + 48;
 
 /**
  * Where the panel floats: `right` is how far its right edge sits from the window's (the open ticket panel's width, so
@@ -90,7 +92,7 @@ export function panelPlace(want: number | null, windowWidth: number, ticketWidth
 }
 
 /** Least room for an opened file beside the ticket; with less it lies over the ticket. */
-export const FILE_MIN = 400;
+export const FILE_MIN = 392;
 
 /** How wide a file stands left of the open ticket: all the room there, up to PANEL_MAX, so it covers an open panel. Null: over the ticket. */
 export function filePlace(windowWidth: number, ticketWidth: number): number | null {
@@ -99,11 +101,11 @@ export function filePlace(windowWidth: number, ticketWidth: number): number | nu
 }
 
 /** A page beside an open panel keeps at least this much; on a narrower window the panel covers the rest. */
-export const PAGE_MIN = 640;
+export const PAGE_MIN = 640 - RAIL_W;
 
 /** How much a page (Schedules, Board settings, Inbox…) gives up on its right so an open panel hides none of its buttons. */
 export function pageCover(covered: number, windowWidth: number): number {
-  return Math.max(0, Math.min(covered, windowWidth - PAGE_MIN));
+  return Math.max(0, Math.min(covered, windowWidth - RAIL_W - PAGE_MIN));
 }
 
 /** The "where" hint in a panel's header: the folder its Terminal or Files work in. */

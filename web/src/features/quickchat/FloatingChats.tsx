@@ -1,5 +1,6 @@
 import { type CSSProperties, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { RAIL_W } from "../../app/panelState";
 import { MenuSheet } from "../../components/MenuSheet";
 import type { FloatingAi, Profile } from "../../lib/api";
 import { useLayer } from "../../lib/layers";
@@ -205,7 +206,7 @@ export function FloatingChats({ profile, phone, ais, open, fresh, thinking, choo
       </div>
     </MenuSheet>
   );
-  const place = chatPlace({ width, height, cover: rightCover, faces: floating.length > 0, big, box });
+  const place = chatPlace({ width, height, cover: rightCover, faces: floating.length > 0, big, box, from: RAIL_W });
   return (
     <>
       <div ref={stack} className={`ai-stack${chooser ? " editing" : ""}${open ? " chatting" : ""}`} aria-label="Chats with teammates" role="group">
@@ -226,7 +227,7 @@ export function FloatingChats({ profile, phone, ais, open, fresh, thinking, choo
         {[...shown].reverse().map(face)}
       </div>
       {open && (
-        <div className={`ai-chat${big ? " big" : ""}${place.width < HINT_W ? " slim" : ""}`} role="dialog" aria-label="Chat" style={{ right: place.right, width: place.width, "--ai-chat-bottom": `max(${place.bottom}px, var(--chat-floor, 0px))` } as CSSProperties}
+        <div className={`ai-chat${big ? " big" : ""}${place.width < HINT_W ? " slim" : ""}`} role="dialog" aria-label="Chat" style={{ right: place.right, width: place.width, "--ai-chat-bottom": `${place.bottom}px` } as CSSProperties}
           onKeyDown={(e) => {
             if (e.key === "Escape" && !e.defaultPrevented && !e.nativeEvent.isComposing) {
               e.preventDefault();

@@ -93,7 +93,7 @@ Everything the board does, in depth. Back to the [README](../README.md).
 - **Notification helper**: a small helper decides how loud each wait is. Routine waits arrive together in a short summary, grouped by board and at most every 3 hours; only urgent ones interrupt you, and those remind you until you act. At night (22:00 to 07:00 by default) nothing wakes you unless you said yes when it asked once. The Inbox lists the urgent alerts still waiting on you, then the other tickets that need you; *Tell the helper* on an alert's page changes what counts as urgent; Claude can also suggest a rule on a card in a ticket chat, and only your tap on *Add* saves it. *See what an urgent alert looks like* sends a pretend one. Alerts need the Mac on and awake.
 - **Board browsers.** Open *Browsers* to manage separate Chrome profiles and copy selected sign-ins. Choose the browsers available to each board, then pick from that list for a ticket or schedule. Watch the task’s tab on its ticket. When asked to sign in, choose *Sign in*, sign in yourself and close the window. The task carries on by itself.
 - **Huddles**: several teammates work one ticket together. See [Huddles](#huddles).
-- **Team** and **Memory**: two pages from the dock, one with your teammates, squads and defaults, one with what they know. See [Team](#team).
+- **Team** and **Memory**: two pages from the icon column at the left, one with your teammates, squads and defaults, one with what they know. See [Team](#team).
 
 Columns: Backlog → Planning → Ready → In Progress → Review → Done.
 
@@ -113,7 +113,7 @@ A huddle is a shared room where several teammates work on one ticket. The ticket
 
 ## Team
 
-*Team* in the dock (or `T`; the bottom bar on a phone) opens the Team page, with *Teammates*, *Squads* and *Defaults* tabs. What they know is on its own page, *Memory*, in the dock and in the phone's *Menu*. Each teammate has its own animated avatar; *Change avatar* opens the avatar editor:
+*Team* in the icon column at the left (or `T`; the bottom bar on a phone) opens the Team page, with *Teammates*, *Squads* and *Defaults* tabs. What they know is on its own page, *Memory*, in the icon column and in the phone's *Menu*. Each teammate has its own animated avatar; *Change avatar* opens the avatar editor:
 
 - **Teammates**: built-in ones (main, reviewer, qa, qa-lead, engineer, designer, security, researcher, ux-critic, facilitator, blast-radius, breaker) plus yours. *blast-radius* checks what else a small change to shared code or a data format can break; *breaker* tries to break risky logic. Each has a role, prompt, default model, mode, lead and edit rights, with usage stats from every board's huddles, its notes and recent huddles. *Copy to customise* overrides a built-in; save for all boards or just this one (deleting falls back to the level below). *Start a meeting* creates a new Planning ticket; an open ticket starts one from its own *Huddle* tab.
 - **Squads**: whole huddles (roster, rounds, budget, report format), such as the built-in *Design review*, *Plan review*, the *Plan critique* debate, *Code review* and *Extended review*. Save a huddle that worked as a squad and run it again on any ticket. A huddle started from a squad gets its rules as the pinned brief.

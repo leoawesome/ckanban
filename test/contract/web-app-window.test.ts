@@ -106,9 +106,9 @@ describe.skipIf(!CHROME)("the browser inside the app, in a real Chrome", () => {
     // Nothing opens by itself: the board's browser wasn't even started.
     expect((await view()).state).toBe("stopped");
     expect<unknown>(await p.eval(`[...document.querySelectorAll(".chatp-mates, .chatp-side")].every((e) => !e.checkVisibility())`)).toBe(true);
-    // The dock moved under the resting mouse: its tip stays away while the user types the address.
+    // An icon of the column under the resting mouse: its tip stays away while the user types the address.
     await Bun.sleep(600);
-    expect<unknown>(await p.eval(`[...document.querySelectorAll(".dock-tip")].filter((e) => getComputedStyle(e).visibility === "visible").map((e) => e.textContent)`)).toEqual([]);
+    expect<unknown>(await p.eval(`[...document.querySelectorAll(".rail-tip")].filter((e) => getComputedStyle(e).visibility === "visible").map((e) => e.textContent)`)).toEqual([]);
     await shot("desk-start");
     await go("/cart");
     await stands("/cart");
@@ -197,13 +197,13 @@ describe.skipIf(!CHROME)("the browser inside the app, in a real Chrome", () => {
 
   test("a narrow window: the browser takes the chat's place", async () => {
     await size(1000, 700, false);
-    await shown(`document.querySelector(".chatp-corner [data-browser-button]")`);
+    await shown(`document.querySelector(".rail [data-browser-button]")`);
     await press(named("Browser"));
     await go("/cart");
     await stands("/cart");
     await shot("narrow");
     const r = await p.eval(`(() => { const r = ${pane}.getBoundingClientRect(); return [r.left, r.width]; })()`);
-    expect(r).toEqual([0, 1000]);
+    expect(r).toEqual([56, 944]);
     expect<unknown>(await p.eval(`${composer}.checkVisibility({ visibilityProperty: true })`)).toBe(false);
     await press(named("Close the browser"));
     await shown(`${composer}.checkVisibility({ visibilityProperty: true })`);

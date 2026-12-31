@@ -28,7 +28,7 @@ export function HeaderMenu({ items, footer, alert, keyHint, icon, trigger, title
   icon?: ReactNode;
   /** Its words, for a main button (New automation) instead of the ⋯ icon. */
   trigger?: ReactNode; disabled?: boolean;
-  /** A main button's tooltip. */
+  /** A main button's tooltip, or another one than the name on the ⋯. */
   title?: string;
   /** The page's own New button: Shift+N presses it (App.tsx). */
   isNew?: boolean;
@@ -68,7 +68,7 @@ export function HeaderMenu({ items, footer, alert, keyHint, icon, trigger, title
 
   return (
     <div className="header-menu" ref={root}>
-      <button ref={button} disabled={disabled} className={trigger ? "btn primary icon-label" : "icon-btn more-btn"} aria-label={alert ? `${label} (something needs attention)` : label} title={trigger ? title : label} data-new={isNew || undefined} aria-haspopup="menu" aria-expanded={open}
+      <button ref={button} disabled={disabled} className={trigger ? "btn primary icon-label" : "icon-btn more-btn"} aria-label={alert ? `${label} (something needs attention)` : label} title={trigger ? title : title ?? label} data-new={isNew || undefined} aria-haspopup="menu" aria-expanded={open}
         onClick={() => setOpen((v) => !v)}>
         {trigger ?? icon ?? <MoreIcon size={16} />}
         {alert && <span className="more-dot" aria-hidden />}

@@ -6,7 +6,7 @@ export const LIMITS: Record<Side, { min: number; max: number; first: number }> =
   mates: { min: 240, max: 480, first: 300 },
   tickets: { min: 300, max: 720, first: 380 },
 };
-/** The chat keeps this much: the dock stands under it. */
+/** The chat keeps this much. */
 export const CHAT_MIN = 600;
 
 const clamp = (n: number, min: number, max: number) => Math.round(Math.max(min, Math.min(n, max)));

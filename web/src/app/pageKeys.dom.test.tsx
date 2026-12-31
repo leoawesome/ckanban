@@ -42,7 +42,7 @@ beforeEach(async () => {
   }) as unknown as typeof fetch;
   root = createRoot(document.body.appendChild(document.createElement("div")));
   root.render(createElement(App));
-  await wait(() => get(".dock-board .dock-badge"));
+  await wait(() => get(".rail-board")?.getAttribute("aria-label")?.includes("needs you"));
 });
 afterEach(() => {
   root.unmount();
@@ -75,7 +75,7 @@ for (const [name, page] of Object.entries(PAGES)) {
   });
 }
 
-const current = () => get(".dock [aria-current]")?.getAttribute("aria-label")?.split(",")[0];
+const current = () => get(".rail [aria-current]")?.getAttribute("aria-label")?.split(",")[0];
 const list = () => get(".goto");
 
 test("G then a letter opens each page, typed fast or from the list", async () => {

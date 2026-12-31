@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { hiddenOldest, planStack } from "./toastFit";
 
 // Heights are oldest first, as the stack lists them. The newest always shows.
-test("every message shows when the stack fits between the header and the dock", () => {
+test("every message shows when the stack fits between the header and the bottom", () => {
   expect(hiddenOldest([60, 60, 60], 300, 8)).toBe(0);
 });
 test("the oldest messages give way first when the stack would reach the header", () => {

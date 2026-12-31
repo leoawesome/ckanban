@@ -1,18 +1,19 @@
 // The edges between the Chat page's columns. They keep the widths themselves and write them as CSS variables, so the chat and
 // the lists aren't drawn again while one is dragged.
 import { useEffect, useLayoutEffect, useState, type RefObject } from "react";
+import { RAIL_W } from "../../app/panelState";
 import { useDragEdge } from "../../hooks/useDragEdge";
 import { LIMITS, savedWidths, saveWidths, shownWidths, widest, type Side, type Widths } from "./columnWidths";
 
 const NAMES: Record<Side, string> = { mates: "Width of the teammates", tickets: "Width of the tickets" };
 
-/** Under this the teammates' rows and the row under them leave their least needed words out. */
+/** Up to this the teammates' rows and the row under them leave their least needed words out. */
 const SLIM = 280;
 
 /** `only`: a narrow page shows one side. */
 export function ColumnEdges({ page, only }: { page: RefObject<HTMLElement | null>; only: Side | null }) {
   const [saved, setSaved] = useState(savedWidths);
-  const [room, setRoom] = useState(() => window.innerWidth);
+  const [room, setRoom] = useState(() => window.innerWidth - RAIL_W);
   // Not a layout effect: the page around this has no element yet when those run.
   useEffect(() => {
     const el = page.current;
@@ -42,12 +43,11 @@ export function ColumnEdges({ page, only }: { page: RefObject<HTMLElement | null
   const left = use("mates"), right = use("tickets");
   const mates = useDragEdge(left), tickets = useDragEdge(right);
   const now: Widths = { mates: mates.width, tickets: tickets.width };
-  // On the page's root: the dock, which stands outside, keeps under the middle of the chat.
   useLayoutEffect(() => {
     const css = document.documentElement.style;
     css.setProperty("--chatp-l", `${now.mates}px`);
     css.setProperty("--chatp-r", `${now.tickets}px`);
-    document.documentElement.toggleAttribute("data-mates-slim", now.mates < SLIM);
+    document.documentElement.toggleAttribute("data-mates-slim", now.mates <= SLIM);
   }, [now.mates, now.tickets]);
   useLayoutEffect(() => () => {
     const root = document.documentElement;

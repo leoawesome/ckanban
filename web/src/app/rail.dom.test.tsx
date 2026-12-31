@@ -10,7 +10,7 @@ const { createElement } = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { App } = await import("./App");
 
-test("the dock counts only visible Need me cards and marks the page that shows: Team, then Memory", async () => {
+test("the icon column counts only visible Need me cards and marks the page that shows: Team, then Memory", async () => {
   const original = globalThis.fetch;
   const ticket = { id: "t_one", title: "Opal", status: "review", tags: [], createdAt: new Date().toISOString(), body: "" };
   globalThis.fetch = (async (path: string) => {
@@ -24,25 +24,27 @@ test("the dock counts only visible Need me cards and marks the page that shows: 
   const get = (s: string) => document.querySelector<HTMLElement>(s);
   try {
     root.render(createElement(App));
-    await wait(".dock-board .dock-badge");
-    get(".dock-memory")!.click();
+    await wait(".rail-schedules .rail-badge");
+    get(".rail-memory")!.click();
     await wait(".team-page .mem-tools");
     expect(get(".tp-tabs")).toBeNull();
     expect(get(".board.bento")).toBeNull();
-    const current = () => [...document.querySelectorAll(".dock [aria-current]")].map(b => b.getAttribute("aria-label"));
+    const current = () => [...document.querySelectorAll(".rail [aria-current]")].map(b => b.getAttribute("aria-label"));
     expect(current()).toEqual(["Memory"]);
-    // Only the place showing spells its name out (and needs no tip for it); New ticket always does.
-    const names = () => [...document.querySelectorAll(".dock .dock-label")].map(b => b.textContent);
-    expect(names()).toEqual(["Memory", "New ticket"]);
-    expect(get(".dock-memory .dock-tip")).toBeNull();
-    expect(get(".dock-settings .dock-tip")?.textContent).toBe("Board settingsG then ,");
-    get(".dock-dreaming")!.click();
+    // Every icon has its name beside it on hover, the page showing too. Away from the board its count shows.
+    expect(get(".rail-memory .rail-tip")?.textContent).toBe("MemoryG then M");
+    expect(get(".rail-new .rail-tip")?.textContent).toBe("New ticketN");
+    expect(get(".rail-board .rail-badge")?.textContent).toBe("1");
+    // The board's own bar has Inbox, Browser and the menu, so the column doesn't.
+    expect(get(".rail-inbox, .rail-browser, .rail-more")).toBeNull();
+    expect(get(".rail-settings .rail-tip")?.textContent).toBe("Board settingsG then ,");
+    get(".rail-dreaming")!.click();
     await wait(".team-page .drm");
     expect(current()).toEqual(["Dreaming"]);
     expect(get(".mem-tools")).toBeNull();
     history.back();
     await wait(".team-page .mem-tools");
-    get(".dock-team")!.click();
+    get(".rail-team")!.click();
     await wait(".team-page .tp-tabs");
     expect(current()).toEqual(["Team"]);
     expect(get(".mem-tools")).toBeNull();
@@ -55,12 +57,13 @@ test("the dock counts only visible Need me cards and marks the page that shows: 
     await wait(".board.bento");
     expect(get(".team-page")).toBeNull();
     expect(current()).toEqual(["Board, 1 ticket needs you"]);
-    expect(get(".dock-board .dock-badge")?.textContent).toBe("1");
-    expect(get(".dock-board .dock-tip")?.textContent).toBe("Board · 1 ticket needs youG then B");
-    expect(get(".dock-schedules .dock-badge")?.textContent).toBe("99+");
+    // The board shows its number itself; the name keeps it.
+    expect(get(".rail-board .rail-badge")).toBeNull();
+    expect(get(".rail-board .rail-tip")?.textContent).toBe("Board · 1 ticket needs youG then B");
+    expect(get(".rail-schedules .rail-badge")?.textContent).toBe("99+");
     const explanation = "101 schedules had an error on the last run";
-    expect(get(".dock-schedules .dock-tip")?.textContent).toBe("Schedules · " + explanation + "G then S");
-    expect(get(".dock-schedules")?.getAttribute("aria-label")).toBe("Schedules, " + explanation);
+    expect(get(".rail-schedules .rail-tip")?.textContent).toBe("Schedules · " + explanation + "G then S");
+    expect(get(".rail-schedules")?.getAttribute("aria-label")).toBe("Schedules, " + explanation);
   } finally {
     root.unmount();
     globalThis.fetch = original;

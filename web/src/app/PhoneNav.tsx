@@ -17,7 +17,7 @@ export function inboxSays(total: number, urgent: number): string | undefined {
   return total ? `${total} waiting${urgent ? `, ${urgent} urgent` : ""}` : undefined;
 }
 
-/** "2 new": what the count on Chat means, on the phone bar and the dock. */
+/** "2 new": what the count on Chat means, on the phone bar and in the icon column. */
 export const chatSays = (fresh: number): string | undefined => (fresh ? `${fresh} new` : undefined);
 
 /** "3 new lessons": what the count on Memory means. */

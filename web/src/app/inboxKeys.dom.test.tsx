@@ -45,7 +45,7 @@ async function board({ rows = [1, 2, 3], urgent = [] as number[] } = {}) {
   }) as unknown as typeof fetch;
   root = createRoot(document.body.appendChild(document.createElement("div")));
   root.render(createElement(App));
-  await wait(() => document.querySelector(".dock button, .phone-nav button"));
+  await wait(() => document.querySelector(".rail button, .phone-nav button"));
   await settled(60);
 }
 const key = (k: string, repeat = false) => {

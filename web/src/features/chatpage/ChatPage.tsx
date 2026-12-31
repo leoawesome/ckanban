@@ -2,11 +2,12 @@
 // chat. Computers: teammates, chat, tickets. Phones: the chat, with one row on top that opens the teammates and the tickets.
 // The server's side is contracts/api.md, "Chat page". This file only puts the parts in place.
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { RAIL_W } from "../../app/panelState";
 import { afterBackSteps, useBackEntry } from "../../app/backEntry";
 import { TeamIcon, TicketIcon } from "../../components/icons";
 import { LoadState } from "../../components/formParts";
 import type { ChatPageState } from "../../lib/api";
-import { ChatCorner, type ChatTools } from "./ChatTools";
+import type { ChatTools } from "./ChatTools";
 import { ChatPane } from "./ChatPane";
 import { BrowserPane } from "./BrowserPane";
 import { ColumnEdges } from "./ColumnEdges";
@@ -22,13 +23,13 @@ import { keyOf, useAllTickets } from "./useAllTickets";
 import type { ChatPageData } from "./useChatPage";
 import { watchScrolling } from "../../lib/scrollLine";
 
-/** Both sides and a chat with room for the dock. Narrower, one side shows at a time. */
-const WIDE = 1280;
+/** Both sides and the chat, in a window of 1280px beside the icon column. Narrower, one side shows at a time. */
+const WIDE = 1280 - RAIL_W;
 
 /** Whether the page has room for three columns. */
 function useWide() {
   const ref = useRef<HTMLDivElement>(null);
-  const [wide, setWide] = useState(() => window.innerWidth >= WIDE);
+  const [wide, setWide] = useState(() => window.innerWidth - RAIL_W >= WIDE);
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el) return;
@@ -41,11 +42,13 @@ function useWide() {
   return { ref, wide };
 }
 
-export function ChatPage({ page, phone, tools, web, onWeb, onDirty, covered, place, onPlace, onOpenTicket, onOpenTeammate }: {
+export function ChatPage({ page, phone, tools, onMates, web, onWeb, onDirty, covered, place, onPlace, onOpenTicket, onOpenTeammate }: {
   page: ChatPageData;
   phone: boolean;
   /** Inbox, plan use and ⋯: a computer has no top bar here. */
   tools?: ChatTools;
+  /** The teammates, with `tools` under them, came on screen or left it: without them the icon column has the tools. */
+  onMates?: (shown: boolean) => void;
   /** The browser stands beside the chat: the teammates and tickets step aside, as they are. Never on a phone (App.tsx). */
   web: boolean;
   /** Text of an open file isn't saved: the app asks before another page takes this one's place. */
@@ -61,13 +64,10 @@ export function ChatPage({ page, phone, tools, web, onWeb, onDirty, covered, pla
   onOpenTeammate: (bot: string) => void;
 }) {
   const { state } = page;
-  return state ? <Page {...{ page, state, phone, tools, web, onWeb, onDirty, covered, place, onPlace, onOpenTicket, onOpenTeammate }} /> : <>
-    <LoadState error={null} rows={6} onRetry={page.reload} />
-    {tools && <ChatCorner>{tools.corner}</ChatCorner>}
-  </>;
+  return state ? <Page {...{ page, state, phone, tools, onMates, web, onWeb, onDirty, covered, place, onPlace, onOpenTicket, onOpenTeammate }} /> : <LoadState error={null} rows={6} onRetry={page.reload} />;
 }
 
-function Page({ page, state, phone, tools, web, onWeb, onDirty, covered, place, onPlace, onOpenTicket, onOpenTeammate }: Parameters<typeof ChatPage>[0] & { state: ChatPageState }) {
+function Page({ page, state, phone, tools, onMates, web, onWeb, onDirty, covered, place, onPlace, onOpenTicket, onOpenTeammate }: Parameters<typeof ChatPage>[0] & { state: ChatPageState }) {
   const all = useAllTickets();
   useEffect(watchScrolling, []);
   const { ref, wide } = useWide();
@@ -130,10 +130,15 @@ function Page({ page, state, phone, tools, web, onWeb, onDirty, covered, place, 
   const [webFull, setWebFull] = useState(false);
   /** In its place: no room for both, or the whole window. */
   const hidden = (web && (!wide || webFull)) || (file && (phone || !wide));
+  const matesShown = !phone && (wide || side === "mates") && !web && !file;
+  useLayoutEffect(() => {
+    onMates?.(matesShown);
+    return () => onMates?.(false);
+  }, [matesShown]);
   const pane: FilePane = { over: phone || !wide, who: chat?.label ?? "Your teammate", running: !!chat?.running, onShown: setFile };
   const mates = { page, chat, tickets: all.tickets, onPick: (bot: string) => onPlace({ bot, ticket: place.ticket }) };
   const list = <TeammateList {...mates}
-    foot={wide && tools && <>{tools.note && <div className="chatp-note">{tools.note}</div>}<div className="chatp-foot">{tools.row}</div></>} />;
+    foot={matesShown && tools && <>{tools.note && <div className="chatp-note">{tools.note}</div>}<div className="chatp-foot">{tools.row}</div></>} />;
   const tickets = !phone && (wide || side === "tickets");
   const elsewhere = othersNews(state.chats, chat);
   const other = !phone && !wide && (
@@ -150,7 +155,7 @@ function Page({ page, state, phone, tools, web, onWeb, onDirty, covered, place, 
       {!phone && <TicketsSide all={all} view={view} ticket={place.ticket} asked={asked} away={!tickets} onOpen={open} onBack={() => onPlace({ ...place, ticket: null })} />}
       {!phone && !web && !file && <ColumnEdges page={ref} only={wide ? null : side} />}
       {web && !phone && <BrowserPane full={webFull} onFull={setWebFull} start={webAt} onClose={() => onWeb(false)} />}
-      {!wide && tools && <>{tools.note && <div className="chatp-note">{tools.note}</div>}<ChatCorner>{tools.corner}</ChatCorner></>}
+      {!wide && !matesShown && tools?.note && <div className="chatp-note">{tools.note}</div>}
       </FileLinksProvider>
     </div></MatesContext.Provider>
   );

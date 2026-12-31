@@ -38,8 +38,8 @@ test("Schedules: a board pick stays on the page and tab; All boards ends when th
   const key = (k: string, on: EventTarget = window, meta = false) => on.dispatchEvent(new KeyboardEvent("keydown", { key: k, metaKey: meta, bubbles: true }));
   try {
     root.render(createElement(App));
-    await until(() => document.querySelector(".dock-schedules"));
-    document.querySelector<HTMLElement>(".dock-schedules")!.click();
+    await until(() => document.querySelector(".rail-schedules"));
+    document.querySelector<HTMLElement>(".rail-schedules")!.click();
     await until(tab);
     expect(document.querySelector(".topbar")?.textContent).not.toContain("Schedules");
     [...document.querySelectorAll<HTMLElement>(".routine-page .segmented button")][1].click();
@@ -76,7 +76,7 @@ test("Schedules: a board pick stays on the page and tab; All boards ends when th
     await until(() => !document.querySelector("aside.panel"));
     await until(() => location.hash === "#/west");
     expect([shown(), tab()]).toEqual(["All boards", "Automations"]);
-    document.querySelector<HTMLElement>(".dock-board")!.click();
+    document.querySelector<HTMLElement>(".rail-board")!.click();
     await until(() => !document.querySelector(".routine-page"));
     expect([shown(), location.hash]).toEqual(["west", "#/west"]);
     document.querySelector<HTMLElement>(".profile-select .select-trigger")!.click();

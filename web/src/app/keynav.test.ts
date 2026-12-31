@@ -241,7 +241,7 @@ test("inDock: true only inside the side panels (column or phone screen)", () => 
   const at = (cls: string | null) => ({ target: { closest: (sel: string) => (cls && sel.split(",").map((s) => s.trim()).includes(cls) ? {} : null) } as unknown as EventTarget });
   expect(inDock(at(".side-panels"))).toBe(true);
   expect(inDock(at(".phone-panels"))).toBe(true);
-  expect(inDock(at(".dock"))).toBe(false);
+  expect(inDock(at(".rail"))).toBe(false);
   expect(inDock(at(".board"))).toBe(false);
   expect(inDock(at(null))).toBe(false);
   expect(inDock({ target: null })).toBe(false);

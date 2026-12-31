@@ -157,15 +157,17 @@ const CHAT_MIN_W = 320;
  * over the ticket panel, and stays clear of the ticket's message box (`box`, its top left corner): it ends before the
  * box when the details column leaves room for that, else it sits above the box.
  */
-export function chatPlace({ width, height, cover, faces, big, box }: {
+export function chatPlace({ width, height, cover, faces, big, box, from = 0 }: {
   width: number; height: number; cover: number; faces: boolean; big: boolean; box: { left: number; top: number } | null;
+  /** What the icon column takes at the left. */
+  from?: number;
 }): { right: number; width: number; bottom: number } {
-  const want = Math.min(big ? CHAT_BIG_W : CHAT_W, width - 2 * EDGE);
+  const want = Math.min(big ? CHAT_BIG_W : CHAT_W, width - from - 2 * EDGE);
   const facesRight = Math.min(cover + EDGE, width - FACE - EDGE);
   const beside = faces ? facesRight + FACE + EDGE : cover + EDGE;
-  const room = width - beside - EDGE;
+  const room = width - from - beside - EDGE;
   if (room >= CHAT_MIN_W) return { right: beside, width: Math.min(want, room), bottom: EDGE };
-  const left = Math.max(EDGE, Math.min(faces ? width - facesRight + EDGE : EDGE, width - EDGE - CHAT_MIN_W));
+  const left = Math.max(from + EDGE, Math.min(faces ? width - facesRight + EDGE : EDGE, width - EDGE - CHAT_MIN_W));
   const toBox = box ? box.left - EDGE - left : 0;
   if (toBox >= CHAT_MIN_W) {
     const w = Math.min(want, toBox);

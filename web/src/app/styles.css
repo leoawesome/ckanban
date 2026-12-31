@@ -66,7 +66,7 @@
   --person-4: #b3402e;
   --person-5: #4a5568;
   --person-owner: #2b5fb8;
-  /* Red count badge (the dock's Need-you count): white on it is 5.9:1 in both themes. */
+  /* Red count badge (the icon column's Need-you count): white on it is 5.9:1 in both themes. */
   --badge: #c0262d;
   --on-badge: #ffffff;
   /* One colour per ticket state, the same on board cards, tile counts and search (A13). */
@@ -80,11 +80,6 @@
   --scroll-w: 12px;
   --scroll-thumb: 4px;
   --scroll-thumb-on: 8px;
-  /* The desktop dock (features/dock): frosted pill, its soft gradient edge, and the raised pill of the place showing. */
-  --dock-bg: rgba(240, 243, 250, 0.88);
-  --dock-edge: linear-gradient(110deg, #86c7ef, #a27fe6, #f2875c, #c6f24e);
-  --dock-hover: rgba(255, 255, 255, 0.7);
-  --dock-on: #ffffff;
   /* The Chat page's message box and its jump button: frosted glass over the messages, its thin edge, and its
      grey words (4.5:1 or more over black or white behind the glass). */
   --glass: rgba(255, 255, 255, 0.76);
@@ -161,10 +156,6 @@
   --st-planning: var(--plan);
   --st-done: var(--ok);
   --tile-mix: 8%;
-  --dock-bg: rgba(22, 27, 37, 0.88);
-  --dock-edge: linear-gradient(110deg, #4f86ab, #7a60b3, #b3654a, #8faf3c);
-  --dock-hover: rgba(255, 255, 255, 0.08);
-  --dock-on: #323b52;
   --glass: rgba(40, 48, 66, 0.84);
   --glass-line: rgba(238, 241, 246, 0.16);
   --glass-muted: color-mix(in srgb, var(--text) 35%, var(--muted));
@@ -320,13 +311,12 @@
   /* The floating AI chats (FloatingChats.tsx): a face, the chat window and its bigger width, and the room kept above
      the window (the top bar and the gaps). */
   --ai-face: 52px;
-  /* A dock button and the dock's gradient edge (features/dock). The board keeps --dock-room under itself: the button,
-     the dock's padding and edge, its gap to the window's bottom, and 12px of air above it. */
-  --dock-tile: 46px;
-  --dock-rim: 2px;
+  /* The icon column on a computer (features/rail; RAIL_W in panelState.ts), past the notch of a phone on its side. What
+     stands in the middle of the window counts --page-left, the column's width while it is there. */
+  --rail-w: calc(56px + env(safe-area-inset-left, 0px));
+  --page-left: 0px;
   /* The chat while the browser stands beside it. */
   --chat-beside: 584px;
-  --dock-room: calc(var(--dock-tile) + 2 * (var(--sp-2h) + var(--dock-rim)) + var(--sp-5) + var(--sp-4));
   --ai-chat-w: 400px;
   --ai-chat-h: 620px;
   --ai-chat-big-w: 680px;
@@ -1662,7 +1652,7 @@ textarea { resize: vertical; font-size: var(--fs-md); }
 .output-view.reader { position: absolute; inset: 0; z-index: calc(var(--z-panel) + 5); border: 0; border-radius: 0; background: var(--surface); }
 body > .output-view.reader { position: fixed; }
 /* A file opened from the chat, left of the ticket where there is room (filePlace), over an open Terminal or Files panel.
-   The floating AI faces step to the window's left edge, off the text. */
+   The floating AI faces step to the page's left edge, off the text. */
 .output-view.reader.beside { inset: 0 100% 0 auto; border-left: 1px solid var(--border); box-shadow: var(--shadow-panel); }
 .reader.beside .output-body:focus { outline: none; }
 .reader.beside .output-body:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
@@ -1675,7 +1665,7 @@ body > .output-view.reader { position: fixed; }
 @media (min-width: 721px) {
   :is(.drawer-wrap, .side-panels):has(.overlay:not([hidden])) { z-index: calc(var(--z-ai-float) + 2); }
 }
-body:has(.reader.beside) .ai-stack { right: calc(100vw - var(--ai-face)); }
+body:has(.reader.beside) .ai-stack { right: calc(100vw - var(--rail-w) - var(--ai-face)); }
 .reader .output-bar { gap: var(--sp-3); padding: calc(var(--sp-3) + var(--safe-top)) var(--sp-3h) var(--sp-3) var(--sp-2h); }
 .output-back {
   flex: none; display: inline-flex; align-items: center; gap: var(--sp-1); min-height: 40px; padding: 0 var(--sp-2h); border: 0; background: none;
@@ -3854,9 +3844,9 @@ button.badge.job-chip:hover { filter: brightness(0.96); text-decoration: underli
 }
 
 /* toasts */
-.toaster { position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%); z-index: var(--z-toast); display: flex; flex-direction: column; gap: var(--sp-3); align-items: center; pointer-events: none; }
+.toaster { position: fixed; left: calc(50% + var(--page-left) / 2); bottom: 18px; transform: translateX(-50%); z-index: var(--z-toast); display: flex; flex-direction: column; gap: var(--sp-3); align-items: center; pointer-events: none; }
 .toast {
-  pointer-events: auto; display: flex; align-items: center; gap: var(--sp-3h); max-width: min(560px, calc(100vw - 32px));
+  pointer-events: auto; display: flex; align-items: center; gap: var(--sp-3h); max-width: min(560px, calc(100vw - var(--page-left) - 32px));
   padding: var(--sp-3) var(--sp-3) var(--sp-3) var(--sp-5); border-radius: var(--r-md); font-size: var(--fs-sm); background: var(--text); color: var(--bg);
   box-shadow: var(--shadow-pop); animation: toast-in var(--dur-base) var(--ease-out);
 }
@@ -3880,8 +3870,6 @@ button.badge.job-chip:hover { filter: brightness(0.96); text-decoration: underli
 .toast .icon-btn { color: inherit; opacity: 0.7; width: 24px; height: 24px; }
 .toast .icon-btn:hover { opacity: 1; background: color-mix(in srgb, currentColor 15%, transparent); }
 @keyframes toast-in { from { opacity: 0; transform: translateY(6px); } }
-/* With the dock showing, messages stack above its strip, so Undo never sits over a dock tile. */
-body:has(.dock) .toaster { bottom: var(--dock-room); }
 /* Undo's time left: a thin bar that shrinks over the toast's life and stops while the pointer is on it (toast.tsx). */
 .toast.has-life { position: relative; overflow: hidden; }
 .toast-life {
@@ -9106,8 +9094,8 @@ ul.family-tab-tree { list-style: none; margin: 0; }
 @keyframes ship-stamp-in { from { opacity: 0; transform: scale(0.6) rotate(-10deg); } }
 .ship-spark { position: fixed; width: var(--ship-spark); height: calc(var(--ship-spark) * 1.6); border-radius: var(--r-sm); will-change: transform, opacity; }
 .landed-banner {
-  position: fixed; left: 50%; translate: -50% 0; top: calc(var(--sp-7) * 2); z-index: var(--z-ship);
-  width: min(calc(100vw - var(--sp-6)), var(--ship-banner-w)); display: flex; align-items: flex-start; gap: var(--sp-4);
+  position: fixed; left: calc(50% + var(--page-left) / 2); translate: -50% 0; top: calc(var(--sp-7) * 2); z-index: var(--z-ship);
+  width: min(calc(100vw - var(--page-left) - var(--sp-6)), var(--ship-banner-w)); display: flex; align-items: flex-start; gap: var(--sp-4);
   padding: var(--sp-4) var(--sp-4) var(--sp-4) var(--sp-5); background: var(--surface); color: var(--text);
   border: 1px solid color-mix(in srgb, var(--ok) 50%, var(--border)); border-radius: var(--r-md); box-shadow: var(--shadow-pop);
   animation: landed-in var(--dur-slow) var(--ease-out);
@@ -10139,8 +10127,8 @@ div.phone-who > .ticket-title, .pw-status .question-link { min-height: var(--tap
 .silver-results { display: flex; align-items: center; gap: var(--sp-3); padding-inline: var(--sp-6); color: var(--muted); }
 /* Room over and under it only while it says something: a word without a chat message has no line. */
 .silver-results:has(> :not(.sr-only)) { padding-block: var(--sp-3) var(--sp-2); }
-:is(.silver-header, .chatp-foot, .chatp-corner) button:active, .btn:enabled:active, .pn-item:active { opacity: .75; }
-:is(.silver-header,.phone-nav,.dock) :focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+:is(.silver-header, .chatp-foot, .rail) button:active, .btn:enabled:active, .pn-item:active { opacity: .75; }
+:is(.silver-header,.phone-nav,.rail) :focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 @media (min-width: 721px) {
   .phone-inbox { width: min(100%, 780px); margin-inline: auto; }
   .phone-inbox-title { display: none; }
@@ -10209,45 +10197,38 @@ div.phone-who > .ticket-title, .pw-status .question-link { min-height: var(--tap
   }
 }
 
-/* ============ Orca bento board (features/board/Board.tsx, features/dock/Dock.tsx; MASTER.md "Orca bento shell") ============
+/* ============ Orca bento board (features/board/Board.tsx, features/rail/Rail.tsx; MASTER.md "Orca bento shell") ============
    Five tiles on the page background: Need me and In progress tinted (amber, blue), Planning, Backlog and Done plain
    with only their count coloured. Tiles size to their cards; both sides of the board are equally wide, the chat
-   faces float over it, and its end keeps room for them and the dock. */
-/* Every page reaches the window's right and bottom edges and scrolls behind the dock and the faces. Each scroller ends
-   with room for what floats over it: --dock-room, and where it reaches the right edge --faces-end (the faces' measured
-   height). The fixed footers (Save, a message's buttons) keep their controls above the dock and left of the faces. */
-.app:has(.dock) .app-col :is(.routine-list, .bset-side) { padding-bottom: var(--dock-room); scroll-padding-bottom: var(--dock-room); }
-.app:has(.dock) .app-col :is(.routine-content, .tp-list, .tp-side, .tp-single, .phone-inbox, .messages-page, .connections-page > .form.mcp, .connections-page .cx-body) {
-  padding-bottom: max(var(--dock-room), var(--faces-end)); scroll-padding-bottom: max(var(--dock-room), var(--faces-end));
+   faces float over it, and its end keeps room for them. */
+/* Every page reaches the window's right and bottom edges and scrolls behind the faces. Each scroller ends with a little air,
+   and where it reaches the right edge with --faces-end (the faces' measured height). The fixed footers (Save, a message's
+   buttons) keep their controls left of the faces. */
+.app:has(.rail) .app-col :is(.routine-list, .bset-side) { padding-bottom: var(--sp-6); scroll-padding-bottom: var(--sp-6); }
+.app:has(.rail) .app-col :is(.routine-content, .tp-list, .tp-side, .tp-single, .phone-inbox, .messages-page, .connections-page > .form.mcp, .connections-page .cx-body) {
+  padding-bottom: max(var(--sp-6), var(--faces-end)); scroll-padding-bottom: max(var(--sp-6), var(--faces-end));
 }
-.app:has(.dock) .app-col .bset-pane { padding-bottom: max(var(--sp-7), calc(var(--faces-end) - var(--dock-room))); }
-.app:has(.dock) .app-col .connections-page .cx-body:has(+ .bset-foot) { padding-bottom: max(var(--sp-5), calc(var(--faces-end) - var(--dock-room))); }
-.app:has(.dock) .app-col .bset-foot { padding-bottom: var(--dock-room); }
-/* Without the Save bar the page itself runs under the dock, and its last row scrolls clear of the dock and the faces. */
-.app:has(.dock) .app-col .bset-pane:last-child { padding-bottom: max(var(--dock-room), var(--faces-end)); }
-.app:has(.dock):has(.ai-fab) .app-col .bset-foot { padding-right: calc(var(--right-cover, 0px) - var(--page-cover) + var(--sp-5) + var(--ai-face) + var(--sp-5)); }
+/* Over a Save bar the faces reach less far into the page: the bar is at least --shell-height high. */
+.app:has(.rail) .app-col .bset-pane { padding-bottom: max(var(--sp-7), calc(var(--faces-end) - var(--shell-height))); }
+.app:has(.rail) .app-col .connections-page .cx-body:has(+ .bset-foot) { padding-bottom: max(var(--sp-5), calc(var(--faces-end) - var(--shell-height))); }
+.app:has(.rail) .app-col .bset-pane:last-child { padding-bottom: max(var(--sp-6), var(--faces-end)); }
+.app:has(.rail):has(.ai-fab) .app-col .bset-foot { padding-right: calc(var(--right-cover, 0px) - var(--page-cover) + var(--sp-5) + var(--ai-face) + var(--sp-5)); }
 /* The Defaults page and a connection's page: the top row and Save line up with the settings between them; Save moves aside only for the
    faces the free room beside the column doesn't already clear. */
 @media (min-width: 721px) {
   :is(.team-page, .connections-page) { --defaults-w: calc(800px + 2 * var(--sp-5)); }
   :is(.team-page, .connections-page) :is(.bset-back, .bset-scope, .bset-foot) { width: 100%; max-width: var(--defaults-w); margin-inline: auto; }
   :is(.team-page, .connections-page) .bset-foot { padding-inline: var(--sp-5); }
-  .app:has(.dock):has(.ai-fab) :is(.team-page, .connections-page) .bset-foot { padding-right: max(var(--sp-5), calc(var(--right-cover, 0px) - var(--page-cover) + var(--sp-5) + var(--ai-face) + var(--sp-5) - max(0px, (100% - var(--defaults-w)) / 2))); }
+  .app:has(.rail):has(.ai-fab) :is(.team-page, .connections-page) .bset-foot { padding-right: max(var(--sp-5), calc(var(--right-cover, 0px) - var(--page-cover) + var(--sp-5) + var(--ai-face) + var(--sp-5) - max(0px, (100% - var(--defaults-w)) / 2))); }
 }
 /* Beside an open side panel a page's content ends at the panel, its background still reaches the window's edge. */
-.app:has(.dock) .app-col > :is(.routine-page, .settings-page, .team-page, .messages-page) { padding-right: var(--page-cover); }
-.app:has(.dock) .app-col > .phone-inbox { --inbox-w: 780px; width: min(calc(100% - var(--page-cover)), var(--inbox-w)); margin-right: max(var(--page-cover), calc((100% - var(--inbox-w)) / 2)); }
+.app:has(.rail) .app-col > :is(.routine-page, .settings-page, .team-page, .messages-page) { padding-right: var(--page-cover); }
+.app:has(.rail) .app-col > .phone-inbox { --inbox-w: 780px; width: min(calc(100% - var(--page-cover)), var(--inbox-w)); margin-right: max(var(--page-cover), calc((100% - var(--inbox-w)) / 2)); }
 /* Both classes: the shared list above counts as its longest selector, and with room left below it the bar would float over the text. */
-.app:has(.dock) .app-col .messages-page.message-page:has(.msg-actions) { padding-bottom: 0; }
-.app:has(.dock) .app-col .msg-actions { padding-bottom: var(--dock-room); }
-.app:has(.dock):has(.ai-fab) { --faces-end: calc(var(--sp-5) + var(--ai-stack-h) + var(--sp-4)); }
-.app:has(.dock):has(.ai-fab):has(.side-panels:not([hidden])) { --faces-end: calc(var(--dock-room) + var(--ai-stack-h) + var(--sp-4)); }
-.app:has(.dock) .board.bento { padding-bottom: max(var(--dock-room), var(--faces-end)); scroll-padding-bottom: max(var(--dock-room), var(--faces-end)); }
-/* The open chat window sits above the dock's strip too (the faces stay on the dock's line). */
-.app:has(.dock) { --chat-floor: var(--dock-room); }
-/* With Files or Terminal open, the panel and the faces left of it stop above the dock line, so on a narrow window
-   neither covers a dock tile (nor the dock a file). */
-.app:has(.dock):has(.side-panels:not([hidden])) :is(.side-panels, .ai-stack) { bottom: var(--dock-room); }
+.app:has(.rail) .app-col .messages-page.message-page:has(.msg-actions) { padding-bottom: 0; }
+.app:has(.rail) .app-col .msg-actions { padding-bottom: var(--sp-5); }
+.app:has(.rail):has(.ai-fab) { --faces-end: calc(var(--sp-5) + var(--ai-stack-h) + var(--sp-4)); }
+.app:has(.rail) .board.bento { padding-bottom: max(var(--sp-6), var(--faces-end)); scroll-padding-bottom: max(var(--sp-6), var(--faces-end)); }
 .board.bento {
   display: grid; grid-template-columns: minmax(0, 1.175fr) minmax(0, 1.3fr) minmax(0, 1.175fr); align-items: start; gap: var(--sp-4);
   overflow-x: hidden; overflow-y: auto; padding: var(--sp-4) var(--sp-6) var(--sp-5);
@@ -10386,53 +10367,56 @@ div.phone-who > .ticket-title, .pw-status .question-link { min-height: var(--tap
 }
 .topbar-count.urgent { background: var(--badge); color: var(--on-badge); }
 
-/* The dock (desktop): a frosted pill with a soft gradient edge. Places are icons, the one showing is a raised pill with
-   its name, then New ticket in lime. */
-.dock {
-  position: fixed; left: 50%; bottom: var(--sp-5); transform: translateX(-50%); z-index: var(--z-panel);
-  display: flex; align-items: center; gap: var(--sp-2); padding: calc(var(--sp-2h) + var(--dock-rim)); border-radius: var(--r-pill);
-  background: var(--dock-bg); backdrop-filter: blur(20px); -webkit-backdrop-filter: blur(20px); box-shadow: var(--shadow-pop);
+/* The icon column (computers): over the full height at the left edge, on every page. It scrolls in a low window; the soft
+   shadows at its ends show that there is more (they scroll away with the last icon). */
+:root:has(.rail) { --page-left: var(--rail-w); }
+.app:has(> .rail) { padding-left: var(--rail-w); }
+.rail {
+  position: fixed; inset: var(--share-bar) auto 0 0; z-index: var(--z-panel); width: var(--rail-w);
+  display: flex; flex-direction: column; align-items: center; gap: var(--sp-2); padding: var(--sp-3) 0 var(--sp-3h) env(safe-area-inset-left, 0px);
+  overflow: hidden auto; overscroll-behavior: contain; scrollbar-width: none; border-right: 1px solid var(--border);
+  --rail-more: color-mix(in srgb, var(--text) 16%, transparent);
+  background: linear-gradient(var(--bg) 40%, transparent) top / 100% var(--sp-6) no-repeat local, linear-gradient(transparent, var(--bg) 60%) bottom / 100% var(--sp-6) no-repeat local,
+    linear-gradient(var(--rail-more), transparent) top / 100% var(--sp-3) no-repeat scroll, linear-gradient(transparent, var(--rail-more)) bottom / 100% var(--sp-3) no-repeat scroll, var(--bg);
 }
-/* The edge: the gradient cut to a ring by the mask, so the glass inside stays see-through. */
-.dock::before {
-  content: ""; position: absolute; inset: 0; padding: var(--dock-rim); border-radius: inherit; background: var(--dock-edge); pointer-events: none;
-  -webkit-mask: linear-gradient(black 0 0) content-box exclude, linear-gradient(black 0 0);
-  mask: linear-gradient(black 0 0) content-box exclude, linear-gradient(black 0 0);
+.rail::-webkit-scrollbar { display: none; }
+.rail-item, .rail .more-btn {
+  position: relative; flex: none; width: var(--tap-desk); height: var(--tap-desk); display: grid; place-items: center; padding: 0; border: 1px solid transparent; border-radius: var(--r-md);
+  background: none; color: var(--muted); cursor: pointer; transition: background var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out);
 }
-.dock-item {
-  position: relative; min-width: var(--dock-tile); height: var(--dock-tile); display: inline-flex; align-items: center; justify-content: center; gap: var(--sp-3);
-  padding: 0; border: 0; border-radius: var(--r-pill); background: none; color: var(--muted); cursor: pointer;
-  font-size: var(--fs-sm); font-weight: 700; line-height: 1; white-space: nowrap;
-  transition: background var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out), transform var(--dur-fast) var(--ease-out);
+@media (hover: hover) { .rail :is(.rail-item:not(.on), .more-btn):hover { background: color-mix(in srgb, var(--text) 6%, var(--bg)); color: var(--text); } }
+.rail .more-btn[aria-expanded="true"] { background: color-mix(in srgb, var(--text) 6%, var(--bg)); color: var(--text); }
+.rail-item.on { background: var(--accent-soft); color: var(--text); }
+.rail-item.rail-new { border-color: var(--border-strong); color: var(--text); }
+@media (pointer: coarse) { .rail-item, .rail .more-btn { width: var(--tap); height: var(--tap); } }
+.rail-badge {
+  position: absolute; top: 0; right: calc(-1 * var(--sp-1)); min-width: 16px; padding: 0 var(--sp-2); border-radius: var(--r-pill);
+  background: var(--badge); color: var(--on-badge); font-size: var(--fs-2xs); font-weight: 700; line-height: 16px; text-align: center; box-shadow: 0 0 0 2px var(--bg);
 }
-@media (hover: hover) { .dock-item:not(.on, .dock-new):hover { background: var(--dock-hover); color: var(--text); } }
-.dock-item.on { padding: 0 var(--sp-5); background: var(--dock-on); color: var(--text); box-shadow: var(--shadow-sm); }
-.dock-item.dock-new { padding: 0 var(--sp-5) 0 var(--sp-4); gap: var(--sp-2h); background: var(--lime); color: var(--on-lime); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--on-lime) 15%, transparent); }
-@media (hover: hover) { .dock-new:hover { filter: brightness(1.05); } }
-.dock-item:active { transform: scale(0.95); }
-.dock-item:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
-/* An open floating chat may cover the dock (short screens, a wide chat): a dock button with keyboard focus lifts the
-   whole dock above the chat, so focus never moves through controls nobody can see (pass 10). */
-.dock:has(:focus-visible) { z-index: calc(var(--z-ai-float) + 1); }
-.dock-badge {
-  position: absolute; top: var(--sp-1); right: var(--sp-1); min-width: 18px; padding: 0 var(--sp-2); border-radius: var(--r-pill);
-  background: var(--badge); color: var(--on-badge); font-size: var(--fs-2xs); font-weight: 700; line-height: 18px; text-align: center; box-shadow: 0 0 0 2px var(--surface);
-}
-/* Beside the name, so it never covers it. */
-.dock-item.on .dock-badge { position: static; box-shadow: none; }
-.dock-sep { width: 1px; height: 24px; margin: 0 var(--sp-2); background: color-mix(in srgb, var(--text) 16%, transparent); }
-.dock-tip {
-  position: absolute; bottom: calc(100% + var(--sp-3h)); left: 50%; transform: translateX(-50%); z-index: var(--z-tip); pointer-events: none;
-  display: inline-flex; gap: var(--sp-2h); align-items: center; padding: var(--sp-2) var(--sp-3); border-radius: var(--r-sm);
-  background: var(--text); color: var(--surface); font-size: var(--fs-xs); font-weight: 600; white-space: nowrap; opacity: 0; visibility: hidden;
+.rail-badge.calm { background: var(--accent-strong); color: var(--on-accent); }
+.rail-sep { flex: none; width: 24px; height: 1px; margin: var(--sp-2h) 0; background: var(--border); }
+.rail-gap { flex: 1; }
+/* A name stands beside its icon, fixed to the window: the scrolling column would cut it off (--tip-y from Rail.tsx). */
+.rail-tip {
+  position: fixed; left: calc(var(--rail-w) + var(--sp-2)); top: var(--tip-y, 0); transform: translateY(-50%); z-index: var(--z-tip); pointer-events: none;
+  display: inline-flex; gap: var(--sp-3); align-items: center; padding: var(--sp-2h) var(--sp-3h); border-radius: var(--r-sm);
+  background: var(--text); color: var(--surface); font-size: var(--fs-xs); font-weight: 600; line-height: 1.3; white-space: nowrap; opacity: 0; visibility: hidden;
   transition: opacity var(--dur-fast) var(--ease-out), visibility 0s linear var(--dur-fast);
 }
-.dock-tip kbd { font: inherit; opacity: 0.7; }
-.dock-keys { display: inline-flex; align-items: center; gap: var(--sp-2); }
-.dock-keys kbd { padding: 0 var(--sp-2h); background: none; border-color: color-mix(in srgb, var(--surface) 40%, transparent); color: inherit; }
-/* "Go to…" (G, app/GoTo.tsx): the pages and their letters, just above the dock and over an open ticket. */
+.rail-keys { display: inline-flex; align-items: center; gap: var(--sp-2); }
+.rail-keys kbd { padding: 0 var(--sp-2h); background: none; border-color: color-mix(in srgb, var(--surface) 40%, transparent); color: inherit; }
+:is(.rail-item:is(:hover, :focus-visible), .rail-more:has(> div .more-btn:is(:hover, :focus-visible))) > .rail-tip { opacity: 1; visibility: visible; transition-delay: var(--dur-base); }
+/* Not beside an open window of the column, nor over the address while it is typed. */
+:is(.rail:has([aria-expanded="true"], .usage-pop), .app:has(.wv-address input:focus) .rail) :is(.rail-item, .rail-more) > .rail-tip { opacity: 0; visibility: hidden; }
+/* The ⋯ menu and the plan use window (the Chat page): beside the column, up from the window's bottom. */
+.rail :is(.usage, .header-menu) { position: static; }
+.rail .usage { display: contents; }
+.rail .plan-foot { display: none; }
+.rail :is(.header-menu-list, .usage-pop) { position: fixed; top: auto; right: auto; bottom: var(--sp-4); left: calc(var(--rail-w) + var(--sp-3)); max-width: calc(100vw - var(--rail-w) - 2 * var(--sp-3)); max-height: calc(var(--page-h) - 2 * var(--sp-4)); overflow-y: auto; }
+.rail .header-menu-list { width: max-content; min-width: var(--topbar-menu-w); }
+/* "Go to…" (G, app/GoTo.tsx): the pages and their letters, at the bottom of the page and over an open ticket. */
 .goto {
-  position: fixed; left: 50%; bottom: calc(var(--dock-room, var(--sp-7)) + var(--sp-3)); transform: translateX(-50%); z-index: var(--z-menu); width: min(460px, 92vw); padding: var(--sp-4);
+  position: fixed; left: calc(50% + var(--page-left) / 2); bottom: var(--sp-7); transform: translateX(-50%); z-index: var(--z-menu); width: min(460px, 92vw); padding: var(--sp-4);
   background: var(--surface); color: var(--text); border: 1px solid var(--border); border-radius: var(--r-bubble); box-shadow: var(--shadow-pop); outline: none;
   animation: fade-in var(--dur-fast) var(--ease-out);
 }
@@ -10441,14 +10425,9 @@ div.phone-who > .ticket-title, .pw-status .question-link { min-height: var(--tap
 .goto .menu-item { min-height: var(--tap-desk); }
 .goto kbd { color: var(--text); }
 @media (prefers-reduced-motion: reduce) { .goto { animation: none; } }
-.dock-item:is(:hover, :focus-visible) .dock-tip { opacity: 1; visibility: visible; transition-delay: var(--dur-base); }
-/* The browser opened beside the chat, and the dock moved under a mouse that rests: no tip while the address is typed. */
-.app:has(.wv-address input:focus) .dock-item:hover .dock-tip { opacity: 0; visibility: hidden; }
-/* The faces sit on the dock's line at the right, so they cover no tile either. */
-.app:has(.dock) .ai-stack { bottom: var(--sp-5); }
 @media (prefers-reduced-motion: reduce) {
-  .dock-item, .dock-tip, .board.bento .card { transition: none; }
-  .dock-item:active, .board.bento .card:hover { transform: none; }
+  .rail :is(.rail-item, .more-btn, .rail-tip), .board.bento .card { transition: none; }
+  .board.bento .card:hover { transform: none; }
   .need-trace { animation: none; }
   .need-clear-row { animation: none; }
 }
@@ -10520,7 +10499,7 @@ div.phone-who > .ticket-title, .pw-status .question-link { min-height: var(--tap
 /* Short screens, the other pages (Schedules, Automations, Board settings, Connections, Team, Memory): the same one scroller.
    Notices scroll away, and each page's title, tabs and filters scroll with its list and detail, so the content always
    gets the height. Board settings keeps its footer (Save) pinned just above the phone bar; --phone-nav-h is the bar's
-   measured height (PhoneNav.tsx), 0 on computers, where the board handles dock spacing. */
+   measured height (PhoneNav.tsx), 0 on computers. */
 @media (max-height: 480px) {
   .app-col:has(> :is(.routine-page, .settings-page, .team-page)) {
     overflow-y: auto; overscroll-behavior: contain;
@@ -10546,32 +10525,26 @@ div.phone-who > .ticket-title, .pw-status .question-link { min-height: var(--tap
    The strips stand beside the page in the column, not in it, so no page gets the room twice; they run under a side panel, so theirs
    starts at the window's edge (--page-cover). */
 @media (max-height: 480px) and (min-width: 721px) {
-  .app:has(.dock):has(.ai-fab) .app-col > :is(.team-page, .routine-page, .settings-page, .phone-inbox, .messages-page, .banner, .access-open) { --faces-w: calc(var(--right-cover, 0px) - var(--page-cover) + var(--ai-face) + var(--sp-5)); }
-  .app:has(.dock):has(.ai-fab) .app-col > .team-page :is(.tp-list, .tp-side, .tp-single) { padding-right: var(--faces-w); }
-  .app:has(.dock):has(.ai-fab) .app-col > .team-page :is(.tp-top, .bset-scope, .bset-pane) { padding-right: calc(var(--faces-w) + var(--sp-5)); }
-  .app:has(.dock):has(.ai-fab) .app-col > .routine-page > header { padding-right: calc(var(--faces-w) + var(--sp-5)); }
-  .app:has(.dock):has(.ai-fab) .app-col > .routine-page :is(.routine-content, .routine-empty) { padding-right: var(--faces-w); }
-  .app:has(.dock):has(.ai-fab) .app-col > .settings-page .bset-pane { padding-right: calc(var(--faces-w) + var(--sp-5)); }
-  .app:has(.dock):has(.ai-fab) .app-col > .connections-page :is(.form.mcp, .cx-bar, .cx-body) { padding-right: calc(max(var(--faces-w), (100% - var(--defaults-w)) / 2) + var(--sp-5)); }
-  .app:has(.dock):has(.ai-fab) .app-col > .phone-inbox { padding-right: max(var(--sp-5), calc(var(--faces-w) + var(--sp-5) - max(0px, (100% - var(--page-cover) - var(--inbox-w)) / 2))); }
-  .app:has(.dock):has(.ai-fab) .app-col > .messages-page .messages-body { padding-right: max(var(--sp-5), calc(var(--faces-w) + var(--sp-5) - max(0px, (100% - var(--message-w)) / 2))); }
+  .app:has(.rail):has(.ai-fab) .app-col > :is(.team-page, .routine-page, .settings-page, .phone-inbox, .messages-page, .banner, .access-open) { --faces-w: calc(var(--right-cover, 0px) - var(--page-cover) + var(--ai-face) + var(--sp-5)); }
+  .app:has(.rail):has(.ai-fab) .app-col > .team-page :is(.tp-list, .tp-side, .tp-single) { padding-right: var(--faces-w); }
+  .app:has(.rail):has(.ai-fab) .app-col > .team-page :is(.tp-top, .bset-scope, .bset-pane) { padding-right: calc(var(--faces-w) + var(--sp-5)); }
+  .app:has(.rail):has(.ai-fab) .app-col > .routine-page > header { padding-right: calc(var(--faces-w) + var(--sp-5)); }
+  .app:has(.rail):has(.ai-fab) .app-col > .routine-page :is(.routine-content, .routine-empty) { padding-right: var(--faces-w); }
+  .app:has(.rail):has(.ai-fab) .app-col > .settings-page .bset-pane { padding-right: calc(var(--faces-w) + var(--sp-5)); }
+  .app:has(.rail):has(.ai-fab) .app-col > .connections-page :is(.form.mcp, .cx-bar, .cx-body) { padding-right: calc(max(var(--faces-w), (100% - var(--defaults-w)) / 2) + var(--sp-5)); }
+  .app:has(.rail):has(.ai-fab) .app-col > .phone-inbox { padding-right: max(var(--sp-5), calc(var(--faces-w) + var(--sp-5) - max(0px, (100% - var(--page-cover) - var(--inbox-w)) / 2))); }
+  .app:has(.rail):has(.ai-fab) .app-col > .messages-page .messages-body { padding-right: max(var(--sp-5), calc(var(--faces-w) + var(--sp-5) - max(0px, (100% - var(--message-w)) / 2))); }
   /* Schedules beside an open side panel: what is left is too narrow for two columns, so the list stands over the detail, with its own
      scroll (a schedule picked low in a long list still shows its detail). */
-  .app:has(.dock):has(.ai-fab):has(.side-panels:not([hidden])) .app-col > .routine-page > header { flex-wrap: wrap; }
-  .app:has(.dock):has(.ai-fab):has(.side-panels:not([hidden])) .app-col > .routine-page .routine-columns { flex-direction: column; }
-  .app:has(.dock):has(.ai-fab):has(.side-panels:not([hidden])) .app-col > .routine-page .routine-list { flex: none; max-height: 40dvh; padding-right: calc(var(--faces-w) + var(--sp-5)); padding-bottom: var(--sp-5); border-right: 0; border-bottom: 1px solid var(--border); }
-  .app:has(.dock):has(.ai-fab):has(.side-panels:not([hidden])) .app-col > .routine-page :is(.routine-columns, .routine-content) { flex-shrink: 0; overflow: visible; }
-  .app:has(.dock):has(.ai-fab):has(.side-panels:not([hidden])) .app-col > .routine-page { height: auto; }
-  .app:has(.dock):has(.ai-fab) .app-col > :is(.banner, .access-open) { padding-right: calc(var(--page-cover) + var(--faces-w) + var(--sp-5)); }
+  .app:has(.rail):has(.ai-fab):has(.side-panels:not([hidden])) .app-col > .routine-page > header { flex-wrap: wrap; }
+  .app:has(.rail):has(.ai-fab):has(.side-panels:not([hidden])) .app-col > .routine-page .routine-columns { flex-direction: column; }
+  .app:has(.rail):has(.ai-fab):has(.side-panels:not([hidden])) .app-col > .routine-page .routine-list { flex: none; max-height: 40dvh; padding-right: calc(var(--faces-w) + var(--sp-5)); padding-bottom: var(--sp-5); border-right: 0; border-bottom: 1px solid var(--border); }
+  .app:has(.rail):has(.ai-fab):has(.side-panels:not([hidden])) .app-col > .routine-page :is(.routine-columns, .routine-content) { flex-shrink: 0; overflow: visible; }
+  .app:has(.rail):has(.ai-fab):has(.side-panels:not([hidden])) .app-col > .routine-page { height: auto; }
+  .app:has(.rail):has(.ai-fab) .app-col > :is(.banner, .access-open) { padding-right: calc(var(--page-cover) + var(--faces-w) + var(--sp-5)); }
   /* An open ticket dims and covers the whole page: its width doesn't count, or the strips' words would be squeezed and the page move. */
-  .app:has(.dock):has(.ai-fab):has(.drawer-wrap) .app-col > :is(.routine-page, .settings-page, .phone-inbox, .messages-page, .banner, .access-open) { --faces-w: calc(var(--ai-face) + var(--sp-5)); }
+  .app:has(.rail):has(.ai-fab):has(.drawer-wrap) .app-col > :is(.routine-page, .settings-page, .phone-inbox, .messages-page, .banner, .access-open) { --faces-w: calc(var(--ai-face) + var(--sp-5)); }
 }
-/* Short screens: the open chat window may also use the dock's strip (it covers the dock only while open; minimise
-   brings it back), so a draft, Send and a few lines of the conversation all fit. */
-@media (max-height: 480px) {
-  .app:has(.dock) { --chat-floor: var(--sp-3); }
-}
-
 /* ============ Desktop icon buttons beside another control: a 40px square each (pass 9 class sweep) ============
    A click 19px off an icon's centre must not land on its neighbour, so every icon button that sits next to another
    control gets a real 40px box (no invisible ring, so neighbouring targets never overlap). Phones keep their own 44px
@@ -10598,11 +10571,9 @@ div.phone-who > .ticket-title, .pw-status .question-link { min-height: var(--tap
    words stand in a soft grey bubble here. */
 .chatp { --row-on: color-mix(in srgb, var(--text) 5%, var(--bg)); --chatp-w: 720px; --chatp-box: 752px; --bar-room: 0px; --me-bubble: var(--surface-2); --on-me-bubble: var(--text); position: relative; background: var(--bg); flex: 1; min-width: 0; min-height: 0; display: grid; grid-template-columns: var(--chatp-l, 300px) minmax(0, 1fr) var(--chatp-r, 380px); }
 .chatp > * { min-width: 0; min-height: 0; overflow-y: auto; }
-/* Under 1280px: the chat and one side. Both then end above the dock, so it covers no button. */
+/* Under 1280px: the chat and one side. */
 .chatp.narrow.side-tickets { grid-template-columns: minmax(0, 1fr) var(--chatp-r, 380px); }
 .chatp.narrow.side-mates { grid-template-columns: var(--chatp-l, 300px) minmax(0, 1fr); }
-.app:has(.dock) .chatp.narrow > :is(.chatp-mates, .chatp-chat, .chatp-side), .app:has(.dock) .chatp.narrow > .chatp-web-box > :not([data-full]) { --chatp-dock: var(--dock-room); padding-bottom: var(--dock-room); }
-.app:has(.dock) .chatp.narrow > .chatp-note { margin-bottom: var(--dock-room); }
 /* The edge between two columns: 13px to grab, a line once the mouse, the keyboard or a drag is on it. */
 .chatp > .chatp-edge { position: absolute; top: 0; bottom: 0; width: 13px; overflow: visible; z-index: var(--z-badge); cursor: col-resize; touch-action: none; }
 .chatp-edge.is-mates { left: calc(var(--chatp-l) - var(--sp-3) + var(--sp-1)); }
@@ -10626,34 +10597,29 @@ div.phone-who > .ticket-title, .pw-status .question-link { min-height: var(--tap
 .chatp-mates .chatp-head { padding: 0 var(--sp-4) 0 var(--sp-5); }
 .chatp-mates .chatp-head h2 { flex: 1; }
 .chatp-mates-list { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; padding: 0 0 var(--sp-3) var(--sp-3); }
-/* The page has no top bar on a computer. Its Inbox, plan use and ⋯ stand in a row under the teammates, or in the corner of a
-   narrow window, and open upwards: the column (.chatp-mates) or the window (.chatp-corner) is what their windows hang in. */
+/* The page has no top bar on a computer. Its Inbox, plan use and ⋯ stand in a row under the teammates and open
+   upwards: the column (.chatp-mates) is what their windows hang in. While it isn't on screen the icon column has them. */
 .chatp-foot { flex: none; display: flex; align-items: center; gap: var(--sp-1); min-height: 60px; padding: 0 var(--sp-3); border-top: 1px solid var(--border); }
 .chatp-foot .btn { min-height: var(--tap-desk); gap: var(--sp-3); }
 .chatp-foot .topbar-count { position: static; }
 .chatp-foot .usage { min-width: 0; margin-left: auto; }
-:is(.chatp-foot, .chatp-corner) :is(.more-btn, .web-btn) { width: var(--tap-desk); height: var(--tap-desk); }
+.chatp-foot :is(.more-btn, .web-btn) { width: var(--tap-desk); height: var(--tap-desk); }
 .chatp-foot .usage-pill { min-height: 32px; }
 /* What doesn't fit beside the first meter wraps out of sight: its own window shows them all. */
 .chatp-foot .plan-meters { min-width: 0; flex-wrap: wrap; max-height: 36px; overflow: clip; }
 .chatp-foot .plan-meter { min-height: 32px; padding-inline: var(--sp-2h); }
-:is(.chatp-foot, .chatp-corner) :is(.usage, .header-menu, .plan-meter-wrap) { position: static; }
+.chatp-foot :is(.usage, .header-menu, .plan-meter-wrap) { position: static; }
 .chatp-foot .plan-tip { top: auto; bottom: 60px; left: auto; right: var(--sp-3); }
 .chatp-foot .header-menu-list { top: auto; bottom: 60px; right: var(--sp-3); max-height: calc(100% - 60px - var(--sp-3)); }
-.chatp-foot .usage-pop { top: auto; bottom: calc(var(--dock-room) - var(--sp-3)); left: var(--sp-3); max-height: calc(100% - var(--dock-room)); }
+.chatp-foot .usage-pop { top: auto; bottom: 60px; left: var(--sp-3); max-height: calc(100% - 60px - var(--sp-3)); }
 /* Its last line counts one board's runs: not here. */
-:is(.chatp-foot, .chatp-corner) .plan-foot { display: none; }
-:is(.chatp-foot, .chatp-corner) .header-menu-list { width: max-content; min-width: var(--topbar-menu-w); }
-.chatp-corner { position: fixed; inset: var(--share-bar) 0 0; z-index: var(--z-panel); display: flex; align-items: flex-end; gap: var(--sp-2h); padding: 0 0 calc(var(--sp-5) + var(--sp-3h)) var(--sp-4); pointer-events: none; }
-.chatp-corner > * { pointer-events: auto; }
-.chatp-corner :is(.header-menu-list, .usage-pop) { top: auto; bottom: calc(var(--dock-room) - var(--sp-3)); left: var(--sp-4); right: auto; max-height: calc(100% - var(--dock-room)); }
+.chatp-foot .plan-foot { display: none; }
+.chatp-foot .header-menu-list { width: max-content; min-width: var(--topbar-menu-w); }
 /* The restart that waits: a line above the row, in a narrow window under both columns. */
 .chatp-note { flex: none; padding: var(--sp-2h) var(--sp-4); }
 .chatp.narrow { grid-template-rows: minmax(0, 1fr); }
 .chatp.narrow > .chatp-note { grid-column: 1 / -1; }
-@media (pointer: coarse) { .chatp-corner .icon-btn { width: var(--tap); height: var(--tap); } .chatp-foot :is(.btn, .plan-meter, .usage-pill) { min-height: var(--tap); } .chatp-foot .plan-meters { max-height: calc(var(--tap) + var(--sp-2)); } .chatp-foot :is(.more-btn, .web-btn) { width: var(--tap); height: var(--tap); } }
-/* The dock makes room for the corner where both don't fit with it in the middle. */
-@media (720px < width <= 930px) { .app:has(.chatp-corner) .dock { left: auto; right: var(--sp-4); transform: none; } }
+@media (pointer: coarse) { .chatp-foot :is(.btn, .plan-meter, .usage-pill) { min-height: var(--tap); } .chatp-foot .plan-meters { max-height: calc(var(--tap) + var(--sp-2)); } .chatp-foot :is(.more-btn, .web-btn) { width: var(--tap); height: var(--tap); } }
 /* The teammates, one row each, the main one first with its star. The open one is tinted. */
 .chatp-mate { flex: none; display: flex; align-items: center; gap: var(--sp-4); width: 100%; min-height: 56px; padding: var(--sp-3); border: 0; border-radius: var(--r-md); background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
 .chatp-mate[aria-current] { background: var(--accent-soft); }
@@ -10912,18 +10878,15 @@ button.tk-go:active { opacity: 0.75; }
 .chatp .floats > .chat-jump > .jump-latest:not(.fresh) { border-color: var(--glass-line); }
 .chatp .chat > .chat-composer > textarea::placeholder, .chatp .chat > .chat-composer .image-pick-group .btn.image-pick.add-pick { color: var(--glass-muted); opacity: 1; }
 .chatp .chat > .chat-composer > .form-error { margin-bottom: var(--sp-2); padding: var(--sp-2h) var(--sp-3h); border-radius: var(--r-md); background: var(--err-soft); }
-/* The message box floats: the messages fill the whole chat and run on behind it, what stands over it, and the dock.
+/* The message box floats: the messages fill the whole chat and run on behind it and what stands over it.
    .chatp-clear takes the room that is left, so useCovered.ts knows how much is covered (--chatp-under). Only the box and
    what stands over it take taps: beside them they go to the messages. */
 .app .chatp > .chatp-chat:has(> .chatp-body > .chat.floats) { padding-bottom: 0; }
-.chatp .floats { position: relative; padding-bottom: var(--chatp-dock, 0px); }
+.chatp .floats { position: relative; padding-bottom: var(--chatp-end, 0px); }
 .chatp .floats > .chat-log { position: absolute; inset: 0; scroll-padding-bottom: calc(var(--chatp-under, 0px) + var(--sp-4)); }
 .chatp-clear { flex: 1; min-height: 0; pointer-events: none; }
 .chatp .floats > :is(.banner, .chatp-undo, .chat-composer) { position: relative; z-index: var(--z-raised); }
 .chatp .floats > .banner { box-shadow: var(--shadow-pop); }
-/* A narrow window: the Inbox, Browser and ⋯ at the bottom left stand over the messages too, so they get the glass. */
-.chatp.narrow.side-tickets:has(.floats) .chatp-corner { padding-left: var(--sp-5); }
-.chatp.narrow.side-tickets:has(.floats) .chatp-corner .icon-btn { border-radius: var(--r-pill); color: var(--glass-muted); background: var(--glass); backdrop-filter: blur(6px) saturate(1.4); -webkit-backdrop-filter: blur(6px) saturate(1.4); box-shadow: 0 0 0 1px var(--glass-line), var(--shadow-pop); }
 .chatp .floats > .chatp-undo { pointer-events: none; }
 .chatp .floats > .chatp-undo > div { pointer-events: auto; }
 .chatp .floats > .chat-composer:has(.sheet-wrap) { z-index: var(--z-sheet); }
@@ -10932,7 +10895,7 @@ button.tk-go:active { opacity: 0.75; }
 }
 @media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
   .chatp { --glass: var(--surface); --glass-line: var(--border-strong); }
-  .chatp .chat > .chat-composer::before, .chatp .floats > .chat-jump > .jump-latest:not(.fresh), .chatp.narrow.side-tickets:has(.floats) .chatp-corner .icon-btn { backdrop-filter: none; -webkit-backdrop-filter: none; }
+  .chatp .chat > .chat-composer::before, .chatp .floats > .chat-jump > .jump-latest:not(.fresh) { backdrop-filter: none; -webkit-backdrop-filter: none; }
   .chatp .chat > .chat-composer:focus-within { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent), var(--shadow-pop); }
 }
 /* A file dragged over the chat: the box is tinted too. */
@@ -10947,7 +10910,7 @@ button.tk-go:active { opacity: 0.75; }
   /* The words are 720px wide at most, in the middle. The messages scroll over the whole column, so their bar is at its edge. */
   .chatp > .chatp-chat { --chatp-side: max(var(--sp-6), calc((100% - var(--chatp-w)) / 2)); }
   .chatp > .chatp-chat { --chatp-box-side: max(var(--sp-5), calc((100% - var(--chatp-box)) / 2)); }
-  .app:has(.dock) .chatp.wide > .chatp-chat { --chatp-dock: calc(var(--dock-room) + var(--sp-2)); padding-bottom: var(--chatp-dock); }
+  .chatp > .chatp-chat { --chatp-end: var(--sp-4); padding-bottom: var(--chatp-end); }
   .chatp-chat > .chatp-head { padding-inline: var(--chatp-side); }
   .chatp .qc-thread .chat-log { gap: calc(var(--sp-5) + var(--sp-2)); padding: var(--sp-5) calc(var(--chatp-side) - var(--bar-room)) calc(var(--sp-6) + var(--chatp-under, 0px)); }
   /* Copy and the time show on hover: they leave no empty line. */
@@ -10956,7 +10919,6 @@ button.tk-go:active { opacity: 0.75; }
   .chatp .me-actions { min-height: var(--tap-desk); }
   .chatp .user-msg:not(:hover, :focus-within) .msg-time:not(.sending > *) { opacity: 0; }
   .chatp .qc-thread > .chat-composer { margin-inline: var(--chatp-box-side); }
-  .chatp.narrow .chat > .chat-composer { margin-bottom: var(--sp-1); }
   .chatp .qc-thread > .chat-jump { margin-inline: calc(var(--chatp-side) - var(--sp-4)); }
   .chatp .chat > .chat-composer { padding: var(--sp-3); grid-template-areas: "top top top top" "files files files files" "err err err err" "text text text text" "plus . ctx go" "meta meta meta meta"; grid-template-columns: auto minmax(0, 1fr) auto auto; }
   .chatp .chat > .chat-composer > textarea { min-height: var(--tap-desk); padding: var(--sp-2) var(--sp-3) var(--sp-2h); }
@@ -10988,18 +10950,10 @@ button.tk-go:active { opacity: 0.75; }
   .app-col:has(> .chat-page) { overflow: hidden; }
   .app-col > .team-page.chat-page { flex: 1; min-height: 0; overflow: hidden; }
 }
-/* A phone on its side: only the messages scroll there too, so the message box always stands above the dock. */
+/* A phone on its side: only the messages scroll there too, so the message box is always in view. */
 @media (max-height: 480px) and (min-width: 721px) {
-  .app-col > .team-page.chat-page { flex: 1 0 0; min-height: calc(var(--dock-room) + 160px); overflow: hidden; }
+  .app-col > .team-page.chat-page { flex: 1 0 0; min-height: 160px; overflow: hidden; }
 }
-/* With its keyboard open too: the dock and the corner make room for the message box, and come back with the height. */
-@media (max-height: 299px) and (min-width: 721px) {
-  .app:has(.chat-page) :is(.dock, .chatp-corner) { display: none; }
-  .app:has(.dock) .chatp.narrow > :is(.chatp-mates, .chatp-chat, .chatp-side), .app:has(.dock) .chatp.narrow > .chatp-web-box > :not([data-full]), .app:has(.dock) .chatp.wide > .chatp-chat { --chatp-dock: 0px; padding-bottom: 0; }
-  .chatp.wide .chat > .chat-composer { margin-bottom: var(--sp-3); }
-  .app-col > .team-page.chat-page { min-height: 160px; }
-}
-
 /* ---- The Chat page: all tickets, and the ticket beside the chat ---- */
 .chatp > .chatp-side { display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); overflow: hidden; }
 /* The list and the ticket lie in the same place; the one that is off keeps its scroll place and its page. */
@@ -11096,9 +11050,6 @@ button.tk-go:active { opacity: 0.75; }
 .chatp.narrow.web > :is(.chatp-mates, .chatp-chat) { grid-area: 1 / 1; }
 .chatp.narrow.web > .chatp-side, .chatp.narrow.side-mates.web > .chatp-chat { grid-area: 1 / 2; }
 .chatp-web[data-full] { position: fixed; inset: var(--share-bar) 0 0; z-index: var(--z-modal); border: 0; }
-/* The dock stands under the middle of the chat, also between two sides of different widths. */
-.app:has(.chatp.wide) .dock { left: calc(50% + (var(--chatp-l, 300px) - var(--chatp-r, 380px)) / 2); }
-.app:has(.chatp.wide.web) .dock { left: calc(var(--chat-beside) / 2); }
 .chatp-row-answer { padding: 0 0 var(--sp-3); }
 .chatp-row-answer > .tk-answer { padding-inline: var(--sp-3); }
 /* A stopped ticket's one button stands where Answer does; words about a failed tap get a line of their own. */
@@ -11122,8 +11073,8 @@ button.tk-go:active { opacity: 0.75; }
 :root[data-in-ticket-frame] .drawer-wrap { animation: none; }
 :root[data-in-ticket-frame]:not([data-nested]) .panel-head .phone-back { display: none; }
 :root[data-in-ticket-frame]:not([data-nested]) .panel-head { padding-left: var(--sp-5); }
-/* On a computer's width (full screen) it has no edge to drag, no × of its own and no dock: the bar above the frame closes it. */
-:root[data-in-ticket-frame] :is(.dock, .drawer-resize) { display: none; }
+/* On a computer's width (full screen) it has no edge to drag and no × of its own: the bar above the frame closes it. */
+:root[data-in-ticket-frame] .drawer-resize { display: none; }
 :root[data-in-ticket-frame]:not([data-nested]) .panel-head .head-close { display: none; }
 :root[data-in-ticket-frame] .drawer-wrap > .panel { border: 0; box-shadow: none; animation: none; }
 :root[data-in-ticket-frame] .app-col > .load-state { padding: var(--sp-5); }
@@ -11185,7 +11136,7 @@ button.tk-go:active { opacity: 0.75; }
 .card-person.cut p:first-child { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
 
 /* Someone wants in, or waits: floats over the page. */
-.share-float { position: fixed; z-index: var(--z-share); left: 50%; top: calc(var(--share-bar) + var(--sp-3h)); transform: translateX(-50%); width: var(--share-float-w); max-width: calc(100% - var(--sp-6)); display: flex; align-items: center; gap: var(--sp-4);
+.share-float { position: fixed; z-index: var(--z-share); left: calc(50% + var(--page-left) / 2); top: calc(var(--share-bar) + var(--sp-3h)); transform: translateX(-50%); width: var(--share-float-w); max-width: calc(100% - var(--page-left) - var(--sp-6)); display: flex; align-items: center; gap: var(--sp-4);
   padding: var(--sp-4); border-radius: var(--r-md); background: var(--surface); color: var(--text); box-shadow: 0 0 0 2px var(--share-fill), var(--shadow-panel); animation: share-drop var(--dur-slow) var(--ease-out); }
 @keyframes share-drop { from { opacity: 0; transform: translate(-50%, -14px); } }
 .panel-main { position: relative; }

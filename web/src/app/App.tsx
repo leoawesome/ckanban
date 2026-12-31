@@ -42,9 +42,9 @@ import { OPEN_BROWSERS_EVENT } from "../features/browsers/BrowserChoice";
 import { startPushClient } from "../features/helper/push";
 import { PushPrompt } from "../features/helper/PushPrompt";
 import { PhoneAccessDialog } from "../features/settings/PhoneAccessDialog";
-import { chatSays, lessonsText, menuTabSays, PhoneMenu, PHONE_TAB_NAMES, PhoneNav, type PhoneTab } from "./PhoneNav";
+import { chatSays, inboxSays, lessonsText, menuTabSays, PhoneMenu, PHONE_TAB_NAMES, PhoneNav, type PhoneTab } from "./PhoneNav";
 import { PanelButtons } from "./PanelButtons";
-import { Dock } from "../features/dock/Dock";
+import { Rail } from "../features/rail/Rail";
 import { useAppBadge } from "../features/helper/appBadge";
 import { useBoardSounds } from "../features/helper/useBoardSounds";
 import { useShipEvents } from "../features/ship/useShipEvents";
@@ -144,7 +144,7 @@ import { useSnooze } from "./useSnooze";
 import { useTracking } from "./useTracking";
 import { useAppKeys } from "./useAppKeys";
 import { ChatBrowser, InAppHost } from "../features/webview/AppBrowser";
-import { ChatCorner, type ChatTools } from "../features/chatpage/ChatTools";
+import type { ChatTools } from "../features/chatpage/ChatTools";
 import { goKeys, type GoPage } from "./keynav";
 import { closeFramedTicket, enterTicketFrame, FRAME_GO, frameGo, useTicketFrame, type FrameGo } from "./ticketFrame";
 import { FramedState } from "./FramedState";
@@ -211,11 +211,6 @@ const panelsModule = (): Promise<PanelsModule> => import("../features/chat/SideP
 const SidePanels = lazy(panelsModule);
 const PhonePanels = lazy(() => panelsModule().then((m) => ({ default: m.PhonePanels })));
 
-
-/** The Chat page isn't there yet: Inbox and ⋯ are. */
-const ChatLoading = ({ corner, text }: { corner: ReactNode; text: string }) => (
-  <><div className="empty"><span className="spinner" /> {text}</div><ChatCorner>{corner}</ChatCorner></>
-);
 
 export function App() {
   /** This page is the ticket beside the chat (ticketFrame.ts): only the ticket, nothing of the board around it. */
@@ -898,7 +893,7 @@ export function App() {
     }
   }, [slug]);
 
-  // Leaving a page with a ticket open over it (the dock buttons stay in reach on a computer): close the ticket
+  // Leaving a page with a ticket open over it (the icon column stays in reach on a computer): close the ticket
   // first, so its history entry and the page's go in order.
   const afterTicket = useRef<(() => void) | null>(null);
   const offTicket = useRef((fn: () => void) => fn());
@@ -1517,7 +1512,7 @@ export function App() {
     { label: "Report a bug", icon: <BugIcon />, onSelect: () => setBugReport(true) },
   ];
   const browsersTitle = "Add board browsers, sign in, and pick which browsers each board uses";
-  // The desktop top bar's ⋯: what has no button of its own there or in the dock.
+  // The desktop top bar's ⋯: what has no button of its own there or in the icon column.
   const desktopMore = menuItems.filter((it) => !["Terminal", "Files", "Schedules", "Memory", "Dreaming", "Board settings"].includes(it.label));
   // The Chat page has no Browsers button, so it is in its ⋯.
   const chatMore = desktopMore.flatMap((it) => (it.label === "Connections"
@@ -1698,7 +1693,7 @@ export function App() {
     return !!newOn;
   };
   /**
-   * G then a letter: the same handlers as the dock and top bar buttons. Those can't be reached with a ticket open, so
+   * G then a letter: the same handlers as the icon column and top bar buttons. Those can't be reached with a ticket open, so
    * these also take the ticket out of the way (Memory, Dreaming and a new Schedules tab do by themselves, and Back returns
    * to it), and ask first when its description has unsaved edits.
    */
@@ -1862,10 +1857,12 @@ export function App() {
   const total = inboxRows.total, urgentRows = inboxRows.urgent.length;
   const usageTaken = useCallback(() => setUsageRequest(null), []);
   const chatMenu = useRef<HTMLDivElement>(null);
+  /** On the Chat page: its teammates, with the row under them, are on screen. */
+  const [matesShown, setMatesShown] = useState(false);
   const browserButton = (
     <button type="button" className="icon-btn web-btn" data-browser-button aria-label="Browser" title="Browser: look at a web page beside the chat" aria-pressed={webOpen} onClick={() => setWebOpen((on) => !on)}><WindowIcon /></button>
   );
-  /** What the Chat page keeps of the top bar: a row under its teammates, in a narrow window two icons in the corner. */
+  /** What the Chat page keeps of the top bar: a row under its teammates. While they aren't on screen the icon column has it. */
   const chatTools: ChatTools | undefined = barless ? {
     note: pill ? <RestartNote note={pill} /> : null,
     row: <>
@@ -1874,28 +1871,28 @@ export function App() {
       {browserButton}
       <HeaderMenu icon={<MoreIcon />} items={chatMore} footer={menuFooter} />
     </>,
-    corner: <>
-      <InboxButton total={total} urgent={urgentRows} onOpen={() => showPhoneTab("inbox")} />
-      {browserButton}
-      <div ref={chatMenu}>
-        <HeaderMenu icon={<MoreIcon />} footer={menuFooter} items={[{
-          label: "Plan usage", icon: <BoltIcon />, keys: goKeys("usage"), sub: usageAlert ?? undefined,
-          onSelect: () => {
-            // Its window has no button of its own here: Esc in it leaves the keyboard on the ⋯.
-            chatMenu.current?.querySelector("button")?.focus();
-            setUsageRequest({ at: Date.now() });
-          },
-        }, ...chatMore]} />
-      </div>
-      <StatusPill state={usage} openRequest={usageRequest} onTaken={usageTaken} onOpenUse={openUse} popupOnly />
-    </>,
   } : undefined;
-  // The dock's red count: cards in this board's Need me.
+  /** The same, in the icon column. Plan use has no button there: ⋯ starts with it. */
+  const railMore = barless && !matesShown && <>
+    <div ref={chatMenu}>
+      <HeaderMenu icon={<MoreIcon size={20} />} title="" footer={menuFooter} items={[{
+        label: "Plan usage", icon: <BoltIcon />, keys: goKeys("usage"), sub: usageAlert ?? undefined,
+        onSelect: () => {
+          // Its window has no button of its own here: Esc in it leaves the keyboard on the ⋯.
+          chatMenu.current?.querySelector("button")?.focus();
+          setUsageRequest({ at: Date.now() });
+        },
+      }, ...chatMore]} />
+    </div>
+    <StatusPill state={usage} openRequest={usageRequest} onTaken={usageTaken} onOpenUse={openUse} popupOnly />
+  </>;
+  // The icon column's red count: cards in this board's Need me.
   const needMe = useMemo(() => ownBoard ? 0 : visibleTickets.filter(t => boardColumnOf(t) === "review").length, [visibleTickets, ownBoard]);
+  const boardPage = !routine && !msgRoute && phoneTab === "board" && !schedulesOpen && !automationsOpen && !connections;
   const compactSearch = phone && !msgRoute && !routine && phoneSearch && phoneTab === "board";
   /** One page for every board, so no key. */
   const chatShownPage = () => (
-    <ChatPage page={chatPage} phone={phone} tools={chatTools} web={webOpen} onWeb={setWebOpen} onDirty={setSettingsDirty} covered={!!openId} place={chatPlace} onPlace={setChatPlace} onOpenTicket={(board, id, asked) => { openTicket(id, board, true, true); if (asked) setWriteIn(id); }}
+    <ChatPage page={chatPage} phone={phone} tools={chatTools} onMates={setMatesShown} web={webOpen} onWeb={setWebOpen} onDirty={setSettingsDirty} covered={!!openId} place={chatPlace} onPlace={setChatPlace} onOpenTicket={(board, id, asked) => { openTicket(id, board, true, true); if (asked) setWriteIn(id); }}
       onOpenTeammate={(name) => openTeam(name ? { action: "open", name } : undefined)} />
   );
   const teamPage = (board: string, name: string) => (
@@ -1927,6 +1924,26 @@ export function App() {
       {ticketDiscard.dialog}
       {goOpen && <GoTo board={slugKnown} chat={!!chatPage.state?.on} onClose={closeGo} />}
       <HintLegend letter={barless ? "K" : "B"} />
+      {/* First, as it stands at the left edge. There from the first moment, so nothing moves aside for it. */}
+      {!phone && !framed && (profile || chatAlone || !profiles || barless || (noBoards && !chatPage.state)) && (
+        <Rail onNew={() => { if (profiles) addTicket(); }} places={[
+          // No number where the page shows it: the Need me tile, the Chat page's tickets and teammates. The name keeps it.
+          { id: "board", label: "Board", keys: goKeys("board"), on: boardPage, onSelect: () => showPhoneTab("board"),
+            badge: boardPage || barless ? undefined : needMe, says: needMe ? `${needMe} ${needMe === 1 ? "ticket needs" : "tickets need"} you` : undefined },
+          ...(chatPage.state?.on !== false ? [{ id: "chat" as const, label: "Chat", keys: goKeys("chat"), on: phoneTab === "chat" && !routine && !msgRoute, onSelect: () => openChatPage(),
+            badge: barless ? undefined : chatPage.state?.fresh, says: chatSays(chatPage.state?.fresh ?? 0) }] : []),
+          { id: "schedules", label: "Schedules", keys: goKeys("schedules"), on: !!routine && !msgRoute, onSelect: () => openSchedules(),
+            badge: scheduleFails || undefined, says: scheduleFails ? `${scheduleFails} ${scheduleFails === 1 ? "schedule" : "schedules"} had an error on the last run` : undefined },
+          { id: "team", label: "Team", keys: ["T"], on: phoneTab === "team" && !routine && !msgRoute, onSelect: () => openTeam(), says: huddlesLive(liveHuddles) },
+          { id: "memory", label: "Memory", keys: goKeys("memory"), on: phoneTab === "memory" && !routine && !msgRoute, onSelect: () => openMemory(),
+            badge: learnedNew || undefined, says: learnedNew ? lessonsText(learnedNew) : undefined },
+          { id: "dreaming", label: "Dreaming", keys: goKeys("dreaming"), on: phoneTab === "dreaming" && !routine && !msgRoute, onSelect: () => openDreaming() },
+        ]} settings={{ id: "settings", label: "Board settings", keys: goKeys("settings"), on: phoneTab === "settings" && !routine && !msgRoute, onSelect: () => showPhoneTab("settings") }}
+        tools={barless && !matesShown ? [
+          { id: "inbox", label: "Inbox", keys: ["I"], onSelect: () => showPhoneTab("inbox"), badge: total, calm: !urgentRows, says: inboxSays(total, urgentRows) },
+          { id: "browser", label: "Browser", pressed: webOpen, onSelect: () => setWebOpen((on) => !on) },
+        ] : undefined} more={railMore} />
+      )}
       {!framed && <>
       <ShareBar phone={phone} open={open && slug ? { slug, id: open.id } : null} onOpen={openShared} />
       {!(open && profile) && <ShareBanner onOpen={openShared} />}
@@ -2037,7 +2054,7 @@ export function App() {
       {msgRoute ? (
         <MessagePage draft={reminderDraft} key={msgRoute.id} id={msgRoute.id} onBack={leaveMessage} onOpenTicket={openFrom} />
       ) : (profiles === null || (noBoards && !chatPage.state)) && chatTools ? (
-        <main className="team-page chat-page" aria-label="Chat"><ChatLoading corner={chatTools.corner} text="Loading boards…" /></main>
+        <main className="team-page chat-page" aria-label="Chat"><div className="empty"><span className="spinner" /> Loading boards…</div></main>
       ) : profiles === null ? (
         <div className="empty"><span className="spinner" /> Loading boards…</div>
       ) : connections ? (
@@ -2059,7 +2076,7 @@ export function App() {
         </div>
       ) : chatAlone && !routine && phoneTab === "chat" ? (
         <main className="team-page chat-page" aria-label={PHONE_TAB_NAMES.chat}>
-          <Suspense fallback={chatTools ? <ChatLoading corner={chatTools.corner} text="Loading Chat…" /> : <div className="empty"><span className="spinner" /> Loading Chat…</div>}>{chatShownPage()}</Suspense>
+          <Suspense fallback={<div className="empty"><span className="spinner" /> Loading Chat…</div>}>{chatShownPage()}</Suspense>
         </main>
       ) : chatAlone && !routine && inboxOpen ? (
         <InboxPage {...inboxProps} onSetupPush={() => setNotifications(true)} focusRequest={inboxFocus} onFocusTaken={() => setInboxFocus(0)} onLeave={() => showPhoneTab("board")} />
@@ -2095,7 +2112,7 @@ export function App() {
           </main>
         ) : isPage(phoneTab) ? (
           <main className={`team-page${phoneTab === "chat" ? " chat-page" : ""}`} aria-label={PHONE_TAB_NAMES[phoneTab]}>
-            <Suspense fallback={chatTools ? <ChatLoading corner={chatTools.corner} text="Loading Chat…" /> : <div className="empty"><span className="spinner" /> Loading {PHONE_TAB_NAMES[phoneTab]}…</div>}>
+            <Suspense fallback={<div className="empty"><span className="spinner" /> Loading {PHONE_TAB_NAMES[phoneTab]}…</div>}>
               {phoneTab === "team" ? (
                 teamPage(profile.slug, profile.name)
               ) : phoneTab === "chat" ? (
@@ -2201,21 +2218,6 @@ export function App() {
         <Suspense fallback={null}>
           <SidePanels key={profile.slug} {...panelProps(profile)} windowWidth={windowWidth} ticketWidth={shownTicketWidth} top={topbarBottom} />
         </Suspense>
-      )}
-      {(profile || chatAlone) && !phone && (
-        <Dock onNew={addTicket} places={[
-          { id: "board", label: "Board", keys: goKeys("board"), on: !routine && !msgRoute && phoneTab === "board" && !schedulesOpen && !automationsOpen && !connections,
-            onSelect: () => showPhoneTab("board"), badge: needMe, says: needMe ? `${needMe} ${needMe === 1 ? "ticket needs" : "tickets need"} you` : undefined },
-          ...(chatPage.state?.on ? [{ id: "chat" as const, label: "Chat", keys: goKeys("chat"), on: phoneTab === "chat" && !routine && !msgRoute, onSelect: () => openChatPage(),
-            badge: chatPage.state.fresh || undefined, says: chatSays(chatPage.state.fresh) }] : []),
-          { id: "schedules", label: "Schedules", keys: goKeys("schedules"), on: !!routine && !msgRoute, onSelect: () => openSchedules(),
-            badge: scheduleFails || undefined, says: scheduleFails ? `${scheduleFails} ${scheduleFails === 1 ? "schedule" : "schedules"} had an error on the last run` : undefined },
-          { id: "team", label: "Team", keys: ["T"], on: phoneTab === "team" && !routine && !msgRoute, onSelect: () => openTeam(), says: huddlesLive(liveHuddles) },
-          { id: "memory", label: "Memory", keys: goKeys("memory"), on: phoneTab === "memory" && !routine && !msgRoute, onSelect: () => openMemory(),
-            badge: learnedNew || undefined, says: learnedNew ? lessonsText(learnedNew) : undefined },
-          { id: "dreaming", label: "Dreaming", keys: goKeys("dreaming"), on: phoneTab === "dreaming" && !routine && !msgRoute, onSelect: () => openDreaming() },
-          { id: "settings", label: "Board settings", keys: goKeys("settings"), on: phoneTab === "settings" && !routine && !msgRoute, onSelect: () => showPhoneTab("settings") },
-        ]} />
       )}
       {/* Phones: the faces float over the board only (not over a ticket, a chat, another page or the search's results); a tap opens that chat full screen. */}
       {/* Never on the Chat page: its chats are other ones. */}

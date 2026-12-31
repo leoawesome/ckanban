@@ -95,18 +95,18 @@ test("Done search keeps partial results and retries without reporting a false ze
     expect(has("No tickets here match")).toBe(true);
     document.querySelector<HTMLButtonElement>('[aria-label="Schedules"]')!.click();
     const tab = () => document.querySelector('.routine-page > header .segmented [aria-pressed="true"]')?.textContent;
-    const dockOn = () => document.querySelector('.dock [aria-label="Schedules"]')?.getAttribute("aria-current");
+    const railOn = () => document.querySelector('.rail [aria-label="Schedules"]')?.getAttribute("aria-current");
     await wait(() => tab() === "Schedules");
-    const lit = dockOn();
+    const lit = railOn();
     expect(lit).toBeTruthy();
     document.querySelectorAll<HTMLButtonElement>('.routine-page > header .segmented button').forEach((b) => { if (b.textContent === "Automations") b.click(); });
     await wait(() => tab() === "Automations");
-    expect(dockOn()).toBe(lit!);
+    expect(railOn()).toBe(lit!);
     await menuPick("Connections");
     await wait(() => !!document.querySelector(".cx-modal"));
     expect(document.querySelector(".app-col .cx-modal")).toBeTruthy();
     expect(document.querySelector(".routine-page")).toBeNull();
-    document.querySelector<HTMLButtonElement>('.dock-board')!.click();
+    document.querySelector<HTMLButtonElement>('.rail-board')!.click();
     await wait(() => !!document.querySelector(".search input") && !document.querySelector(".routine-page"));
     window.happyDOM.setInnerWidth(390);
     await wait(() => !!document.querySelector(".phone-nav"));
@@ -398,7 +398,7 @@ test("phone: the faces float over the board only, a face opens its chat, and Inb
   }
 });
 
-test("the dock names activity and failures, the ⋯ menu flags Connections, and Team shows once on phones", async () => {
+test("the icon column names activity and failures, the ⋯ menu flags Connections, and Team shows once on phones", async () => {
   history.replaceState(null, "", "#/west");
   window.happyDOM.setInnerWidth(1280);
   const original = globalThis.fetch;
@@ -414,8 +414,8 @@ test("the dock names activity and failures, the ⋯ menu flags Connections, and 
   const root = createRoot(document.body.appendChild(document.createElement("div")));
   try {
     root.render(createElement(App));
-    expect((await find('.dock [aria-label="Schedules, 1 schedule had an error on the last run"] .dock-badge')).textContent).toBe("1");
-    await find('.dock [aria-label="Memory, 3 new lessons"]');
+    expect((await find('.rail [aria-label="Schedules, 1 schedule had an error on the last run"] .rail-badge')).textContent).toBe("1");
+    await find('.rail [aria-label="Memory, 3 new lessons"]');
     document.querySelector<HTMLButtonElement>('.silver-header .header-menu .more-btn')!.click();
     expect((await find(".menu-item .need-chip")).textContent).toBe("1 to fix");
     // Each key is a badge of its own, after the chip, so the row can stay on one line.

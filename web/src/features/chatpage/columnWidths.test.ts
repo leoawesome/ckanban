@@ -11,7 +11,7 @@ test("a smaller window shows narrower columns: the tickets give way first, the c
   expect(shownWidths(saved, 1800, null)).toEqual({ mates: 480, tickets: 720 });
   expect(shownWidths(saved, 1440, null)).toEqual({ mates: 480, tickets: 360 });
   expect(shownWidths(saved, 1280, null)).toEqual({ mates: 380, tickets: 300 });
-  for (let room = 1280; room < 2200; room += 7) {
+  for (let room = 1224; room < 2200; room += 7) {
     const { mates, tickets } = shownWidths(saved, room, null);
     expect(room - mates - tickets).toBeGreaterThanOrEqual(CHAT_MIN);
   }
@@ -23,7 +23,7 @@ test("one side grows only into the room the other leaves", () => {
   expect(widest("tickets", 1440, 300)).toBe(540);
 });
 
-test("a narrow window shows one side; too narrow for the dock's room, the chat keeps what it had", () => {
+test("a narrow window shows one side; with little room the chat keeps its part", () => {
   expect(shownWidths({}, 1100, "tickets").tickets).toBe(380);
   expect(widest("tickets", 1100, null)).toBe(500);
   // 42% of the window, at least 320: the chat had 464 beside it.

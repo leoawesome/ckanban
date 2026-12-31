@@ -12,7 +12,7 @@ export interface ChatPageData {
   put: (s: ChatPageState) => void;
 }
 
-/** The Chat page's switch, chats and count, for the app shell (tab, dock) and the page. Small while the page is off. */
+/** The Chat page's switch, chats and count, for the app shell (tab, icon column) and the page. Small while the page is off. */
 export function useChatPage(): ChatPageData {
   const [state, setState] = useState<ChatPageState | null>(null);
   const latest = useRef(0);

@@ -172,7 +172,7 @@ export function undoLatest(): boolean {
  * the stack is a polite region, and errors are also spoken at once through the assertive region beside it.
  */
 /**
- * Keeps the stack between the top bar and the dock (or, on phones, between the top bar and the bottom tabs; pass 9:
+ * Keeps the stack between the top bar and the window's bottom (or, on phones, between the top bar and the bottom tabs; pass 9:
  * three long Undo messages at 844x390 reached off the top of the screen). When it can't fit, every message is cut to
  * one line; if that still can't fit, the oldest hide behind a "+N more" line with their clocks stopped, and come back
  * as newer ones go. Works on the DOM before paint, so nothing flickers.
@@ -226,7 +226,8 @@ function fitStack(stack: HTMLElement) {
   if (fromTop) liftOff(stack, true);
 }
 
-const messageBoxes = () => document.querySelectorAll<HTMLElement>(".chat-composer");
+/** Message boxes, and the bars with Save or a message's buttons. */
+const keepClear = () => document.querySelectorAll<HTMLElement>(".chat-composer, .bset-foot, .msg-actions");
 
 /** Not behind a dialog or an open ticket: the topmost thing at its middle, but for the messages themselves, is the box. */
 function inSight(el: HTMLElement, box: DOMRect, stack: HTMLElement) {
@@ -234,10 +235,10 @@ function inSight(el: HTMLElement, box: DOMRect, stack: HTMLElement) {
   return !!top && el.contains(top);
 }
 
-/** A stack that would lie on a message box goes just above it, so it never covers what is being typed or Send. */
+/** A stack that would lie on one of them goes just above it, so it never covers what is being typed, Send or Save. */
 function liftOff(stack: HTMLElement, fromTop: boolean) {
   const gap = parseFloat(getComputedStyle(stack).rowGap) || 0;
-  for (const el of messageBoxes()) {
+  for (const el of keepClear()) {
     if (!el.getClientRects().length) continue;
     const box = el.getBoundingClientRect();
     const at = stack.getBoundingClientRect();
@@ -263,7 +264,7 @@ export function Toaster() {
   useLayoutEffect(() => {
     if (!some || typeof ResizeObserver !== "function") return;
     const watch = new ResizeObserver(() => { if (stack.current) fitStack(stack.current); });
-    for (const el of messageBoxes()) watch.observe(el);
+    for (const el of keepClear()) watch.observe(el);
     return () => watch.disconnect();
   }, [some]);
   const keyed = newestWithAction(list);

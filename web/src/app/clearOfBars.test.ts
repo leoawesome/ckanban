@@ -7,8 +7,14 @@ const phone = Array.from(css.matchAll(/@media \(max-width: 720px\) \{((?:[^{}]|\
 const rule = (sheet: string, selector: string) =>
   sheet.split("}").filter(r => r.split("{")[0].split(",").some(s => s.trim() === selector)).map(r => r.split("{")[1] ?? "");
 
-test("on computers with the dock, messages sit above the dock's strip", () => {
-  expect(rule(css, "body:has(.dock) .toaster").some(r => /bottom: var\(--dock-room\)/.test(r))).toBe(true);
+test("on computers messages and the other floating strips stand in the middle of the page beside the icon column", () => {
+  expect(rule(css, ":root:has(.rail)").join()).toContain("--page-left: var(--rail-w)");
+  for (const s of [".toaster", ".landed-banner", ".share-float"]) expect(rule(css, s).join()).toContain("left: calc(50% + var(--page-left) / 2)");
+});
+
+test("the icon column has its own room at the left, and no bottom strip is kept for a bar", () => {
+  expect(rule(css, ".app:has(> .rail)").join()).toContain("padding-left: var(--rail-w)");
+  expect(css).not.toMatch(/--dock|\.dock(?!-live)\b/);
 });
 
 test("on phones, messages start under the top bar, so Search and New ticket stay reachable", () => {
@@ -23,9 +29,9 @@ test("on short screens, bringing a search match into view keeps it above the pin
   expect(css).toMatch(/\.app-col:has\(> \.board\.bento\) \{[^}]*scroll-padding-bottom: /);
 });
 
-test("the board scrolls clear of the floating dock and the faces without a reserved strip", () => {
-  expect(rule(css, ".app:has(.dock) .app-row")).toHaveLength(0);
-  expect(rule(css, ".app:has(.dock) .board.bento").some(r => /(?<!-)padding-bottom: max\(var\(--dock-room\), var\(--faces-end\)\);/.test(r))).toBe(true);
+test("the board scrolls clear of the floating faces without a reserved strip", () => {
+  expect(rule(css, ".app:has(.rail) .app-row")).toHaveLength(0);
+  expect(rule(css, ".app:has(.rail) .board.bento").some(r => /(?<!-)padding-bottom: max\(var\(--sp-6\), var\(--faces-end\)\);/.test(r))).toBe(true);
 });
 
 test("the top bar is 56px on computers and phones, with full-size buttons inside", () => {
@@ -34,22 +40,22 @@ test("the top bar is 56px on computers and phones, with full-size buttons inside
   expect(css).toMatch(/--ai-chat-top: calc\(var\(--shell-height\)/);
 });
 
-test("no page leaves a strip under or beside it: scrollers end clear of the dock and the faces", () => {
+test("no page leaves a strip under or beside it: scrollers end clear of the faces", () => {
   expect(css).not.toMatch(/\.app-row:not\([^{]*\{[^}]*margin-bottom/);
   expect(css).not.toMatch(/\.app-col:has\(> :is\([^{]*\.routine-page[^{]*\{[^}]*padding-right/);
   const block = (selector: string) => css.split("}").find(r => r.split("{")[0].includes(selector) && r.includes("padding-bottom"))?.split("{")[1] ?? "";
-  expect(block(".app-col :is(.routine-list, .bset-side)")).toContain("padding-bottom: var(--dock-room)");
+  expect(block(".app-col :is(.routine-list, .bset-side)")).toContain("padding-bottom: var(--sp-6)");
   const right = css.match(/\.app-col :is\((\.routine-content[^)]*)\)\s*\{([^}]*)\}/)!;
   for (const s of [".tp-list", ".tp-side", ".tp-single", ".phone-inbox", ".messages-page", ".form.mcp"]) expect(right[1]).toContain(s);
-  expect(right[2]).toContain("padding-bottom: max(var(--dock-room), var(--faces-end))");
-  expect(rule(css, ".app:has(.dock) .app-col .bset-foot").join()).toContain("padding-bottom: var(--dock-room)");
-  // Settings without their Save bar: the page itself ends clear of the dock and the faces.
-  expect(rule(css, ".app:has(.dock) .app-col .bset-pane:last-child").join()).toContain("padding-bottom: max(var(--dock-room), var(--faces-end))");
+  expect(right[2]).toContain("padding-bottom: max(var(--sp-6), var(--faces-end))");
+  expect(rule(css, ".app:has(.rail):has(.ai-fab) .app-col .bset-foot").join()).toContain("var(--ai-face)");
+  // Settings without their Save bar: the page itself ends clear of the faces.
+  expect(rule(css, ".app:has(.rail) .app-col .bset-pane:last-child").join()).toContain("padding-bottom: max(var(--sp-6), var(--faces-end))");
 });
 
 test("pages end at an open side panel, so it hides none of their buttons", () => {
   expect(css).toMatch(/\.app-col > :is\(\.routine-page, \.settings-page, \.team-page, \.messages-page\) \{ padding-right: var\(--page-cover\)/);
-  expect(rule(css, ".app:has(.dock) .app-col > .phone-inbox").join()).toContain("var(--page-cover)");
+  expect(rule(css, ".app:has(.rail) .app-col > .phone-inbox").join()).toContain("var(--page-cover)");
 });
 
 // A phone on its side: the faces cover the right edge from top to bottom, so scrolling can't free a button there.
@@ -85,7 +91,7 @@ test("on short screens the notice strips under the top bar end left of the faces
   expect(short).toMatch(/\.app-col > :is\(\.banner, \.access-open\) \{ padding-right: [^;]*var\(--faces-w\)/);
   expect(short).not.toMatch(/\.app-col (?:> )?\{[^}]*padding-right/);
   // An open ticket covers the page behind it: counting its width would squeeze the strips' words and move the page.
-  expect(short).toMatch(/\.app:has\(\.dock\):has\(\.ai-fab\):has\(\.drawer-wrap\) \.app-col > :is\([^)]*\.banner, \.access-open\) \{ --faces-w: calc\(var\(--ai-face\) \+ var\(--sp-5\)\)/);
+  expect(short).toMatch(/\.app:has\(\.rail\):has\(\.ai-fab\):has\(\.drawer-wrap\) \.app-col > :is\([^)]*\.banner, \.access-open\) \{ --faces-w: calc\(var\(--ai-face\) \+ var\(--sp-5\)\)/);
 });
 
 // "Get alerts on this phone?" is fixed above the bottom bar, where a page keeps Save.

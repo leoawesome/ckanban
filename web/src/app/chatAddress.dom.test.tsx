@@ -134,7 +134,7 @@ test("an address typed while a ticket stands beside the chat opens that chat", a
 
 test("G then H opens the page and Back returns to the board; while it is off the key and the address do nothing", async () => {
   await start("#/east");
-  await wait(() => [...document.querySelectorAll(".dock button")].some((b) => b.textContent?.includes("Chat")));
+  await wait(() => [...document.querySelectorAll(".rail button")].some((b) => b.textContent?.includes("Chat")));
   press("g"); press("h");
   await shows("Pip");
   await address("#/~chat");
@@ -193,7 +193,7 @@ const reload = async () => {
 };
 const openChat = async () => {
   await start("#/east");
-  await wait(() => [...document.querySelectorAll(".dock button, .phone-nav button")].some((b) => b.textContent?.includes("Chat")));
+  await wait(() => [...document.querySelectorAll(".rail button, .phone-nav button")].some((b) => b.textContent?.includes("Chat")));
   if (window.innerWidth > 720) { press("g"); press("h"); }
   else [...document.querySelectorAll<HTMLElement>(".phone-nav button")].find((b) => b.textContent?.includes("Chat"))!.click();
   await shows("Pip");

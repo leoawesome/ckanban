@@ -16,7 +16,7 @@ export function BrowserPane({ full, onFull, start, onClose }: { full: boolean; o
   // The keyboard goes back to the button it came from.
   useEffect(() => {
     const from = document.activeElement as HTMLElement | null;
-    return () => { small(); requestAnimationFrame(() => { if (document.activeElement === document.body) (from?.isConnected ? from : document.querySelector<HTMLElement>("[data-browser-button]"))?.focus(); }); };
+    return () => { small(); requestAnimationFrame(() => { if (document.activeElement === document.body) (from?.isConnected && from !== document.body ? from : document.querySelector<HTMLElement>("[data-browser-button]"))?.focus(); }); };
   }, []);
   return <div ref={box} className="chatp-web-box"><ChatBrowser key={start?.n ?? 0} start={start?.url} pane={{ full, onFull }} onClose={onClose} /></div>;
 }

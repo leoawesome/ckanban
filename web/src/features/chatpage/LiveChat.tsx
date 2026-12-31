@@ -213,7 +213,7 @@ export function LiveChat({ chat, home, data, newFrom, phone, covered, current, o
     const row = (e.target as Element).closest<HTMLElement>(".tk.asking");
     if (row) inForm.current = { row, at: Date.now() };
   };
-  /** How much of the log's bottom lies behind the message box, what stands over it, and the dock. */
+  /** How much of the log's bottom lies behind the message box and what stands over it. */
   const under = useRef(0);
   const { stickToBottom, lastGap, pressing, noteScroll, endOf, resized } = useChatFollow(scroller, () => {}, () => {
     const el = scroller.current;

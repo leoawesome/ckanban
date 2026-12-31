@@ -127,6 +127,15 @@ test("the chat window sits left of the faces, narrower when the room there is ti
   expect(place({ big: true })).toEqual({ right: 84, width: 680, bottom: 16 });
 });
 
+test("the chat window never lies over the icon column at the left", () => {
+  // 721px wide with a wide ticket open: over the ticket, but right of the column.
+  for (const width of [721, 844, 1100, 1280]) for (const cover of [0, 400, width - 120]) for (const faces of [false, true]) {
+    const p = place({ width, cover, faces, big: true, from: 56 });
+    expect(width - p.right - p.width).toBeGreaterThanOrEqual(56 + 16);
+    expect(p.width).toBeGreaterThanOrEqual(320);
+  }
+});
+
 test("the chat window never covers the open ticket's message box", () => {
   // 1280px with the normal 922px ticket: over its details column, ending before the box.
   expect(place({ cover: 922, box: { left: 715, top: 677 } })).toEqual({ right: 581, width: 341, bottom: 16 });

@@ -35,7 +35,7 @@ Features (`src/features/<name>/`, each with a README):
 | Sharing a ticket: the owner's side / the other person's page | `share` / `sharepage` |
 | "Since you left" window | `recap` |
 | The "Shipped" moment | `ship` |
-| The dock at the bottom on a computer | `dock` |
+| The icon column at the left on a computer | `rail` |
 | Strips under the header: update and restart / board not answering / Claude signed out / low disk / Full Disk Access | `update` / `offline` / `claudeSignin` / `disk` / `diskaccess` |
 
 ## Every change works on desktop and phone

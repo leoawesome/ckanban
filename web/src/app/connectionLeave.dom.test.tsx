@@ -82,7 +82,7 @@ for (const width of [390, 1280]) {
   test(`${width}: ✕ and another page ask one question, never two`, async () => {
     await change(width);
     for (const leave of [() => get('.cx-page [aria-label="Close"]')!.click(),
-      () => (width > 720 ? get(".dock-team")! : all(".phone-nav button").find((b) => /Board/.test(b.textContent! + b.getAttribute("aria-label")))!).click()]) {
+      () => (width > 720 ? get(".rail-team")! : all(".phone-nav button").find((b) => /Board/.test(b.textContent! + b.getAttribute("aria-label")))!).click()]) {
       leave();
       await wait(() => asked() > 0);
       await settled(30);
