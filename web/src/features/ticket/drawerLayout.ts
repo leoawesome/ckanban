@@ -36,6 +36,10 @@ const SIDE_MIN = 260;
 /** The chat column always keeps at least this much room. */
 const CHAT_MIN = 420;
 
+/** The side question's column (styles.css .aside-beside), and whether the ticket is wide enough for it beside the chat. */
+export const ASIDE_WIDTH = 320;
+export const asideFits = (width: number) => width >= CHAT_MIN + ASIDE_WIDTH;
+
 const clampSide = (w: number, bodyWidth: number) =>
   Math.round(Math.max(SIDE_MIN, Math.min(w, bodyWidth ? bodyWidth - CHAT_MIN : w)));
 

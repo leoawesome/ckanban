@@ -2,6 +2,7 @@ import { useImageField } from "../../lib/imageLabels";
 import { useEffect, useId, useRef, type ComponentProps, type ReactNode, type TextareaHTMLAttributes } from "react";
 import { AttachmentChips } from "../../components/AttachmentChips";
 import { ImagePickButton } from "../../components/ImagePickButton";
+import { CloseIcon } from "../../components/icons";
 import { KeyHint } from "../../components/KeyHint";
 import { dismissToast, toast } from "../../components/toast";
 import { isTouch } from "../../lib/enterSends";
@@ -18,8 +19,8 @@ type Props = Pick<ComponentProps<typeof ImagePickButton>, "images" | "target" | 
     meta?: ReactNode;
     pickers?: ReactNode;
     warning?: ReactNode;
-    /** Left of Send while it works (Ask aside); the buttons then go under the text. */
-    aside?: ReactNode;
+    /** The box asks a side question: a label in it says so, Send asks. `busy`: it is on its way. */
+    aside?: { off: () => void; busy: boolean } | null;
   };
 
 /** How long the removed line stays, as every message with an Undo. */
@@ -68,11 +69,16 @@ export function ChatComposer({ images, target, extra, running, stopping, onStop,
   const editor = useImageField(draft, target, images, true, useRemovedLine(draft, images, target));
   const errorId = useId();
   return (
-    <div className={`composer chat-composer${aside ? " with-aside" : ""}`}>
+    <div className={`composer chat-composer${aside ? " is-aside" : ""}`}>
       <ImagePickButton images={images} target={target} disabled={field.disabled} merged extra={extra} />
       <textarea ref={target} rows={1} value={editor.text} className={images.dragOver ? "drop-target" : undefined}
         {...images.handlers} {...field} onChange={(e) => setDraft(editor.read(e.target.value))}
+        onScroll={(e) => { e.currentTarget.toggleAttribute("data-scrolled", e.currentTarget.scrollTop > 4); }}
         aria-describedby={images.error ? errorId : undefined} />
+      {aside && (
+        <button type="button" className="aside-pill" disabled={aside.busy} aria-label="Side question. Turn off" title="Side question: the ticket doesn’t see it. Click to turn off."
+          onMouseDown={(e) => e.preventDefault()} onClick={aside.off}>Aside<CloseIcon size={12} /></button>
+      )}
       {!phone && hint}
       {pickers}
       <AttachmentChips key={images.key} text={draft} images={images} />
@@ -83,9 +89,8 @@ export function ChatComposer({ images, target, extra, running, stopping, onStop,
       <div className="composer-foot one-row">
         {context}
         <span className="composer-actions">
-          {aside}
           <SendOrStop running={running} hasDraft={!!draft.trim()} stopping={stopping} onStop={onStop} onSend={onSend}
-            sendOff={sendOff || images.interrupted} uploading={images.uploading} keyHint={phone ? null : <KeyHint keys="↵" />} />
+            sendOff={sendOff || images.interrupted} uploading={images.uploading} label={aside ? (aside.busy ? "Asking…" : "Ask aside") : undefined} busy={aside?.busy} keyHint={phone ? null : <KeyHint keys="↵" />} />
         </span>
         {!phone && meta && <span className="composer-meta">{meta}</span>}
       </div>

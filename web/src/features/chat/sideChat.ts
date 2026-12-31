@@ -1,17 +1,24 @@
-// "Ask aside": a side question about a working ticket opens as a floating chat, and an answer can go back into the
-// ticket's message box as a quote. App.tsx provides both ways; without it (a chat drawn elsewhere) neither button shows.
+// "Ask aside": a side question about a working ticket, typed in its message box after `/aside` (or `/btw`, or Side question
+// in the + menu), opens as a side chat in the ticket, and an answer can go back into the box as a quote. App.tsx provides
+// both ways; without it (a chat drawn elsewhere) neither shows.
 import { createContext, useEffect, useRef } from "react";
 import type { QuickChat } from "../../lib/api";
 import { browserStore, draftKey, forget, loadSaved, save } from "../../lib/drafts";
 import { addQuote } from "./askQuote";
+import type { SlashCommand } from "./slashText";
 import { type ChatDraft, draftText, editDraft } from "./useChatSend";
 
 export const SideChatContext = createContext<{
-  /** Shows the side chat the board just made: the floating window, or full screen on a phone. */
+  /** Shows the side chat the board just made: in its ticket. */
   open: (chat: QuickChat) => void;
   /** Puts an answer in the ticket's message box and goes there. Sends nothing. */
   add: (ticketId: string, text: string) => void;
 } | null>(null);
+
+export const ASIDE_NAMES = ["aside", "btw"];
+export const ASIDE_COMMAND: SlashCommand = { name: "aside", kind: "builtin", source: "board", description: "Ask a side question. The ticket keeps working and doesn’t see it." };
+/** The question after `/aside ` or `/btw `; null: another message. */
+export const asideText = (text: string): string | null => /^\/(?:aside|btw)\s([\s\S]*)$/i.exec(text)?.[1] ?? null;
 
 const boxes = new Map<string, Set<(text: string) => void>>();
 /** The ticket whose box takes the cursor once it is drawn: a quote was put in it while it was closed. */

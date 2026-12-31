@@ -39,7 +39,7 @@ import { avatarColor } from "../avatar/avatar";
 import { WorkflowBlocks } from "./WorkflowBlock";
 import { ToolRows } from "./ToolRows";
 import { JumpLatest } from "./JumpLatest";
-import { ArrowUpIcon, BranchIcon, CheckIcon, ClockIcon, CloseIcon, FileCodeIcon, TerminalIcon } from "../../components/icons";
+import { ArrowUpIcon, BranchIcon, CheckIcon, ChatIcon, ClockIcon, CloseIcon, FileCodeIcon, TerminalIcon } from "../../components/icons";
 import type { MenuItem } from "../../app/HeaderMenu";
 import { useTypeTrigger } from "../../lib/typeTrigger";
 import { useImagePaste } from "../../lib/imagePaste";
@@ -97,7 +97,7 @@ import { filesByReply, STATUS_FILES } from "../files/fileCards";
 import { expired, handoff as handoffOf, liveView, repeats, saved, withHandoff, type Handoff } from "../../lib/liveReply";
 import { handedOver, heldByReply, inSession, liveProgress, userAfterSaved, type Pending } from "../../lib/pendingBubbles";
 import { copyFile, downloadFile } from "../../lib/share";
-import { draftKey, formKey } from "../../lib/drafts";
+import { asideKey, draftKey, formKey } from "../../lib/drafts";
 import { fullTime, timeAgo } from "../../lib/time";
 import { useLoadAgain } from "../../hooks/useLoadAgain";
 import { useNow } from "../../hooks/useNow";
@@ -115,7 +115,7 @@ import { useStop } from "./useStop";
 import { BackgroundBar, UserText, WakeNote, type Block, speaker, OLD_LINE_MIN_TOKENS, before, CARDS, group, HANDOFF_RETRY_MS, SENDING_RECHECK_MS, UNREADABLE, RESEND, RETRY, REFINE, ChatFiles, delivered, OPEN_REUSE_MS, SIDE_WAIT_MS } from "./ChatParts";
 import { useChatForms, type CardActions } from "./useChatForms";
 import { type ChatDraft, draftText, editDraft, isTypedDraft, useChatSend, whose } from "./useChatSend";
-import { clearAsked, SideChatContext, useQuotesIn } from "./sideChat";
+import { ASIDE_COMMAND, ASIDE_NAMES, asideText, clearAsked, SideChatContext, useQuotesIn } from "./sideChat";
 import { addQuote } from "./askQuote";
 import { QuickReplies } from "./QuickReplies";
 import { sendStatus, useUnderway } from "../ticket/startOnce";
@@ -202,6 +202,7 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
   const claude = nameOf(ownerId);
   /** The AI's own name, for what that AI can't do. */
   const aiName = useBotName(ai.id);
+  const running = !!ticket.running;
   const [page, setPage] = useState<{ entries: SessionEntry[]; start: number } | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   // Scrolled up: offer a jump back down; "fresh" = something new arrived meanwhile.
@@ -236,8 +237,18 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
   const guests = useGuests(slug, ticket);
   // People the ticket is shared with, and what they wrote.
   const personChat = useShareChat(slug, ticket, page?.entries ?? NO_ENTRIES, claude);
+  const sideChats = useContext(SideChatContext);
+  /** The box asks a side question. Kept with the words, so they never go to the ticket's run by mistake. */
+  const [aside, setAside] = usePersistentState<boolean>(asideKey(slug, ticket.id), () => false, (v) => !v, (v) => v === true);
+  const canAside = !!sideChats && running && caps.aside;
+  /** What is typed or pasted in the box: `/aside` or `/btw` at its start turns it to a side question. */
+  const typeBox = (text: string, pick?: PickedMention) => {
+    const rest = canAside && !aside ? asideText(text) : null;
+    if (rest !== null) setAside(true);
+    setDraft(rest ?? text, pick);
+  };
   const setVisible = (text: string, pick?: PickedMention) =>
-    setDraft(markdownOf(editNote(imageNote(draft), text)), pick);
+    typeBox(markdownOf(editNote(imageNote(draft), text)), pick);
   const snippets = useSnippetPicker({ slug, ref: composer, setValue: setVisible, lead: personChat.lead(guests.lead) });
   const commands = useSlashCommands(slug, ticket.id);
   const simpler = useSimpler(slug, ticket.id, claude);
@@ -247,7 +258,11 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
   const [boxFocus, setBoxFocus] = useState(false);
   const boxOn = boxFocus || !!draft.trim();
   const { options: deskOptions } = useDeskOptions(slug, ticket, boxOn);
-  const slash = useSlashPicker({ commands: caps.slashCommands ? commands : [], ref: composer, setValue: setVisible });
+  const slashList = useMemo(() => {
+    const own = caps.slashCommands ? commands : [];
+    return canAside && !aside ? [ASIDE_COMMAND, ...(own ?? []).filter((c) => !ASIDE_NAMES.includes(c.name))] : own;
+  }, [caps.slashCommands, commands, canAside, aside]);
+  const slash = useSlashPicker({ commands: slashList, ref: composer, setValue: setVisible });
   // The "+" menu's Snippet and Skill type `@` / `/` at the caret and open their picker.
   const typeTrigger = useTypeTrigger(composer, setVisible, () => {
     snippets.handlers.onSelect();
@@ -272,21 +287,19 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
     return () => cancelAnimationFrame(frame);
   }, [askRequest?.n]);
   // An answer from a side chat goes in the box as a quote.
-  useQuotesIn(slug, ticket.id, (text) => setDraft((d) => addQuote(d, text)), () => requestAnimationFrame(() => {
+  useQuotesIn(slug, ticket.id, (text) => { setAside(false); setDraft((d) => addQuote(d, text)); }, () => requestAnimationFrame(() => {
     const el = composer.current;
     if (!el) return;
     el.focus({ preventScroll: true });
     el.setSelectionRange(el.value.length, el.value.length);
     el.scrollTop = el.scrollHeight;
   }));
-  const sideChats = useContext(SideChatContext);
   const [asking, setAsking] = useState(false);
   /** Why the question couldn't be asked aside, for the words it was about. */
   const [asideError, setAsideError] = useState<{ text: string; why: string } | null>(null);
   // The words stay in the box until the board has them: whatever goes wrong, nothing is lost.
   const askAside = async () => {
     if (!sideChats || asking || !draft.trim() || images.uploading || images.interrupted) return;
-    if (!caps.aside) return setAsideError({ text: draft, why: gapReason("aside", aiName) });
     const asked = stored;
     setAsking(true);
     setAsideError(null);
@@ -294,6 +307,7 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
       const chat = await api.askAside(slug, ticket.id, draft.trim(), whose(asked, draft.trim()));
       clearAsked(slug, ticket.id, asked);
       storeDraft((now) => (draftText(now) === draftText(asked) ? "" : now));
+      setAside(false);
       sideChats.open(chat);
     } catch (e) {
       setAsideError({ text: draftText(asked), why: (e as Error).message });
@@ -329,7 +343,6 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
     });
   const keepOffset = useRef<number | null>(null);
   const refreshTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const running = !!ticket.running;
   // When the run last ended (null while it runs): finished replies wait for their saved copy until a little after.
   const endedAt = useRef<number | null>(running ? null : Date.now());
   const { stopping, stop } = useStop(slug, ticket, running, onError);
@@ -1608,6 +1621,8 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
   // The "+" menu: after Photo and File, @ Snippet and / Skill (typed at the caret, the picker opens), then the
   // old-chat line when the next message re-reads a lot (it opens the Context panel).
   const plusExtras: MenuItem[] = [
+    ...(sideChats && running ? [{ label: "Side question", icon: <ChatIcon />, sub: `${sitter} keeps working and doesn’t see it`, title: "Ask about this ticket in a side chat",
+      off: caps.aside ? undefined : gapReason("aside", aiName), onSelect: () => { setAside(true); requestAnimationFrame(() => composer.current?.focus({ preventScroll: true })); } }] : []),
     { label: "Mention or snippet", icon: <kbd className="sheet-kbd">@</kbd>, title: "Mention a teammate or insert a saved snippet", onSelect: () => typeTrigger("@") },
     ...(caps.slashCommands && commands?.length ? [{ label: "Skill", icon: <kbd className="sheet-kbd">/</kbd>, title: "Pick a skill or command", onSelect: () => typeTrigger("/") }] : []),
     // Another AI has no / menu: the row stays, greyed, with the reason under it.
@@ -1915,22 +1930,16 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
       <SendRecovery failure={failure} retry={retry} dismiss={dismiss} focus={() => composer.current?.focus()}
         disabled={stopping || images.uploading || images.interrupted} />
       <SeenByPeople people={personChat.people} />
-      <ChatComposer phone={phone} target={composer} images={images} draft={draft} setDraft={setDraft}
-        running={running} stopping={stopping} onStop={stop} onSend={submit} sendOff={stopping || asking}
+      <ChatComposer phone={phone} target={composer} images={images} draft={draft} setDraft={(text) => typeBox(text)}
+        running={running} stopping={stopping} onStop={stop} onSend={aside ? () => void askAside() : submit} sendOff={stopping || asking}
         extra={plusExtras} hint={<KeyHint keys="/" />} pickers={<>{snippets.popup}{slash.popup}</>}
-        aside={sideChats && running && !!draft.trim() && (
-          <button type="button" className="btn ask-aside" disabled={stopping || asking || images.uploading || images.interrupted} aria-disabled={!caps.aside || undefined}
-            title={caps.aside ? `Asks in a side chat. ${sitter} keeps working and doesn't see it.` : gapReason("aside", aiName)}
-            onMouseDown={(e) => e.preventDefault()} onClick={() => void askAside()}>
-            {asking && <span className="spinner" aria-hidden />}Ask aside
-          </button>
-        )}
+        aside={aside ? { off: () => { setAside(false); composer.current?.focus({ preventScroll: true }); }, busy: asking } : null}
         field={{
           disabled: stopping,
           readOnly: asking,
-          "aria-label": running && caps.steer ? `Steer ${sitter}` : `Message ${sitter}`,
+          "aria-label": aside ? `Ask ${sitter} a side question` : running && caps.steer ? `Steer ${sitter}` : `Message ${sitter}`,
           onFocus: () => setBoxFocus(true),
-          placeholder: boxSays ? boxSays : formWaiting && !running ? (phone ? "Or reply here…" : `Or reply to ${sitter} here instead…`)
+          placeholder: aside ? "Ask about this ticket" : boxSays ? boxSays : formWaiting && !running ? (phone ? "Or reply here…" : `Or reply to ${sitter} here instead…`)
             : running && caps.steer ? `Steer ${sitter}…` : refine && !running && newestReply < 0 ? "Describe your idea…" : `Message ${sitter}${personChat.people.length === 1 ? ` or @${personChat.people[0].name}` : ""}`,
           ...(slash.aria ?? snippets.aria ?? {}),
           onSelect: () => { snippets.handlers.onSelect(); slash.handlers.onSelect(); },
@@ -1938,6 +1947,10 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
           onKeyDown: (e) => {
             if (slash.onKeyDown(e)) return;
             if (snippets.onKeyDown(e)) return;
+            if (aside && e.key === "Backspace" && !asking && !e.currentTarget.selectionStart && !e.currentTarget.selectionEnd) {
+              e.preventDefault();
+              return setAside(false);
+            }
             // ↑ in an empty composer fixes the last message Claude hasn't received yet.
             const last = queued.filter((q) => fromUser(q) && editable(q)).at(-1);
             if (e.key === "ArrowUp" && !draft && last && !e.shiftKey && !e.altKey && !e.metaKey && !e.ctrlKey) {
@@ -1947,7 +1960,8 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
             }
             if (enterSends(e)) {
               e.preventDefault();
-              if (!asking) submit();
+              if (aside) void askAside();
+              else submit();
             }
           },
         }}

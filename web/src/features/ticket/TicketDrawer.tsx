@@ -9,7 +9,7 @@ import { hashIsTicket, readTabLink } from "./tabLink";
 import { useChatJump } from "../chatsearch/chatJump";
 import { useCardAsk } from "../chat/sendCards";
 import { READ_TAKEN } from "../helper/helper";
-import { useCallback, useContext, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { useCallback, useContext, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { setCoveredFrom } from "../board/cardMotion";
 import { parkNeedsConfirm, parkText, parkTitle, runningTools, stopTitle } from "../family/familyActions";
 import { api, COLUMNS, NotStarted, safeHref, startWorkTarget, type ClaudeSession, type Profile, type Status, type Ticket } from "../../lib/api";
@@ -40,6 +40,7 @@ import { DeleteTicketDialog } from "./DeleteTicketDialog";
 import { DescriptionEditor, useDescriptionCommands } from "./DescriptionEditor";
 import { CheckIcon, ChevronDownIcon, ChevronLeftIcon, ChevronRightIcon, CloseIcon, ExternalIcon, LinkIcon, PinIcon, SparkIcon } from "../../components/icons";
 import { useImagePaste } from "../../lib/imagePaste";
+import { isTouch } from "../../lib/enterSends";
 import { useFocusTrap, useLayer } from "../../lib/layers";
 import { ticketBeside } from "../chat/sideChatLayout";
 import { escLeavesField, isStopKey, nextStep, stepTab, type DrawerTab } from "../../app/keynav";
@@ -93,7 +94,7 @@ import { TicketSheet, TicketExtras } from "./TicketSheet";
 import { WaitBanner, useGoalOnScreen, WhereWeAre, OldChatNote } from "./DrawerParts";
 import { frameEscape, inTicketFrame } from "../../app/ticketFrame";
 import { useWindowWidth } from "../../hooks/usePanels";
-import { LINK_CHIPS, windowRoom, besideRoom, CHANGES_WIDTH, CHAT_ROOM, clampWidth, useSidebarWidth, usePanelWidth } from "./drawerLayout";
+import { asideFits, LINK_CHIPS, windowRoom, besideRoom, CHANGES_WIDTH, CHAT_ROOM, clampWidth, useSidebarWidth, usePanelWidth } from "./drawerLayout";
 import { namedStep } from "./toolTickets";
 import { useGoTo } from "./useGoTo";
 import { namedCard } from "../board/needMe";
@@ -104,7 +105,7 @@ import { useDrawerTabs } from "./useDrawerTabs";
 import { timeAgo } from "../../lib/time";
 
 /** Ticket view: details on the left, the chat with Claude filling the right side. */
-export function TicketDrawer({ profile, ticket, tickets, familyHere = true, onOpenTicket, onClose: closeNow, backLabel, nav, slideIn = true, beside = null, tabRequest, huddleSeed, onOpenTeam, jobs, onOpenJobs, moveTo, onPin, onTrack, onMove, onWidth, onDirty, top, onWrite, onOpenShared }: {
+export function TicketDrawer({ profile, ticket, tickets, familyHere = true, onOpenTicket, onClose: closeNow, backLabel, nav, slideIn = true, beside = null, aside = null, tabRequest, huddleSeed, onOpenTeam, jobs, onOpenJobs, moveTo, onPin, onTrack, onMove, onWidth, onDirty, top, onWrite, onOpenShared }: {
   profile: Profile;
   ticket: Ticket;
   /** The board's tickets, for the planner/child links. */
@@ -131,6 +132,8 @@ export function TicketDrawer({ profile, ticket, tickets, familyHere = true, onOp
   /** Starts this far down (computers, while the floating panel shows): the top bar and its panel icons stay usable. */
   top?: number;
   beside?: { right: number; top: number } | null;
+  /** The side question that is open: in place of the details, or over the chat where there is no room beside it. */
+  aside?: { chat: ReactNode; close: () => void } | null;
   /** Opened with its button on the board or in the Inbox: the chat puts the cursor in its message box if it can, or goes to
    *  the message or box that waits; Open plan opens the Tasks tab. Called once that is dealt with. */
   onWrite?: () => void;
@@ -382,7 +385,7 @@ export function TicketDrawer({ profile, ticket, tickets, familyHere = true, onOp
       return next;
     });
   };
-  const detailsShown = !phone && detailsOpen;
+  const detailsShown = !phone && detailsOpen && !aside;
   useEffect(() => {
     // ⌘\ / Ctrl+\ toggles the details column, like a sidebar.
     const onKey = (e: KeyboardEvent) => {
@@ -482,7 +485,7 @@ export function TicketDrawer({ profile, ticket, tickets, familyHere = true, onOp
   }, [tabPick, phone]);
   // Opens fitted to the sidebar plus the chat's reading column; dragging can make it wider.
   const room = beside ? besideRoom(beside.right) : windowRoom();
-  const panel = usePanelWidth((detailsShown ? side.pref : 0) + CHAT_ROOM, room);
+  const panel = usePanelWidth((detailsShown || aside ? side.pref : 0) + CHAT_ROOM, room);
   const { dragging, handle } = panel;
   const wide = (tab === "changes" || tab === "huddle") && !panel.custom;
   // Beside the column the board gives way first, then hides behind the ticket (ticketBeside).
@@ -491,6 +494,30 @@ export function TicketDrawer({ profile, ticket, tickets, familyHere = true, onOp
   const windowWidth = useWindowWidth();
   const width = inTicketFrame() ? windowWidth : fitted ? fitted.width : wide ? clampWidth(CHANGES_WIDTH, room) : panel.width;
   const boardHidden = !!fitted?.boardHidden;
+  // The side question: Esc, and on a phone Back, close it before the ticket. It takes the keyboard and gives it back.
+  const asideOver = phone || !asideFits(width);
+  const asideBox = useRef<HTMLElement>(null);
+  const closeAside = () => {
+    aside?.close();
+    if (!isTouch()) requestAnimationFrame(() => bodyRef.current?.querySelector<HTMLElement>(".panel-main .chat-composer textarea")?.focus({ preventScroll: true }));
+  };
+  useLayer(closeAside, { active: !!aside });
+  useBackEntry(!!aside && asideOver, closeAside);
+  useEffect(() => {
+    if (!aside) return;
+    const pane = asideBox.current;
+    const start = pane?.querySelector<HTMLElement>(".qc");
+    start?.focus({ preventScroll: true });
+    if (isTouch()) return;
+    // The message box shows once the chat has loaded. Not if the user went somewhere else meanwhile.
+    let tries = 0;
+    const timer = setInterval(() => {
+      const box = pane?.querySelector<HTMLElement>(".composer textarea:not([disabled])");
+      if (box || ++tries > 40) clearInterval(timer);
+      if (box && document.activeElement === start) box.focus({ preventScroll: true });
+    }, 50);
+    return () => clearInterval(timer);
+  }, [!!aside]);
   const onWidthRef = useRef(onWidth);
   onWidthRef.current = onWidth;
   useEffect(() => {
@@ -1111,7 +1138,7 @@ export function TicketDrawer({ profile, ticket, tickets, familyHere = true, onOp
     <div ref={wrapRef} className={`drawer-wrap${slideIn ? "" : " no-fade"}${leaving ? " leaving" : ""}${beside ? " beside-panels" : ""}${!beside && top ? " below-top" : ""}`}
       // A custom property, not an inline top: useKeyboardFit clears the wrap's inline top when it mounts.
       style={beside ? { right: beside.right, top: beside.top } : top ? ({ "--drawer-top": `${top}px` } as CSSProperties) : undefined} onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <aside ref={panelRef} className={`panel ${dragging ? "resizing" : ""} ${slideIn ? "" : "no-slide"}${leaving ? " leaving" : ""}`} role="dialog" aria-modal="true" aria-label={ticket.title} style={{ width }} tabIndex={-1}>
+      <aside ref={panelRef} className={`panel ${aside && phone ? "aside-full " : ""}${dragging ? "resizing" : ""} ${slideIn ? "" : "no-slide"}${leaving ? " leaving" : ""}`} role="dialog" aria-modal="true" aria-label={ticket.title} style={{ width }} tabIndex={-1}>
         <div className="drawer-resize" role="separator" aria-orientation="vertical" aria-label="Resize panel" tabIndex={0}
           title="Drag to resize · double-click to reset" {...handle} />
 
@@ -1156,8 +1183,8 @@ export function TicketDrawer({ profile, ticket, tickets, familyHere = true, onOp
                   {questionLink && <>· {questionLink}</>}
                   {!questionLink && ps.count && <span className="ticket-activity" role="status">· {activity}</span>}
                   {/* The pill says it too, but isn't here while the details show. */}
-                  {rests && detailsShown && !editing && !resume && <span>· {rests}</span>}
-                  {(!detailsShown || editing) && <StatusPill disabled={!!underway} ticket={ticket} paused={resume} onPick={setStatus} />}
+                  {rests && !phone && detailsOpen && !editing && !resume && <span>· {rests}</span>}
+                  {(phone || !detailsOpen || editing) && <StatusPill disabled={!!underway} ticket={ticket} paused={resume} onPick={setStatus} />}
                   {finish ? finishBadge(finish) : stateText}
                   {!ps.count && !resume && !finish && !rests && !headerRequest && !restsHere && !featureBusy(ticket) && !endedWell && (ticket.huddleBusy ? huddleBadge(ticket) : outcomeBadge(ticket, false))}
                   {timed && <TimeWords bar={timed} />}
@@ -1207,7 +1234,7 @@ export function TicketDrawer({ profile, ticket, tickets, familyHere = true, onOp
           ) : undefined}
           onAddMate={onOpenTeam && (() => onOpenTeam({ action: "new" }))} />
 
-        <div ref={bodyRef} className={`panel-body ${detailsShown ? "" : "details-closed"} ${side.dragging ? "resizing" : ""}`}
+        <div ref={bodyRef} className={`panel-body ${aside ? (asideOver ? "aside-over" : "aside-beside") : detailsShown ? "" : "details-closed"} ${side.dragging ? "resizing" : ""}`}
           id="ticket-tabpanel" role="tabpanel" aria-labelledby={`ticket-tab-${tab}`}
           style={{ "--side-w": `${side.width}px` } as React.CSSProperties}>
           {!phone && details}
@@ -1216,6 +1243,8 @@ export function TicketDrawer({ profile, ticket, tickets, familyHere = true, onOp
             <div className="sidebar-resize" role="separator" aria-orientation="vertical" aria-label="Resize details"
               aria-valuenow={side.width} tabIndex={0} title="Drag to resize · double-click to reset" {...side.handle} />
           )}
+
+          {aside && <section className="panel-aside" ref={asideBox} aria-label="Side question">{aside.chat}</section>}
 
           <div className="panel-main">
             <ShareBanner ticket={{ slug, id: ticket.id }} onOpen={onOpenShared} />

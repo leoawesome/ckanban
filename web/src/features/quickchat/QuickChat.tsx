@@ -84,13 +84,15 @@ const RETRY = "That reply stopped with an error. Please try again.";
  * show on both. Each runs on the daemon, so a reply keeps going when the window or page is closed. The caller remounts
  * it (key) when the teammate changes.
  */
-export function QuickChatPane({ profile, phone, onOpenTicket, onBack, backLabel = "Back to the board", ai, ais, onSwitchAi, onChoose, big, onBig, onMinimise, switchRequest }: {
+export function QuickChatPane({ profile, phone, onOpenTicket, onBack, backLabel = "Back to the board", side, ai, ais, onSwitchAi, onChoose, big, onBig, onMinimise, switchRequest }: {
   profile: Profile;
   phone: boolean;
   onOpenTicket: (id: string) => void;
   /** Phone: the top bar's ‹, back to the board (the same history entry as the Back gesture, App.tsx). */
   onBack?: () => void;
   backLabel?: string;
+  /** This side question only, in its ticket: `onBack` closes it. No switch to another chat or teammate. */
+  side?: QuickChat;
   /** Permanent teammate chat target. */
   ai: string;
   /** Everyone who can float on this board (null while loading). */
@@ -114,7 +116,7 @@ export function QuickChatPane({ profile, phone, onOpenTicket, onBack, backLabel 
   const [chats, setChats] = useState<QuickChat[] | null>(null);
   // An unassigned chat is a preview. It never joins this teammate’s history until PATCH succeeds.
   const [preview, setPreview] = useState<QuickChat | null>(null);
-  const [selected, setSelected] = useState<string | null | undefined>(() => readSelected(slug, ai));
+  const [selected, setSelected] = useState<string | null | undefined>(() => side ? side.id : readSelected(slug, ai));
   // Changes when the user picks a chat (not when a new chat gets its id), so the open thread keeps its state then.
   const [threadKey, setThreadKey] = useState(0);
   const [sheet, setSheet] = useState<"list" | "menu" | null>(null);
@@ -131,7 +133,7 @@ export function QuickChatPane({ profile, phone, onOpenTicket, onBack, backLabel 
   useEffect(() => {
     setChats(null);
     setNext(null);
-    setSelected(readSelected(slug, ai));
+    setSelected(side ? side.id : readSelected(slug, ai));
     setThreadKey((n) => n + 1);
     load();
     return onReconnect(load);
@@ -178,7 +180,7 @@ export function QuickChatPane({ profile, phone, onOpenTicket, onBack, backLabel 
   const pick = (id: string | null) => {
     setPreview(null);
     setSelected(id);
-    writeSelected(slug, ai, id);
+    if (!side) writeSelected(slug, ai, id);
     setThreadKey((n) => n + 1);
     setSheet(null);
   };
@@ -223,7 +225,7 @@ export function QuickChatPane({ profile, phone, onOpenTicket, onBack, backLabel 
   };
   useEffect(() => {
     const scope = root.current;
-    if (phone || !scope) return;
+    if (phone || side || !scope) return;
     const on = (e: KeyboardEvent) => keys.current(e);
     scope.addEventListener("keydown", on);
     // ⌘⇧O: a new chat, even while typing.
@@ -338,6 +340,22 @@ export function QuickChatPane({ profile, phone, onOpenTicket, onBack, backLabel 
       )}
     </>
   );
+
+  if (side) {
+    return (
+      <ChatTeammate.Provider value={orphan ? null : mate}>
+        <div className={`qc ${phone ? "qc-phone" : "qc-float"} qc-side`} ref={root} tabIndex={-1}>
+          <div className="qc-side-head">
+            <button className="icon-btn pp-btn qc-side-back" onClick={onBack} aria-label="Back to the ticket" title="Back to the ticket"><ChevronLeftIcon size={20} /></button>
+            <div className="qc-side-title"><h3 className="qc-title">Side question</h3><span className="qc-side-of">The ticket doesn’t see this</span></div>
+            <button className="icon-btn qc-side-close" onClick={onBack} aria-label="Close side question" title="Close (Esc)"><CloseIcon size={16} /></button>
+          </div>
+          <div className="qc-float-body">{thread}</div>
+          {dialogs}
+        </div>
+      </ChatTeammate.Provider>
+    );
+  }
 
   if (phone) {
     // New chat is the round + in the top bar and Make ticket the bar above the message box, so ⋯ keeps the rest.
@@ -1002,7 +1020,7 @@ function ChatThread({ available, targets, onAssigned, onMissing, slug, ai, claud
           </div>
         )}
         {chat?.side && !chat.side.over && page && (
-          <div className="chat-note">Knows the ticket's chat up to {timeAgo(chat.side.at) === "just now" ? "now" : timeAgo(chat.side.at)}. The ticket doesn't see this.</div>
+          <div className="chat-note">Knows the ticket's chat up to {timeAgo(chat.side.at) === "just now" ? "now" : timeAgo(chat.side.at)}.<span className="qc-side-said"> The ticket doesn't see this.</span></div>
         )}
         {empty && !chat?.side && (
           <div className="qc-empty">

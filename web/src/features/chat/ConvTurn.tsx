@@ -337,7 +337,7 @@ const STOP_GUARD_MS = 800;
  * place the moment a message goes out, so a double tap on Send can land on it: it ignores taps for STOP_GUARD_MS after
  * it takes Send's place (not when a running ticket is opened with Stop already there).
  */
-export function SendOrStop({ running, hasDraft, stopping, onStop, onSend, sendOff, uploading, keyHint }: {
+export function SendOrStop({ running, hasDraft, stopping, onStop, onSend, sendOff, uploading, label: says, busy, keyHint }: {
   running: boolean;
   hasDraft: boolean;
   stopping: boolean;
@@ -346,6 +346,9 @@ export function SendOrStop({ running, hasDraft, stopping, onStop, onSend, sendOf
   /** Send can't go now (sending, stopping): greyed. */
   sendOff?: boolean;
   uploading?: boolean;
+  /** Another name than "Send" (Ask aside); `busy`: it is on its way. */
+  label?: string;
+  busy?: boolean;
   /** Desktop: the ↵ key hint on Send. */
   keyHint?: ReactNode;
 }) {
@@ -366,11 +369,11 @@ export function SendOrStop({ running, hasDraft, stopping, onStop, onSend, sendOf
       </button>
     );
   }
-  const label = uploading ? "Uploading…" : "Send";
+  const label = uploading ? "Uploading…" : says ?? "Send";
   return (
     <button type="button" className={`go-btn send${hasDraft ? " ready" : ""}`} disabled={!hasDraft || !!sendOff || !!uploading}
       aria-label={label} title={label} onClick={onSend}>
-      {uploading ? <span className="spinner" aria-hidden /> : <ArrowUpIcon size={20} />}
+      {uploading || busy ? <span className="spinner" aria-hidden /> : <ArrowUpIcon size={20} />}
       {keyHint}
     </button>
   );

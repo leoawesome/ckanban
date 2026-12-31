@@ -8,6 +8,8 @@ export const FORM_PREFIX = "ckanban.qform.";
 export const REVIEW_PREFIX = "ckanban.review.";
 /** Comments on a mockup or HTML file not sent yet (features/files/mockParts.ts). */
 export const MOCKUP_PREFIX = "ckanban.mockup.";
+/** The box of a ticket asks a side question (features/chat/sideChat.ts). */
+export const ASIDE_PREFIX = "ckanban.aside.";
 /** Messages sent but not confirmed by the board yet (features/chat/SendRecovery.tsx). */
 export const SEND_PREFIX = "ckanban.sending.";
 /** New tickets saved but not confirmed by the board yet (features/board/unsentTicket.ts). */
@@ -17,6 +19,7 @@ export const ANSWERED_PREFIX = "ckanban.answered.";
 export const MAX_AGE = 7 * 24 * 60 * 60 * 1000;
 
 export const draftKey = (slug: string, ticketId: string) => `${DRAFT_PREFIX}${slug}.${ticketId}`;
+export const asideKey = (slug: string, ticketId: string) => `${ASIDE_PREFIX}${slug}.${ticketId}`;
 export const formKey = (slug: string, ticketId: string, block: string) => `${FORM_PREFIX}${slug}.${ticketId}.${block}`;
 
 /** The browser's localStorage, or null when it's missing or blocked. */
@@ -59,7 +62,7 @@ export function prune(store: Store | null, now = Date.now()) {
     const stale: string[] = [];
     for (let i = 0; i < store.length; i++) {
       const key = store.key(i);
-      if (!key || ![DRAFT_PREFIX, FORM_PREFIX, REVIEW_PREFIX, MOCKUP_PREFIX, SEND_PREFIX, NEW_TICKET_PREFIX, ANSWERED_PREFIX].some((p) => key.startsWith(p))) continue;
+      if (!key || ![DRAFT_PREFIX, FORM_PREFIX, REVIEW_PREFIX, MOCKUP_PREFIX, ASIDE_PREFIX, SEND_PREFIX, NEW_TICKET_PREFIX, ANSWERED_PREFIX].some((p) => key.startsWith(p))) continue;
       let at = 0;
       try {
         at = Number(JSON.parse(store.getItem(key) ?? "").at) || 0;

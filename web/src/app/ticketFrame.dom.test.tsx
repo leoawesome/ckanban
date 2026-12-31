@@ -12,7 +12,7 @@ const { createRoot } = await import("react-dom/client");
 const { App } = await import("./App");
 const { FRAME_ATTR, IN_FRAME, inTicketFrame, leaveTicketFrame } = await import("./ticketFrame");
 const { notQuiet } = await import("./newVersion");
-const { draftKey, save } = await import("../lib/drafts");
+const { asideKey, draftKey, save } = await import("../lib/drafts");
 
 window.happyDOM.setInnerWidth(440);
 const get = <T extends HTMLElement = HTMLElement>(s: string) => document.querySelector<T>(s);
@@ -212,9 +212,8 @@ test("Mark done shows its Undo on the page around it, and Undo still works with 
   expect([saves[1][0], saves[1][1].status, shown()]).toEqual(["east/t_one", "review", "Rose boxes"]);
 });
 
-// Ask aside opens the side chat over the ticket, in the frame itself: the page around it must not take that for a closed
-// ticket, or the answer sits unseen behind its list.
-for (const [where, width] of [["the narrow column", 440], ["the whole window", 1300]] as const) test(`Ask aside in ${where}: the side chat takes the ticket's place, its answer goes in the ticket's box, and the ticket never counts as closed`, async () => {
+// The side chat opens inside its ticket, in the frame itself: the page around it never takes that for a closed ticket.
+for (const [where, width, how] of [["the narrow column", 440, "aside-over"], ["the whole window", 1300, "aside-beside"]] as const) test(`A side question in ${where}: it opens in its ticket, its answer goes in the ticket's box, and it goes with the ticket`, async () => {
   const day = new Date().toISOString();
   Object.assign(there.east[0], { status: "in_progress", running: true, sessionId: "s" });
   const side = { id: "side1", title: "What is left?", face: "teammate:pip", side: { ticketId: "t_one", title: "Opening hours", at: day }, createdAt: day, updatedAt: day, started: true };
@@ -231,29 +230,42 @@ for (const [where, width] of [["the narrow column", 440], ["the whole window", 1
     return others(path, init);
   }) as unknown as typeof fetch;
   save(localStorage, draftKey("east", "t_one"), { typed: "What is left?" });
+  save(localStorage, asideKey("east", "t_one"), true);
   window.happyDOM.setInnerWidth(width);
   try {
     frame(true);
     await start();
-    await wait(() => !!get(".ask-aside"));
-    const aside = async () => {
-      get(".ask-aside")!.click();
-      await wait(() => /Two rows\./.test(get(".qc")?.textContent ?? ""));
+    await wait(() => !!get(".aside-pill"));
+    const answered = () => wait(() => /Two rows\./.test(get(".qc-side")?.textContent ?? ""));
+    const ask = async () => {
+      get(".panel-main .go-btn")!.click();
+      await answered();
       await settled(50);
-      expect([shown(), !!get(".ai-stack"), last("closed")]).toEqual([null, false, undefined]);
+      expect([shown(), !!get(`.panel-body.${how}`), !!get(".ai-stack"), last("closed")]).toEqual(["Opening hours", true, false, undefined]);
     };
-    await aside();
-    [...document.querySelectorAll<HTMLButtonElement>(".qc button")].find((b) => b.textContent === "Add to ticket chat")!.click();
-    await wait(() => /> Two rows\./.test(get<HTMLTextAreaElement>(".drawer-wrap .composer textarea")?.value ?? ""));
-    expect([shown(), get(".qc"), last("closed")]).toEqual(["Opening hours", null, undefined]);
-    // Closed by the page around it while the side chat shows: another ticket then opens without the chat, and closes.
-    await aside();
-    tell({ do: "close", n: 1 });
-    await wait(() => last("closed")?.n === 1);
+    const again = async () => {
+      const box = get<HTMLTextAreaElement>(".panel-main .composer textarea")!;
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(box, "/aside And now?");
+      box.dispatchEvent(new Event("input", { bubbles: true }));
+      await wait(() => !!get(".aside-pill"));
+      await ask();
+    };
+    await ask();
+    [...document.querySelectorAll<HTMLButtonElement>(".qc-side button")].find((b) => b.textContent === "Add to ticket chat")!.click();
+    await wait(() => /> Two rows\./.test(get<HTMLTextAreaElement>(".panel-main .composer textarea")?.value ?? ""));
+    expect([shown(), get(".qc-side"), last("closed")]).toEqual(["Opening hours", null, undefined]);
+    // Esc closes the side question, not the ticket.
+    await again();
+    document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    await wait(() => !get(".qc-side"));
+    await settled(50);
+    expect([shown(), last("closed")]).toEqual(["Opening hours", undefined]);
+    // Another ticket opens without it.
+    await again();
     tell({ do: "open", n: 2, board: "east", id: "t_two" });
     await wait(() => shown() === "Gift wrap");
     await settled(50);
-    expect(get(".qc")).toBeNull();
+    expect(get(".qc-side")).toBeNull();
     tell({ do: "close", n: 3 });
     await wait(() => last("closed")?.n === 3);
   } finally {

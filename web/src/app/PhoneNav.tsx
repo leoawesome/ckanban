@@ -116,7 +116,7 @@ export function MoreSheet({ items, footer, onClose, label, children }: SheetProp
   ) : (
     <button key={it.label} className={`sheet-item${it.danger ? " danger" : ""}`} title={it.title}
       onClick={() => { onClose(); it.onSelect(); }}>
-      <span className="sheet-icon" aria-hidden>{it.icon}</span><span className="sheet-label">{it.label}</span>{it.badge}
+      <span className="sheet-icon" aria-hidden>{it.icon}</span><span className="sheet-label">{it.sub ? <><span>{it.label}</span><small className="sheet-off">{it.sub}</small></> : it.label}</span>{it.badge}
     </button>
   );
   return (

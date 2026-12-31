@@ -50,7 +50,7 @@ import { useBoardSounds } from "../features/helper/useBoardSounds";
 import { useShipEvents } from "../features/ship/useShipEvents";
 import { ShipMoment } from "../features/ship/ShipMoment";
 import { markLeaving } from "../features/ship/shipFx";
-import { QuickChatPane, writeSelected } from "../features/quickchat/QuickChat";
+import { QuickChatPane } from "../features/quickchat/QuickChat";
 import { quoteIntoTicket, SideChatContext } from "../features/chat/sideChat";
 import { FloatingChats } from "../features/quickchat/FloatingChats";
 import { Modal } from "../components/Modal";
@@ -359,7 +359,7 @@ export function App() {
     const pick = `${revision}|${id}`;
     setAskPick(pick);
     try { localStorage.setItem(ASK_AI_KEY, pick); } catch {}
-    if (phoneRef.current || framed) setPhoneChat({ slug, id });
+    if (phoneRef.current) setPhoneChat({ slug, id });
   };
   const openAiChat = (aiId?: string, pick?: boolean) => {
     const id = aiId ?? askAi;
@@ -466,7 +466,7 @@ export function App() {
   const [autoTick, setAutoTick] = useState(0);
   const phoneRef = useRef(phone);
   phoneRef.current = phone;
-  // The page showing, on both layouts ("ask", the full-screen chat, only on phones and in the frame).
+  // The page showing, on both layouts ("ask", the full-screen chat, only on phones).
   const [phoneTab, setPhoneTab] = useState<PhoneTab>(() => (isInboxAddress() ? "inbox" : startsOnChat() ? "chat" : "board"));
   const [chatPlace, setChatPlace] = useState<ChatPlace>(() => chatRoute() ?? NO_PLACE);
   // Started on the Inbox's or the Chat page's own address (a bookmark, an old link): the board goes under it, before the
@@ -568,7 +568,7 @@ export function App() {
     if (!phone) {
       setMenuOpen(false);
       setPhoneSearch(false);
-      if (!framed) setPhoneTab(tab => tab === "ask" ? "board" : tab);
+      setPhoneTab(tab => tab === "ask" ? "board" : tab);
     }
   }, [phone]);
   const [phoneAccess, setPhoneAccess] = useState<boolean | "cloudflare">(false);
@@ -1221,11 +1221,12 @@ export function App() {
   // A tapped alert opens over the board, so the search closes first (its words stay): its Back step would do nothing
   // after the alert's. Under an open ticket or message it stays, for the Back that returns to the results.
   useAlertShuts(() => setPhoneSearch(false), phoneSearch && !openId && !msgRoute);
-  /** A chat with a teammate fills the page: on a phone, and in the frame beside the Chat page, which has no floating window
-   *  and goes from a phone's width to the whole window and back. */
-  const chatFills = phone || framed;
   const phoneAi = phoneChat && phoneChat.slug === slug ? phoneChat.id : askAi;
-  const replyDots = useReplyDots(slug, chatFills ? (phoneTab === "ask" ? phoneAi : null) : aiOpen);
+  /** The side chat of the open ticket (Ask aside, below). */
+  const [sideChat, setSideChat] = useState<{ slug: string; ticketId: string; chat: QuickChat } | null>(null);
+  useEffect(() => setSideChat((s) => (s && s.slug === slug && s.ticketId === openId ? s : null)), [slug, openId]);
+  const sideFace = sideChat?.chat.face ?? null;
+  const replyDots = useReplyDots(slug, (phone ? (phoneTab === "ask" ? phoneAi : null) : aiOpen) ?? sideFace);
   useEffect(() => {
     const visible = () => { if (document.visibilityState === "visible") void loadAvatars(true); };
     document.addEventListener("visibilitychange", visible);
@@ -1238,8 +1239,8 @@ export function App() {
   const seenOpen = useRef("");
   if (open) seenOpen.current = hashFor(slug, open.id);
   const wentAway = framed && ticketsLoaded && !open && !!openId && seenOpen.current === hashFor(slug, openId);
-  const nested = useTicketFrame(framed, { board: slug, id: openId, title: open?.title ?? null, covered: paged, dirty: ticketDirty,
-    leave: ticketDiscard.leave, drop: () => dropTicketEdit.current?.(), uncover: () => { cameFrom.current = null; setPhoneTab("board"); }, onAnswer: setWriteIn });
+  const nested = useTicketFrame(framed, { board: slug, id: openId, title: open?.title ?? null, dirty: ticketDirty,
+    leave: ticketDiscard.leave, drop: () => dropTicketEdit.current?.(), onAnswer: setWriteIn });
   // The floating panel (computers) sits just left of the open ticket panel, whose width the drawer reports.
   const windowWidth = useWindowWidth();
   const [ticketWidth, setTicketWidth] = useState(0);
@@ -1603,9 +1604,8 @@ export function App() {
    * Opens a page from a button, key or link and notes where from, so Back returns there. `show` tells the page
    * what to show. From a ticket or an alert the page gets an entry of its own above that one.
    */
-  const openPage = (page: Exclude<PhoneTab, "board"> | Routine, show: () => void) => {
-    // The side chat stays beside the ticket; every other page is the outer page's.
-    if (framed && page !== "ask") return frameGo({ page });
+  const openPage = (page: Exclude<PhoneTab, "board" | "ask"> | Routine, show: () => void) => {
+    if (framed) return frameGo({ page });
     // Schedules and Automations are two tabs of one page: going from one to the other is no step.
     const here = isRoutine(page) ? !!routine : phoneTab === page && !routine;
     const over = msgRoute || openId ? location.hash : null;
@@ -1629,29 +1629,22 @@ export function App() {
     if (here && !isRoutine(page)) over ? afterBackSteps(go) : go();
     else leavePage.current(() => (over ? afterBackSteps(go) : go()));
   };
-  // Ask aside: the side chat opens in the floating window, or in the ticket's place (`chatFills`), where Back returns to
-  // the ticket.
-  const [sideChat, setSideChat] = useState(0);
+  // Ask aside: the side chat opens in its own ticket, beside the chat or in its place, and goes with the ticket.
   const sideActions = useRef({ open: (_c: QuickChat) => {}, add: (_id: string, _text: string) => {} });
   sideActions.current = {
     open: (chat) => {
-      if (!slug) return;
-      writeSelected(slug, chat.face, chat.id);
-      const show = () => {
-        // Also when that teammate's window is open already, on another chat.
-        setSideChat((n) => n + 1);
-        if (chatFills) setPhoneChat({ slug, id: chat.face });
-        else setAiOpen(chat.face);
-      };
-      if (chatFills) openPage("ask", show);
-      else show();
+      const ticketId = chat.side?.ticketId;
+      if (!slug || !ticketId) return;
+      // Asked in a task's sheet: that task's own page has the room.
+      if (ticketId !== openId) openTicket(ticketId);
+      setSideChat({ slug, ticketId, chat });
     },
     add: (id, text) => {
       if (!slug) return;
-      if (!chatFills) setAiOpen(null);
+      setSideChat(null);
+      if (!phone) setAiOpen(null);
       quoteIntoTicket(slug, id, text);
-      if (chatFills && cameFrom.current?.over === hashFor(slug, id)) history.back();
-      else openTicket(id);
+      if (id !== openId) openTicket(id);
     },
   };
   const sideChats = useMemo(() => ({
@@ -1928,7 +1921,7 @@ export function App() {
     <PageTakesBack.Provider value={paged}>
     <KnownTags.Provider value={knownTags}>
     {/* A phone's message page draws its own header (‹ Inbox), so the board's top bar steps aside. */}
-    <div ref={appRef} className={`app${phone && msgRoute ? " msg-route" : ""}${chatFills && phoneTab === "ask" && !msgRoute ? " ask-route" : ""}${phone && phoneTab === "chat" && !msgRoute && !routine ? " chat-route" : ""}`}
+    <div ref={appRef} className={`app${phone && msgRoute ? " msg-route" : ""}${phone && phoneTab === "ask" && !msgRoute ? " ask-route" : ""}${phone && phoneTab === "chat" && !msgRoute && !routine ? " chat-route" : ""}`}
       style={{ "--right-cover": `${rightCover}px`, "--page-cover": `${panelOpen ? pageCover(rightCover, windowWidth) : 0}px` } as CSSProperties}>
       {discard.dialog}
       {ticketDiscard.dialog}
@@ -2162,11 +2155,11 @@ export function App() {
       )}
       </>}
       {/* Keep the routine mounted behind phone chat so Back restores its selection and scroll. */}
-      {chatFills && phoneTab === "ask" && !msgRoute && profile && (
+      {phone && phoneTab === "ask" && !msgRoute && profile && (
         !phoneAi || !availableChats?.some(a => a.id === phoneAi) ? (
           <button className="btn" onClick={() => setChooseChat(true)}>Choose a teammate</button>
         ) : (
-          <QuickChatPane key={`${profile.slug}:${phoneAi}:${sideChat}`} profile={profile} phone
+          <QuickChatPane key={`${profile.slug}:${phoneAi}`} profile={profile} phone
             backLabel={cameFrom.current?.over ? "Back to the ticket" : routineBackLabel}
             onOpenTicket={(id) => openTicket(id)} onBack={() => (cameFrom.current?.over ? history.back() : setPhoneTab("board"))}
             ai={phoneAi} ais={floatingAis.ais} onSwitchAi={pickAskAi} onChoose={() => setAiChooser(true)} />
@@ -2227,7 +2220,7 @@ export function App() {
       {/* Phones: the faces float over the board only (not over a ticket, a chat, another page or the search's results); a tap opens that chat full screen. */}
       {/* Never on the Chat page: its chats are other ones. */}
       {profile && !framed && phoneTab !== "chat" && (!phone || (phoneTab === "board" && !msgRoute && !routine && !openId && !newTicket && !phonePanel && !compactSearch)) && (
-        <FloatingChats sideChat={sideChat} profile={profile} phone={phone} ais={floatingAis.ais} open={phone ? null : aiOpen} fresh={replyDots.fresh} thinking={replyDots.thinking} chooser={aiChooser} switchRequest={aiSwitchRequest} rightCover={rightCover}
+        <FloatingChats profile={profile} phone={phone} ais={floatingAis.ais} open={phone ? null : aiOpen} fresh={replyDots.fresh} thinking={replyDots.thinking} chooser={aiChooser} switchRequest={aiSwitchRequest} rightCover={rightCover}
           ticketId={open?.id ?? null} onOpen={(id) => {
             if (id) openAiChat(id);
             else setAiOpen(null);
@@ -2328,6 +2321,11 @@ export function App() {
         onDirty={onTicketDirty} onWidth={setTicketWidth} top={panelOpen ? topbarBottom : undefined}
         tabRequest={huddleTab?.id === open.id ? { tab: "huddle", n: huddleTab.n, huddleId: huddleTab.huddleId } : null}
         huddleSeed={huddleSeed?.id === open.id ? { seed: huddleSeed.seed, n: huddleSeed.n } : null}
+        aside={sideChat?.slug === profile.slug && sideChat.ticketId === open.id ? {
+          chat: <QuickChatPane key={sideChat.chat.id} side={sideChat.chat} profile={profile} phone={phone} ai={sideChat.chat.face} ais={floatingAis.ais}
+            onBack={() => setSideChat(null)} onOpenTicket={(id) => openTicket(id)} onSwitchAi={() => {}} onChoose={() => {}} />,
+          close: () => setSideChat(null),
+        } : null}
         onOpenTeam={openTeam} onPin={(on) => pin(open.id, on)} onTrack={(on) => void trackHere(profile.slug, open.id, on)}
         onMove={(status, saw) => void move(open.id, status, undefined, true, true, undefined, saw)} />}
       {profileDialog === "new" && (

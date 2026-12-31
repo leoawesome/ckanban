@@ -2494,6 +2494,26 @@ p.waiting-jobs-note { margin: 0; font-size: var(--fs-sm); }
 }
 .panel-body.details-closed { grid-template-columns: minmax(0, 1fr) 0px; }
 .panel-body.details-closed > .panel-details { border-left: 0; visibility: hidden; }
+/* A side question: in the details' place, or over the chat where there is no room beside it; on a phone over the ticket. */
+.panel-body.aside-beside { grid-template-columns: minmax(0, 1fr) max(var(--side-w, 260px), 320px); grid-template-rows: minmax(0, 1fr); }
+.panel-body.aside-over { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); }
+.panel-body:is(.aside-beside, .aside-over) > .panel-details { display: none; }
+.panel-aside { display: flex; min-width: 0; min-height: 0; background: var(--chat-bg); }
+.aside-beside > .panel-aside { border-left: 1px solid var(--border); }
+.aside-over > .panel-aside { position: absolute; inset: 0; z-index: 4; }
+.aside-over > .panel-main, .panel.aside-full > :not(.panel-body) { visibility: hidden; }
+.panel.aside-full > .panel-body { position: static; }
+.panel-aside > .qc { flex: 1; min-width: 0; min-height: 0; display: flex; }
+.qc-side:focus { outline: none; }
+/* Its header says it already, and the narrow box keeps its room for the words. */
+.qc-side :is(.qc-side-said, .ctx-chip) { display: none; }
+.qc-side-head { flex: none; display: flex; align-items: center; gap: var(--sp-2); min-height: 52px; padding: var(--sp-2) var(--sp-2h) var(--sp-2) var(--sp-5); background: var(--surface); border-bottom: 1px solid var(--border); }
+.aside-over .qc-side-head { padding-left: var(--sp-2h); }
+.aside-full .qc-side-head { padding-top: calc(var(--sp-2) + var(--safe-top)); }
+.qc-side-title { flex: 1; min-width: 0; }
+.qc-side-title > .qc-title { margin: 0; }
+.qc-side-head > .icon-btn { width: var(--tap); height: var(--tap); flex: none; }
+.aside-beside .qc-side-back, .aside-over .qc-side-close { display: none; }
 .sidebar-resize {
   position: absolute; top: 0; bottom: 0; right: var(--side-w, 260px); width: 10px; margin-right: calc(-1 * var(--sp-2h)); cursor: col-resize; z-index: 3; touch-action: none;
 }
@@ -5661,7 +5681,7 @@ a.btn.pa-link { align-self: flex-start; color: var(--text); text-decoration: non
   /* clip, not hidden: focusing Send can't scroll the window and push its top controls out of view. */
   overflow: clip; box-shadow: var(--shadow-panel); animation: fade-in var(--dur-fast) var(--ease-out); transition: right var(--dur-base) var(--ease-out);
 }
-.ai-chat.slim .composer:focus-within .composer-keys { display: none; }
+.ai-chat.slim .composer:focus-within .composer-keys, .qc-side .composer:focus-within .composer-keys { display: none; }
 .ai-chat.big { height: calc(100vh - var(--ai-chat-top) - var(--ai-chat-bottom, var(--sp-5)) + var(--sp-5)); }
 @media (prefers-reduced-motion: reduce) { .ai-stack, .ai-chat, .ai-fab, .ai-tip, .ai-edit, .ai-new, .ai-typing i { transition: none; animation: none; } }
 @media (prefers-reduced-motion: reduce) { .ai-typing i { opacity: 0.7; } }
@@ -8338,18 +8358,20 @@ a.ts-row > .ts-row-value { flex: none; }
 .chat > .chat-composer > .old-chat-ask > .btn { min-height: var(--tap); min-width: 0; padding: var(--sp-2) var(--sp-3); justify-content: center; text-align: center; white-space: normal; line-height: 1.2; }
 .chat > .chat-composer .composer-meta { grid-area: meta; justify-content: center; }
 .chat-composer .composer-foot.one-row .ctx-chip { justify-content: center; min-width: var(--tap); padding: 0; }
-.ask-aside { min-height: var(--tap); }
-.ask-aside[aria-disabled="true"] { opacity: 0.5; cursor: default; }
-/* The buttons go under the text, which keeps its width also in a narrow ticket. */
-.chat > .chat-composer.with-aside {
-  grid-template-areas: "top top top top" "files files files files" "err err err err" "plus text text text" ". ctx ctx go" "meta meta meta meta";
+/* Asking aside: the label stands where the first words would, so nothing in the box moves. */
+.aside-pill {
+  --aside-w: 72px;
+  grid-area: text !important; align-self: start; justify-self: start; position: relative; z-index: 1; margin: var(--sp-3) 0 0 var(--sp-3);
+  display: inline-flex; align-items: center; justify-content: center; gap: var(--sp-2); width: var(--aside-w); height: 28px; padding: 0; border: 0; border-radius: var(--r-pill);
+  background: var(--text); color: var(--surface); font: inherit; font-size: var(--fs-sm); font-weight: 600; cursor: pointer;
 }
-.chat > .chat-composer.with-aside .composer-actions { margin-top: var(--sp-3); }
-.chat > .chat-composer.with-aside .ctx { justify-self: end; margin-top: var(--sp-3); }
+.aside-pill:hover, .aside-pill:active { opacity: .85; }
+.aside-pill::after { content: ""; position: absolute; inset: -8px 0; }
+/* A long question scrolled down: its first line, and the label on it, are out of sight. */
+textarea[data-scrolled] + .aside-pill { visibility: hidden; }
+.chat > .chat-composer.is-aside > textarea { text-indent: 76px; }
 @media (min-width: 721px) {
   .chat > .chat-composer { padding: var(--sp-3) max(var(--sp-3), calc((100% - var(--read-max)) / 2)); }
-  /* The side chat of a ticket that has the whole window (beside the Chat page). */
-  .qc-phone .qc-thread .chat-log { padding-inline: max(var(--sp-4), calc((100% - var(--read-max)) / 2)); }
   .chat-composer .header-menu-list { left: 0; right: auto; top: auto; bottom: calc(100% + var(--sp-2)); max-height: 40vh; }
   .chat-composer .more-btn { width: var(--tap); height: var(--tap); }
   .chat-composer .ctx { position: static; }
@@ -9376,6 +9398,7 @@ button.dk-bench-seat:focus-visible { outline-offset: -2px; }
   /* Task banners and recipients can outgrow the visible drawer even with a one-line
      draft. Let the ticket scroll behind the input, keeping the conversation usable. */
   .drawer-wrap.kb-open .panel:has(.panel-main > .chat) { overflow-y: auto; background: var(--chat-bg); }
+  .drawer-wrap.kb-open .panel.aside-full:has(.panel-main > .chat) { overflow: hidden; }
   /* Sticky must reach the panel top even when the banners alone fill a short screen. */
   .drawer-wrap.kb-open .panel-body:has(.panel-main > .chat),
   .drawer-wrap.kb-open .panel-main:has(> .chat),
