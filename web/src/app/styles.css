@@ -265,7 +265,7 @@
   --topbar-menu-w: 280px;
   /* The header plan usage popup and its two window columns. */
   --usage-pop-w: 452px;
-  --usage-cell-w: 112px;
+  --usage-reset-w: 128px;
   --usage-name-w: 72px;
   /* Phone touch target (MASTER §10). */
   --tap: 44px;
@@ -4145,40 +4145,33 @@ button.pill:hover { color: var(--text); }
 .usage-bar i.warn { background: var(--warn); }
 .usage-bar i.err { background: var(--err); }
 .usage-bar i.info { background: var(--info); }
-/* The rows: face, name, plan and chips, then the 5-hour and the longer window in two aligned columns. */
-.plan-rows { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--sp-1); }
-.plan-row-body {
-  display: grid; grid-template-columns: minmax(0, 1fr) var(--usage-cell-w) var(--usage-cell-w); column-gap: var(--sp-4); align-items: center;
-  width: 100%; padding: var(--sp-2h) var(--sp-3); border: 1px solid transparent; border-radius: var(--r-md); background: none;
-  color: var(--text); text-align: left; font: inherit;
-}
-.plan-cells { display: contents; }
-.plan-who { display: flex; align-items: center; gap: var(--sp-3h); min-width: 0; }
-.plan-id { display: flex; flex-direction: column; min-width: 0; }
-.plan-name { font-size: var(--fs-sm); font-weight: 600; }
+/* The rows: the AI's name, then one line per limit (label, bar, %, reset time) in columns that line up over every AI. */
+.plan-resets { margin: 0; font-size: var(--fs-xs); color: var(--muted); text-align: right; }
+.plan-rows { list-style: none; margin: 0; padding: 0; }
+.plan-row { display: grid; grid-template-columns: var(--usage-name-w) minmax(0, 1fr); column-gap: var(--sp-4); padding: var(--sp-3) 0; }
+.plan-row:first-child { padding-top: 0; }
+.plan-row + .plan-row { border-top: 1px solid var(--border); }
+.plan-name { font-size: var(--fs-md); font-weight: 600; line-height: 28px; }
+.plan-lines { display: grid; min-width: 0; }
+.plan-line { display: grid; grid-template-columns: 48px minmax(0, 1fr) 48px var(--usage-reset-w); column-gap: var(--sp-3); align-items: center; min-height: 28px; font-size: var(--fs-sm); }
+.plan-label { display: inline-flex; align-items: center; gap: var(--sp-1); color: var(--muted); }
+.plan-line .usage-bar { margin: 0; }
+.plan-line b { font-size: var(--fs-lg); font-weight: 600; text-align: right; font-variant-numeric: tabular-nums; }
+.plan-reset { font-size: var(--fs-xs); color: var(--muted); text-align: right; font-variant-numeric: tabular-nums; }
+.plan-line.full :is(b, .plan-reset) { color: var(--err); }
 .plan-plan { font-size: var(--fs-xs); color: var(--muted); }
 .plan-chips { display: flex; flex-wrap: wrap; gap: var(--sp-2); margin-top: var(--sp-1); }
 .plan-chip { padding: 0 var(--sp-2h); border-radius: var(--r-pill); background: var(--surface-2); color: var(--muted); font-size: var(--fs-2xs); font-weight: 600; white-space: nowrap; }
 .plan-chip.full { background: var(--err-soft); color: var(--err); }
 .plan-chip.warn { background: var(--warn-soft); color: var(--warn); }
-.plan-cell { display: block; min-width: 0; }
-.plan-cell-top { display: flex; justify-content: space-between; gap: var(--sp-2); font-size: var(--fs-xs); color: var(--muted); }
-.plan-cell-top b { color: var(--text); font-variant-numeric: tabular-nums; }
-.plan-cell-top b.muted { color: var(--muted); }
-.plan-cell .usage-bar { display: block; margin: var(--sp-1) 0; }
-.plan-cell-reset { display: block; font-size: var(--fs-2xs); color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
-.plan-cell.full .plan-cell-top b, .plan-cell.full .plan-cell-reset { color: var(--err); }
-.plan-sep { height: 1px; margin: var(--sp-2h) var(--sp-3); background: var(--border); }
-.plan-foot { display: flex; align-items: center; gap: var(--sp-3); margin-top: var(--sp-3); padding-top: var(--sp-3h); border-top: 1px solid var(--border); font-size: var(--fs-xs); color: var(--muted); }
+.plan-foot { display: flex; align-items: center; gap: var(--sp-3); padding-top: var(--sp-3h); border-top: 1px solid var(--border); font-size: var(--fs-xs); color: var(--muted); }
 .plan-runs { flex: 1; min-width: 0; }
-.plan-use-link {
-  display: flex; align-items: center; gap: var(--sp-2h); width: 100%; min-height: var(--tap-desk); padding: 0 var(--sp-3); border: 0; border-radius: var(--r-md);
-  background: none; color: var(--text); font: inherit; font-size: var(--fs-sm); font-weight: 600; text-align: left; cursor: pointer;
-}
-.plan-use-link > span { flex: 1; }
-.plan-use-link > svg, .plan-use-row > svg { flex: none; color: var(--muted); }
+/* Claude's 5h line opens what used it. */
+.plan-use-link { width: 100%; padding: 0; border: 0; border-radius: var(--r-sm); background: none; color: var(--text); font-family: inherit; text-align: left; cursor: pointer; }
+.plan-use-row > svg { flex: none; color: var(--muted); }
 :is(.plan-use-link, button.plan-use-row):hover { background: var(--surface-2); }
 :is(.plan-use-link, button.plan-use-row):active { background: var(--accent-soft); }
+.plan-use-link:hover .usage-bar { background: var(--surface); }
 
 /* What used the 5 hours: its own view over the popup or the Menu. Back, the session with its two arrows, then a row per ticket. */
 .plan-use-back { width: 28px; height: 28px; }
@@ -5921,22 +5914,19 @@ a.btn.pa-link { align-self: flex-start; color: var(--text); text-decoration: non
   .menu-sheet .menu-label .menu-sub { font-size: var(--fs-sm); }
   .menu-sheet .menu-value { font-size: var(--fs-md); }
   .menu-sheet .select-item { align-items: center; white-space: normal; padding: var(--sp-3) var(--sp-4) var(--sp-3) var(--sp-3); }
-  /* The Menu's plan usage: the head, then one box with a line per AI (name and chips, then the two cells; the plan's name shows in the desktop popup). */
+  /* The Menu's plan usage: the head, then one box with a line per AI (name, then a line per limit and chips; the plan's name shows in the desktop popup). */
   .usage-box .plan-head { margin: 0 0 0 var(--sp-3); }
   .usage-box .plan-head h4 { font-size: var(--fs-sm); color: var(--muted); }
   .usage-box .plan-refresh { width: var(--tap); height: var(--tap); }
   .usage-box-list { padding: var(--sp-2) var(--sp-4); background: var(--bg); border: 1px solid var(--border); border-radius: var(--r-md); }
   .usage-box-list > .plan-note, .usage-box-list > p { margin-block: var(--sp-3); }
-  .usage-box .plan-rows { gap: 0; }
-  .usage-box .plan-row-body { grid-template-columns: var(--usage-name-w) 1fr 1fr; column-gap: var(--sp-4); align-items: start; padding: var(--sp-3h) 0; border: 0; border-radius: 0; }
+  .usage-box-list > .plan-resets { margin-block: var(--sp-2) 0; }
+  .usage-box .plan-row { grid-template-columns: 52px minmax(0, 1fr); }
+  .usage-box .plan-line { grid-template-columns: 42px minmax(0, 1fr) 46px 104px; column-gap: var(--sp-2h); }
   .usage-box .plan-plan { display: none; }
-  .usage-box .plan-row + .plan-row, .usage-box .plan-sep + .plan-row { border-top: 1px solid var(--border); }
-  .usage-box .plan-sep { display: none; }
-  .usage-box .plan-name { font-size: var(--fs-md); }
-  .usage-box .plan-chip { white-space: normal; }
-  .usage-box .plan-cell-reset { font-size: var(--fs-xs); white-space: normal; }
-  .usage-box .plan-foot { margin-top: 0; padding-block: var(--sp-3); }
-  .plan-use-link { min-height: var(--tap); padding: 0; border-top: 1px solid var(--border); border-radius: 0; font-size: var(--fs-md); }
+  .usage-box .plan-foot { padding-block: var(--sp-3); }
+  .usage-box .plan-use-link { min-height: var(--tap); }
+  .usage-box .plan-row:has(.plan-use-link) .plan-name { line-height: var(--tap); }
   /* What used the 5 hours has the sheet to itself. */
   .menu-content:has(.plan-use) > :not(.usage-box) { display: none; }
   /* One height for every session, so the arrows stay under the thumb. */

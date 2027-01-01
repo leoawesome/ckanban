@@ -23,7 +23,7 @@ export interface PlanRow {
   bot: NamedBot;
   name: string;
   plan: string | null;
-  /** The 5-hour window and the longer one (week or month); null shows "–". */
+  /** The 5-hour window and the longer one (week or month); null: the AI has no such window, and no line for it. */
   short: PlanCell | null;
   long: PlanCell | null;
   /** Every other window (Claude's per-model weeks): counted in the meter, in the tooltip, a chip from 80%. */

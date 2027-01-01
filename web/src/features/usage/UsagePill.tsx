@@ -13,7 +13,7 @@ export type UsageRequest = { at: number };
 /**
  * Header status: the board's run count ("6 working") then one meter per AI that reports
  * plan windows (phones hide it and show the list at the top of the Menu). A click on either opens the popup: every AI's
- * 5-hour and longer window, a note when Claude is full and the board runs.
+ * limits, a line each, a note when Claude is full and the board runs.
  * `board`: undefined without a board or on the Chat page (all boards), null while its tickets load (no count is shown then).
  */
 export function StatusPill({ state, board, openRequest, onTaken, meters, popupOnly, onOpenUse }: {

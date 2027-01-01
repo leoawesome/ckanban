@@ -65,45 +65,45 @@ export function UsageMeters({ rows, onOpen, open, max }: { rows: PlanRow[]; onOp
   );
 }
 
-/** One window cell: label, %, bar and reset line; "–" when the AI has no such window. */
-function Cell({ cell, label, now }: { cell: PlanCell | null; label: string; now: number }) {
-  if (!cell) {
-    return <span className="plan-cell"><span className="plan-cell-top"><span>{label}</span><b className="muted" aria-label={`${label}: none`}>–</b></span></span>;
-  }
+/** One limit on one line: label, bar, % and when it resets. With `onUse` the line is a button that opens what used it. */
+function Line({ cell, now, onUse, useLink }: { cell: PlanCell; now: number; onUse?: () => void; useLink?: RefObject<HTMLButtonElement> }) {
   const pct = Math.round(cell.percent);
-  const tone = usageTone(pct);
   const reset = cellReset(cell, now);
+  const body = (
+    <>
+      <span className="plan-label">{cell.label}{onUse && <ChevronRightIcon size={12} aria-hidden />}</span>
+      <span className="usage-bar" aria-hidden><i className={usageTone(pct)} style={{ width: `${Math.min(100, pct)}%` }} /></span>
+      <b>{pct}%</b>
+      <span className="plan-reset" title={cell.resetsAt ? fullTime(cell.resetsAt) : undefined}>{reset}</span>
+    </>
+  );
+  const cls = `plan-line${pct >= 100 ? " full" : ""}`;
+  if (!onUse) return <span className={cls}>{body}</span>;
   return (
-    <span className={`plan-cell${pct >= 100 ? " full" : ""}`}>
-      <span className="plan-cell-top"><span>{cell.label}</span><b>{pct}%</b></span>
-      <span className="usage-bar" aria-hidden><i className={tone} style={{ width: `${Math.min(100, pct)}%` }} /></span>
-      {reset && <span className="plan-cell-reset" title={cell.resetsAt ? fullTime(cell.resetsAt) : undefined}>{reset}</span>}
-    </span>
+    <button ref={useLink} type="button" className={`${cls} plan-use-link`} title="What used the 5 hours" onClick={onUse}>
+      {body}<span className="sr-only">What used the 5 hours</span>
+    </button>
   );
 }
 
-function Row({ row, now }: { row: PlanRow; now: number }) {
+function Row({ row, now, onUse, useLink }: { row: PlanRow; now: number; onUse?: () => void; useLink?: RefObject<HTMLButtonElement> }) {
   const chips = rowChips(row);
-  const body = (
-    <>
-      <span className="plan-who">
-        <span className="plan-id">
-          <span className="plan-name">{row.name}</span>
-          {row.plan && <span className="plan-plan">{row.plan}</span>}
-          {chips.length > 0 && (
-            <span className="plan-chips">
-              {chips.map((c) => <span key={c.text} className={`plan-chip ${c.tone}`}>{c.text}</span>)}
-            </span>
-          )}
-        </span>
+  return (
+    <li className="plan-row">
+      <span className="plan-name">{row.name}</span>
+      <span className="plan-lines">
+        {row.short && <Line cell={row.short} now={now} onUse={onUse} useLink={useLink} />}
+        {row.long && <Line cell={row.long} now={now} />}
+        {!row.short && !row.long && <span className="plan-plan">No numbers yet</span>}
+        {row.plan && <span className="plan-plan">{row.plan}</span>}
+        {chips.length > 0 && (
+          <span className="plan-chips">
+            {chips.map((c) => <span key={c.text} className={`plan-chip ${c.tone}`}>{c.text}</span>)}
+          </span>
+        )}
       </span>
-      <span className="plan-cells">
-        <Cell cell={row.short} label="5h" now={now} />
-        <Cell cell={row.long} label="Week" now={now} />
-      </span>
-    </>
+    </li>
   );
-  return <li className="plan-row"><div className="plan-row-body">{body}</div></li>;
 }
 
 /** The head: "Plan usage", when it was updated, and the refresh button. */
@@ -123,7 +123,7 @@ export function PlanHead({ state }: { state: UsageState }) {
 
 export function PlanList({ state, rows, board, onUse, useLink }: {
   state: UsageState; rows: PlanRow[]; board?: BoardRuns | null;
-  /** Opens "What used the 5 hours" (PlanSessions.tsx). */
+  /** Opens "What used the 5 hours" (PlanSessions.tsx): a click on Claude's 5h line. */
   onUse: () => void;
   useLink?: RefObject<HTMLButtonElement>;
 }) {
@@ -132,22 +132,15 @@ export function PlanList({ state, rows, board, onUse, useLink }: {
   const stale = staleNote(state.usage);
   const note = noteText(rows, now, state.plan);
   const claude = rows.filter((r) => r.bot === "claude");
-  const others = rows.filter((r) => r.bot !== "claude");
   return (
     <>
       {note && <p className="plan-note" role="status">{note}</p>}
       {error && <p className="usage-error">{error}</p>}
       {stale && <p className="usage-stale">{stale}</p>}
       {!state.usage && !claude.some((r) => r.short || r.long) && <p className="muted small">Loading…</p>}
+      {rows.some((r) => r.short || r.long) && <p className="plan-resets">Resets</p>}
       <ul className="plan-rows" aria-label="Plan usage per AI">
-        {claude.map((r) => <Row key={r.key} row={r} now={now} />)}
-        <li>
-          <button ref={useLink} type="button" className="plan-use-link" onClick={onUse}>
-            <span>What used the 5 hours</span><ChevronRightIcon size={14} aria-hidden />
-          </button>
-        </li>
-        {others.length > 0 && <li className="plan-sep" aria-hidden />}
-        {others.map((r) => <Row key={r.key} row={r} now={now} />)}
+        {rows.map((r) => <Row key={r.key} row={r} now={now} {...(r.bot === "claude" ? { onUse, useLink } : {})} />)}
       </ul>
       <div className="plan-foot">
         <span className="plan-runs">{board === undefined ? "" : board === null ? "Loading the board…" : runsLine(board, machine())}</span>
