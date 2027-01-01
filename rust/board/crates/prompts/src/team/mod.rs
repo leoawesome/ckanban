@@ -21,6 +21,7 @@ pub use ckanban_board_base::team::jsv;
 pub mod ai;
 pub mod ai_rows;
 pub mod asks;
+pub mod avatars;
 pub mod bots;
 pub mod facts;
 pub mod first;

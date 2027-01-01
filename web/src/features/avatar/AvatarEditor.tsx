@@ -1,3 +1,5 @@
+import { AvatarTileSvg } from "./AvatarFrame";
+import { RadioGroup } from "../desk/rows";
 // Teammate and human faces. Picks save immediately unless the Team form owns the draft.
 import { useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
@@ -101,7 +103,6 @@ export function AvatarEditor({ slug, initial, extra, onClose, draft }: { draft?:
   useEffect(() => {
     if (draft?.unavailable && document.activeElement === document.body) detail.current?.closest<HTMLElement>(".modal")?.focus();
   }, [draft?.unavailable]);
-  const ids = useId();
   const showList = !draft && (!phone || view === "list");
   const showDetail = !phone || view === "detail";
   const labelOf = (p: AvatarPerson) => p.label;
@@ -143,31 +144,7 @@ export function AvatarEditor({ slug, initial, extra, onClose, draft }: { draft?:
                 </div>
               </div>
             </div>
-            <section className="ave-sec" aria-labelledby={`${ids}-animal`}>
-              <h4 id={`${ids}-animal`}>Animal</h4>
-              <div className="ave-animals" role="radiogroup" aria-labelledby={`${ids}-animal`}>
-                {AVATAR_ANIMALS.map((a) => {
-                  const on = look.animal === a;
-                  return (
-                    <button key={a} type="button" role="radio" aria-checked={on} disabled={!!draft?.unavailable} className="ave-opt" onClick={() => pick(pickAnimal(a))}>
-                      <AvatarFace look={{ animal: a, tile: on ? look.tile : ANIMALS[a].tile }} size={48} />
-                      <span>{ANIMALS[a].name}</span>
-                    </button>
-                  );
-                })}
-              </div>
-            </section>
-            <section className="ave-sec" aria-labelledby={`${ids}-tile`}>
-              <h4 id={`${ids}-tile`}>Tile colour</h4>
-              <div className="ave-tiles" role="radiogroup" aria-labelledby={`${ids}-tile`}>
-                {AVATAR_TILES.map((t) => (
-                  <button key={t} type="button" role="radio" aria-checked={look.tile === t} aria-label={tileLabel(t)} title={tileLabel(t)} disabled={!!draft?.unavailable} className="ave-sw"
-                    onClick={() => pick({ animal: look.animal, tile: t })}>
-                    <AvatarFace look={{ animal: look.animal, tile: t }} size={40} />
-                  </button>
-                ))}
-              </div>
-            </section>
+            <FacePicker look={look} pick={pick} disabled={!!draft?.unavailable} />
             <button type="button" className="btn ave-reset" onClick={() => void reset()} disabled={isDefault || !!draft?.unavailable}
               title={`Back to ${labelOf(person)}'s default: ${lookLine(def)}`}>Reset to default</button>
           </div>
@@ -176,4 +153,37 @@ export function AvatarEditor({ slug, initial, extra, onClose, draft }: { draft?:
     </Modal>,
     document.body,
   );
+}
+
+export function FacePicker({ look, pick, disabled, compact }: {
+  look?: AvatarLook; pick: (look: AvatarLook) => void; disabled?: boolean; compact?: boolean;
+}) {
+  const ids = useId();
+  return <>
+    <section className="ave-sec" aria-labelledby={`${ids}-animal`}>
+      <h4 id={`${ids}-animal`}>Animal</h4>
+      <RadioGroup className="ave-animals" label="Animal">
+        {AVATAR_ANIMALS.map((a) => {
+          const on = look?.animal === a;
+          return (
+            <button key={a} type="button" role="radio" aria-checked={on} disabled={disabled} className="ave-opt" onClick={() => pick(pickAnimal(a))}>
+              <AvatarFace look={{ animal: a, tile: on ? look.tile : ANIMALS[a].tile }} size={compact ? 44 : 48} />
+              <span>{ANIMALS[a].name}</span>
+            </button>
+          );
+        })}
+      </RadioGroup>
+    </section>
+    {look && <section className="ave-sec" aria-labelledby={`${ids}-tile`}>
+      <h4 id={`${ids}-tile`}>{compact ? "Colour" : "Tile colour"}</h4>
+      <RadioGroup className="ave-tiles" label={compact ? "Colour" : "Tile colour"}>
+        {AVATAR_TILES.map((t) => (
+          <button key={t} type="button" role="radio" aria-checked={look.tile === t} aria-label={tileLabel(t)} title={tileLabel(t)} disabled={disabled} className="ave-sw"
+            onClick={() => pick({ animal: look.animal, tile: t })}>
+            {compact ? <AvatarTileSvg tile={t} size={32} /> : <AvatarFace look={{ animal: look.animal, tile: t }} size={40} />}
+          </button>
+        ))}
+      </RadioGroup>
+    </section>}
+  </>;
 }

@@ -48,8 +48,9 @@ test("fresh setup, cross-board edits, task creation, restart, paused manual fire
     const first = await post("/teammates/first", { ai: "claude", name: "Pip" });
     const id = first.default;
     expect((await d.api("PUT", "/api/avatars/claude", { animal: "owl" })).status).toBe(409);
+    expect(first.teammates[0].face).toEqual({ animal: "frog", tile: "navy" });
     const face = await d.api("PUT", "/api/avatars/" + id + "/teammate", {
-      slug: "red", expectedFace: null, editTarget: (await people()).teammates[0].editTarget, look: { animal: "owl" },
+      slug: "red", expectedFace: first.teammates[0].face, editTarget: (await people()).teammates[0].editTarget, look: { animal: "owl" },
     });
     expect(face.status, face.text).toBe(200);
     expect(id).toMatch(/^[0-9a-f]{32}$/);
@@ -461,6 +462,8 @@ test("historic face copies only fill an empty permanent ID, even when hidden", a
     const team = p + "/teammates";
     const id = (await d.api("POST", team + "/first", { ai: "claude", name: "Pip" })).data.default;
     expect(id).toMatch(/^[0-9a-f]{32}$/);
+    // Reproduce a pre-upgrade ID without a saved look.
+    expect((await d.api("DELETE", "/api/avatars/" + id)).status).toBe(200);
     const revision = (await d.api("GET", team)).data.coreRevision;
     expect((await d.api("POST", team + "/manage", { action: "hide", scope: "global", name: id, revision })).status).toBe(200);
 

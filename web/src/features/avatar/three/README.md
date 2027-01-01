@@ -1,6 +1,6 @@
 # avatar/three
 
-The 3D animal avatars: 12 animals made of a few rounded shapes, drawn by one WebGL fragment shader (a ray marcher, no
+The 3D animal avatars: 16 animals made of a few rounded shapes, drawn by one WebGL fragment shader (a ray marcher, no
 model files, no 3D library) under soft studio light, eyes painted on the face. `../face3d.ts` loads it with a dynamic
 `import("./three/avatar3d")` on first use, so it stays out of the main bundle (about 24 KB minified, 9.6 KB gzipped,
 of which the shader text is 7 KB).

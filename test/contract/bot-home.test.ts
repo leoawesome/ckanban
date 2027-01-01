@@ -268,3 +268,37 @@ test("home retry keeps one original through a started limit, restart, error and 
     await d.stop();
   }
 }, 90000);
+
+test("gallery previews match automatic joins and a failed manual face still returns the new teammate", async () => {
+  const d = await startDaemon({ before: ({ home }) => writeRemoteJson(home, true) });
+  try {
+    const path = join(d.project, "red");
+    mkdirSync(path);
+    expect((await d.api("POST", "/api/profiles", { name: "red", path })).status).toBe(201);
+    const base = "/api/profiles/red";
+    const create = async (name: string, face?: object) => {
+      const { revision } = (await phone(d, "POST", base + "/bot-homes", {})).data;
+      const profile = { name, label: name, does: "", agent: { provider: "claude", model: null, effort: null } };
+      const r = await phone(d, "POST", base + "/bot-homes/create", { revision, profile, face });
+      expect(r.status, r.text).toBe(200);
+      return r.data;
+    };
+    await create("developer");
+    await create("orchard");
+    const { faces } = (await d.api("GET", base + "/teammate-gallery")).data;
+    expect(faces.monkey.tile).not.toBe("mint");
+    expect(faces.unknown.animal).not.toBe("frog");
+    const second = await create("developer-2");
+    const other = await create("river");
+    const file = join(d.home, "avatars.json");
+    const saved = JSON.parse(readFileSync(file, "utf8"));
+    expect(saved[second.id]).toEqual(faces.monkey);
+    expect(saved[other.id]).toEqual(faces.unknown);
+    writeFileSync(file, "{");
+    const manual = await create("sales", { animal: "elephant", tile: "coral" });
+    expect(manual.id).toBeTruthy();
+    expect(manual.faceError).toContain("face could not be saved");
+    expect((await create("support")).faceError).toBeUndefined();
+    expect(readFileSync(file, "utf8")).toBe("{");
+  } finally { await d.stop(); }
+}, 30000);

@@ -260,3 +260,15 @@ test("Home board: None at first, picked with the keyboard, saved with an Undo; a
     globalThis.fetch = original;
   }
 });
+
+test("matching derived faces include the user, exclude self and require both parts", async () => {
+  const { takenBy } = await import("./EditAppearance");
+  const state = {
+    profile: { name: "pip", label: "Pip", does: "", agent: { provider: "claude", effort: null, model: null } },
+    faces: {}, people: [{ id: "demo62", label: "Sunny" }],
+  };
+  expect(takenBy(state, "pip", { animal: "frog", tile: "forest" })).toBe("Sunny has this same face.");
+  expect(takenBy(state, "demo62", { animal: "frog", tile: "forest" })).toBe("");
+  expect(takenBy(state, "pip", { animal: "frog", tile: "sky" })).toBe("");
+  expect(takenBy(state, "pip", { animal: "penguin", tile: "sky" })).toBe("You have this same face.");
+});

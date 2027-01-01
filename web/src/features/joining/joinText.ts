@@ -1,6 +1,7 @@
 // Words and small rules for a teammate joining: at setup (FirstTeammate) and later (AddTeammate). Pure: no React, no DOM.
 import { AVATAR_ANIMALS, AVATAR_TILES, type AvatarAnimal, type AvatarLook } from "../avatar/avatarLook";
 import { AI_NAMES, isProviderId, type ProviderId } from "../../lib/models";
+import roles from "../../../../rust/board/crates/prompts/src/team/role-faces.json";
 import { RESERVED } from "../team/galleryText";
 
 /** The longest name a nameplate takes (the server's MAX_LABEL in team/first.rs, and the longest handle). */
@@ -14,6 +15,8 @@ export const HELLO: Record<AvatarAnimal, string> = {
   penguin: "I was already dressed for work.", lion: "I'll keep the roaring down.", tiger: "I've earned my stripes.",
   fox: "Nothing gets past me.", panda: "These aren't dark circles. I slept fine.", owl: "Late nights are fine with me.",
   cat: "I'll only sit on your keyboard once.", bear: "No winter break this year.", rabbit: "I'm all ears.",
+  monkey: "I’ll swing into action.", cockatoo: "Who shall we talk to first?",
+  beaver: "Let’s build something.", elephant: "I’ll keep that in mind.",
   koala: "Once I hold on, I don't let go.", frog: "I'll hop right to it.", dog: "Is it a ticket? Is it for me?",
 };
 /** What it says when patted, besides its animal's line. */
@@ -69,6 +72,15 @@ export const roleHello = (entry: string | null, name: string): string =>
 
 /** Someone new's face and name before the user picks: a frog called Lily. */
 export const NEW_LOOK: AvatarLook = { animal: "frog", tile: "navy" };
+
+/** The gallery computes each available face with the same chooser used on save. */
+export function roleLook(text: string, faces?: Record<string, AvatarLook>): AvatarLook {
+  for (const word of text.toLowerCase().split(/[^a-z0-9]+/)) {
+    const match = roles.find(r => r.words.includes(word));
+    if (match) return faces?.[match.animal] ?? { animal: match.animal, tile: match.tile } as AvatarLook;
+  }
+  return faces?.unknown ?? NEW_LOOK;
+}
 export const NEW_NAME = "Lily";
 
 /** The entries "Good at" shows before "Show all": the ones most teams add first, the rest filling up. */

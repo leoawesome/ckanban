@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://ckanban.dev/contracts/schemas/avatars.schema.json",
   "title": "Avatars",
-  "description": "avatars.json (data folder root): the avatar each bot shows on every board, a map name -> look, where name is \"claude\", \"you\" or a teammate name in handle form. A look is a 3D animal and a tile colour. Written by the server's save_avatars (rust/board/crates/data/src/tickets/files.rs; pretty JSON, 2-space indent, final newline, atomic temp+rename). Invalid files are refused on read and left untouched. A valid map has up to 500 entries. Old cartoon fields are ignored and removed on the next save. Every field is optional: a missing one means that bot's default, which the browser fills in; the server never writes defaults.",
+  "description": "avatars.json (data folder root): the avatar each bot shows on every board, a map name -> look, where name is \"claude\", \"you\" or a teammate name in handle form. A look is a 3D animal and a tile colour. Written by the server's save_avatars (rust/board/crates/prompts/src/team/avatars.rs; pretty JSON, 2-space indent, final newline, atomic temp+rename). Invalid files are refused on read and left untouched. A valid map has up to 500 entries. Old cartoon fields are ignored and removed on the next save. Every field is optional: a missing one means that bot's default, which the browser fills in; new teammates get a saved look at creation.",
   "type": "object",
   "patternProperties": {
     "^[a-z0-9]+(-[a-z0-9]+)*$": {
@@ -30,7 +30,11 @@
             "rabbit",
             "koala",
             "frog",
-            "dog"
+            "dog",
+            "monkey",
+            "cockatoo",
+            "beaver",
+            "elephant"
           ],
           "description": "In the picker's order. Missing: that bot's default animal."
         },

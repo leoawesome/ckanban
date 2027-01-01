@@ -127,6 +127,18 @@ for (const setup of [true, false]) {
     await render(setup ? createElement(FirstTeammate, { ...props, onMade() {}, onStarted() {} }) : createElement(AddTeammate, props));
     return () => closed;
   };
+  test(`an available automatic face is not an unsaved change (first: ${setup})`, async () => {
+    let closed = 0;
+    providers("codex");
+    answers[listPath] = emptyTeam;
+    answers[galleryPath] = { ...gallery("codex", ["codex"], [entry("engineer")]),
+      faces: { unknown: { animal: "lion", tile: "sky" }, monkey: { animal: "monkey", tile: "black" } } };
+    const props = { slug: "b", onClose() { closed++; } };
+    await render(setup ? createElement(FirstTeammate, { ...props, onMade() {}, onStarted() {} }) : createElement(AddTeammate, props));
+    expect(document.querySelector('.jn-faces [aria-checked="true"]')?.getAttribute("aria-label")).toBe(setup ? "Lion" : "Monkey");
+    await escapeDraft();
+    expect(closed).toBe(1);
+  });
   test(`an earlier gallery success arriving last stays ignored (first: ${setup})`, async () => {
     providers("codex");
     answers[listPath] = emptyTeam;

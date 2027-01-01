@@ -8,7 +8,7 @@ import { usePhone } from "../../hooks/usePhone";
 import { useNow } from "../../hooks/useNow";
 import { fullTime, timeAgo } from "../../lib/time";
 import { clockTime } from "../usage/limitText";
-import { openAvatarEditor } from "../avatar/AvatarEditor";
+import { EditAppearance } from "./EditAppearance";
 import { useSavedAvatars } from "../avatar/AvatarFace";
 import { DeskEdge } from "../desk/DeskEdge";
 import { DeskFace } from "../desk/DeskFace";
@@ -53,6 +53,7 @@ export function TeammatePage({ slug, mate: m, only, boardJobs, usage, refresh, a
 }) {
   const phone = usePhone();
   const saved = useSavedAvatars();
+  const [editing, setEditing] = useState(false);
   const mate = deskMate(m.name, { ai: m.runsOn.ai, name: m.label, saved });
   const [places, setPlaces] = useState<TeammatePlace[] | null>(null);
   useEffect(() => {
@@ -72,7 +73,7 @@ export function TeammatePage({ slug, mate: m, only, boardJobs, usage, refresh, a
   const head = (main: ReactNode) => (
     <div className="tp-hd">
       {m.botId ? (
-        <button type="button" className="tp-face" aria-label={`Change face for @${handle}`} title="Change face" onClick={() => openAvatarEditor(m.botId!)}>
+        <button type="button" className="tp-face" aria-label={`Edit name and face for @${handle}`} title="Edit name and face" onClick={() => setEditing(true)}>
           <DeskFace mate={mate} state={m.canWork ? "plain" : "resting"} size={64} ai={false} />
         </button>
       ) : <DeskFace mate={mate} state={m.canWork ? "plain" : "resting"} size={64} ai={false} />}
@@ -83,6 +84,7 @@ export function TeammatePage({ slug, mate: m, only, boardJobs, usage, refresh, a
       </div>
       <div className="tp-acts">
         {main}
+        {m.botId && <button type="button" className="btn" onClick={() => setEditing(true)}><PenIcon size={16} />Edit</button>}
         <button type="button" className="btn" onClick={a.onStartMeeting}>Start a meeting</button>
       </div>
     </div>
@@ -119,6 +121,7 @@ export function TeammatePage({ slug, mate: m, only, boardJobs, usage, refresh, a
 
   return (
     <>
+      {editing && m.botId && <EditAppearance key={m.botId} slug={slug} id={m.botId} onSaved={refreshTeam} onClose={() => setEditing(false)} />}
       {m.botId ? (
         <BotProfile key={`${slug}/${m.botId}`} slug={slug} id={m.botId} ais={ais} refreshTeam={refreshTeam} onMemory={a.onMemory} onAccounts={a.onAccounts} head={head} now={rightNow}>{rest}</BotProfile>
       ) : (

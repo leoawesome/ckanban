@@ -95,6 +95,7 @@ export interface GalleryEntry extends GalleryDefault {
 }
 
 export interface TeammateGallery {
+  faces?: Record<string, import("../../../features/avatar/avatarLook").AvatarLook>;
   default: GalleryDefault;
   ais: TeamAi[];
   entries: GalleryEntry[];

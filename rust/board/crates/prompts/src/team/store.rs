@@ -328,7 +328,7 @@ impl Team {
                 }
             }
             new.insert("updatedAt".into(), Value::from(ckanban_core::time::iso(ckanban_core::time::now_ms())));
-            self.add_rows((level == Level::Board).then_some(slug), vec![new.clone()])?;
+            self.with_initial_face(slug, &new, || self.add_rows((level == Level::Board).then_some(slug), vec![new.clone()]))?;
         }
         new.insert("source".into(), json!(level.name()));
         self.teammate_changed(slug, level, None);
@@ -395,6 +395,27 @@ impl Team {
             self.check_edit(slug, name, expected)?;
         }
         Ok(write())
+    }
+
+    // Pre-registry boards and proposal cards store faces by handle. An existing or manually chosen face wins.
+    fn with_initial_face(&self, slug: &str, row: &Obj, write: impl FnOnce() -> Result<(), Fail>) -> Result<(), Fail> {
+        let field = |key: &str| row.get(key).and_then(Value::as_str).unwrap_or("");
+        let name = field("name");
+        if presets::ai_of(row).is_some() { return write(); }
+        self.with_joining_face(slug, name, field("label"), &super::people::does(row), write)
+    }
+
+    pub(super) fn with_joining_face(&self, slug: &str, name: &str, label: &str, does: &str, write: impl FnOnce() -> Result<(), Fail>) -> Result<(), Fail> {
+        let people = self.own_teammates(slug);
+        if people.iter().any(|p| p["name"] == name) {
+            return write();
+        }
+        let fail = |(s, e)| Fail::new(s, e);
+        let face = super::avatars::start(&self.dir.root, name, label, name, does, None,
+            people.iter().filter_map(|p| p.get("name")?.as_str())).ok();
+        let result = write();
+        if let Some(face) = face { face.finish(result.is_ok()).map_err(fail)?; }
+        result
     }
 
     fn save_preset_as(&self, slug: &str, input: Option<&Value>, level: Option<&Value>, new: bool) -> Result<Obj, Fail> {
@@ -474,7 +495,12 @@ impl Team {
         if let Some(p) = list.iter_mut().find(|p| p["name"] == name.as_str()) {
             p.insert("updatedAt".into(), Value::from(now));
         }
-        self.write_list(&self.level_file((level == Level::Board).then_some(slug), "huddle-presets.json"), &list)?;
+        let write = || self.write_list(&self.level_file((level == Level::Board).then_some(slug), "huddle-presets.json"), &list);
+        if new || input.is_some_and(|v| v.get("gallery").is_some()) {
+            self.with_initial_face(slug, &preset, write)?;
+        } else {
+            write()?;
+        }
         if level == Level::Global && layers::find(&board, &name).is_some() {
             let rest: Vec<Obj> = board.into_iter().filter(|p| p["name"] != name.as_str()).collect();
             self.write_list(&self.level_file(Some(slug), "huddle-presets.json"), &rest)?;
@@ -490,6 +516,19 @@ impl Team {
     // ---- the gallery ----
 
     /// `GET /teammate-gallery`: the gallery as this board sees it (`gallery::list`).
+    pub fn joining_gallery(&self, slug: &str) -> Result<Value, Fail> {
+        let mut gallery = self.gallery(slug)?;
+        if self.personal_enabled() {
+            if let Ok(faces) = super::bots::Store::new(&self.dir.root).face_previews() {
+                gallery["faces"] = faces;
+            }
+        } else {
+            let people = self.own_teammates(slug);
+            gallery["faces"] = super::avatars::previews(&self.dir.root, people.iter().filter_map(|p| p.get("name")?.as_str()));
+        }
+        Ok(gallery)
+    }
+
     pub fn gallery(&self, slug: &str) -> Result<Value, Fail> {
         if !self.has_board_or_none(slug) {
             self.need_board(slug)?;

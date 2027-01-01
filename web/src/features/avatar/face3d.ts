@@ -30,7 +30,7 @@ function notify(key?: string) {
 // ---- IndexedDB: one store, key → { png, at }. Failures (private mode, blocked, missing) just mean no keeping ----
 
 const DB = "ckanban-avatars", STORE = "pictures";
-/** How many pictures are kept at all, the most recently used first. The keys are bounded anyway (12 animals × 6 moods
+/** How many pictures are kept at all, the most recently used first. The keys are bounded anyway (16 animals × 6 moods
  *  × a few sizes per version); this keeps an odd mix of screens from piling up. */
 const KEEP = 400;
 /** A kept picture's use time is written again (with the picture: one record) at most this often, so a reload doesn't

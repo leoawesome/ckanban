@@ -44,13 +44,15 @@ for (const change of ["replacement", "override", "base"]) test("refuse stale " +
   } else await add(name, "board", "Replacement");
   const url = presets + "/" + name;
   const face = "/api/avatars/" + name + "/teammate";
-  const expected = { editTarget, slug: "sample", expectedFace: null };
+  const expectedFace = (await d.api("GET", "/api/avatars")).data[name];
+  expect(expectedFace).toMatchObject({ animal: expect.any(String), tile: expect.any(String) });
+  const expected = { editTarget, slug: "sample", expectedFace };
   expect((await d.api("PUT", face, { ...expected, look: { animal: "fox" } }, ui)).status).toBe(409);
   expect((await d.api("PUT", face, { ...expected, look: null }, ui)).status).toBe(409);
   expect((await d.api("PUT", url, { scope: "edit-global", prompt: "wrong", editTarget }, ui)).status).toBe(409);
   expect((await d.api("POST", url + "/rename", { scope: "edit", name: "wrong", editTarget }, ui)).status).toBe(409);
   expect((await row(name)).prompt).toBe(change === "base" ? "First" : "Replacement");
-  expect((await d.api("GET", "/api/avatars")).data[name]).toBeUndefined();
+  expect((await d.api("GET", "/api/avatars")).data[name]).toEqual(expectedFace);
 });
 
 test("rename receipt guards a face pick, reset and explicit promotion", async () => {
@@ -88,4 +90,12 @@ test("a shared handle cannot transfer an edit to another board or name", async (
   expect((await d.api("PUT", presets + "/oak", body, ui)).status).toBe(409);
   expect((await d.api("PUT", presets + "/acorn", body, ui)).status).toBe(200);
   expect(await row("acorn")).toMatchObject({ prompt: "Override", scope: "board", shared: true });
+});
+
+test("a proposed teammate uses its description only at creation", async () => {
+  await add("meadow", "global", "Sales support for the bakery.");
+  const face = (await row("meadow")).face;
+  expect(face.animal).toBe("cockatoo");
+  await add("meadow", "global", "Designer for the bakery.");
+  expect((await row("meadow")).face).toEqual(face);
 });

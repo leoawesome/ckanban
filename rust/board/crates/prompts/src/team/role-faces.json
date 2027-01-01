@@ -1,0 +1,10 @@
+[
+  {"animal": "monkey", "tile": "mint", "words": ["developer", "programmer", "dev", "engineer", "coder", "codes", "coding"]},
+  {"animal": "cockatoo", "tile": "violet", "words": ["sales", "support", "sells", "salesperson"]},
+  {"animal": "beaver", "tile": "teal", "words": ["architect", "architecture", "planner", "plans", "planning"]},
+  {"animal": "elephant", "tile": "coral", "words": ["assistant", "pa", "secretary"]},
+  {"animal": "owl", "tile": "navy", "words": ["reviewer", "review", "reviews"]},
+  {"animal": "cat", "tile": "teal", "words": ["tester", "testing", "tests", "qa", "test"]},
+  {"animal": "dog", "tile": "sand", "words": ["product", "pm"]},
+  {"animal": "rabbit", "tile": "coral", "words": ["designer", "designs", "design", "ux", "ui", "uiux"]}
+]

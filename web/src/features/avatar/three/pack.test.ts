@@ -5,8 +5,8 @@ import { MAXP, lin, packAnimal, qrot, quatOf, srgb } from "./pack";
 const near = (a: number[], b: number[]) => a.forEach((v, i) => expect(Math.abs(v - b[i])).toBeLessThan(1e-6));
 
 describe("animals", () => {
-  test("all 12, each fits the shader, with valid colours and eyes on the face", () => {
-    expect(ANIMALS_3D_NAMES.length).toBe(12);
+  test("all 16, each fits the shader, with valid colours and eyes on the face", () => {
+    expect(ANIMALS_3D_NAMES.length).toBe(16);
     for (const k of ANIMALS_3D_NAMES) {
       const a = ANIMALS_3D[k];
       expect(a.parts.length).toBeGreaterThan(0);

@@ -9611,6 +9611,7 @@ button.jn-door:is(:hover, :focus-visible) .jn-door-face { transform: translateX(
   .jn-in::before, .jn-in::after { display: none; }
   .jn-head h1 { font-size: var(--fs-xl); }
   .jn-faces { grid-template-columns: repeat(6, 1fr); gap: var(--sp-2h); }
+  .jn-faces button:nth-child(13) { grid-column-start: 2; }
   .jn-faces button { height: 56px; }
   .jn-faces svg { width: 46px; height: 46px; }
   .jn-foot { gap: var(--sp-2); padding: var(--sp-3) var(--sp-4) calc(var(--sp-5) + var(--sp-3) + env(safe-area-inset-bottom)); border-top: 0; }
@@ -9619,6 +9620,7 @@ button.jn-door:is(:hover, :focus-visible) .jn-door-face { transform: translateX(
   .jn-sheet-in { padding: 0 var(--sp-5) var(--sp-6); }
   /* The keyboard is up: the desk gets small, the field and Start stay in view. */
   .kb-open .jn-stage { flex-basis: 150px; }
+  @container desk-close (max-height: 340px) { .jn-stage:has(.jn-surprise) .jn-says { visibility: hidden; } }
   .kb-open .jn-ask .jn-ideas { display: none; }
   .kb-open .jn-foot { padding-bottom: var(--sp-3); }
 }
@@ -11587,3 +11589,38 @@ button.tk-go:active { opacity: 0.75; }
 /* A teammate deleted from the team: its old work keeps its name and face, grey, with a small mark. */
 .gone-mark { display: inline-block; flex: none; padding: 0 var(--sp-2h); border-radius: var(--r-pill); background: var(--surface-2); color: var(--muted); font-size: var(--fs-xs); font-weight: 500; line-height: 1.5; vertical-align: middle; white-space: nowrap; }
 .av.gone, .dk-face.gone { filter: grayscale(1); opacity: .75; }
+
+/* Teammate identity in Chat and Team */
+.chatp-who-text h2:has(.chatp-edit) { overflow: visible; }
+.chatp-edit { display: flex; align-items: center; gap: var(--sp-3); max-width: 100%; min-height: var(--tap); padding: 0; font: inherit; color: inherit; background: none; border: none; cursor: pointer; text-align: left; border-radius: var(--r-sm); }
+.chatp-edit > span { min-width: 0; }
+.chatp-edit > .av { flex: none; }
+.chatp-edit small { font-weight: 400; line-height: 1.45; }
+.chatp-edit-label { display: flex; align-items: center; gap: var(--sp-2); }
+.chatp-edit-label > span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.chatp-edit-label > svg { flex: none; opacity: 0; transition: opacity var(--dur-fast); }
+.chatp-edit:is(:hover,:focus-visible) .chatp-edit-label > svg { opacity: 1; }
+.chatp-edit:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+@media (prefers-reduced-motion: reduce) { .chatp-edit-label > svg { transition: none; } }
+.modal.appearance { display: flex; flex-direction: column; max-width: 600px; max-height: calc(var(--page-h) - 48px); overflow: hidden; }
+.appearance .appearance-picks { overflow-y: auto; overscroll-behavior: contain; padding: var(--sp-2); }
+.appearance .ave-pv { flex-wrap: nowrap; }
+.appearance .ave-pv label { flex: 1; min-width: 0; font-weight: 600; }
+.appearance .tp-field { display: block; margin-block: var(--sp-2); font-weight: 400; }
+.appearance .tp-muted { display: block; font-size: var(--fs-sm); font-weight: 400; overflow-wrap: anywhere; }
+.appearance .tp-changed { margin-top: var(--sp-3); overflow-wrap: anywhere; }
+.appearance-picks .ave-sec { margin-top: var(--sp-4); }
+.appearance-picks .ave-animals { grid-template-columns: repeat(6, minmax(0, 1fr)); gap: var(--sp-2); }
+.appearance-picks .ave-opt { min-width: 0; gap: var(--sp-1); padding-block: var(--sp-2); overflow-wrap: anywhere; }
+.appearance-picks .ave-tiles { gap: var(--sp-1); }
+.appearance-picks .ave-sw { min-width: var(--tap); min-height: var(--tap); }
+.appearance-picks .ave-sw:hover { background: var(--surface-2); }
+.appearance-picks .ave-sw:active, .appearance-picks .ave-opt:active, .chatp-edit:active { opacity: .7; }
+.appearance .tp-foot .btn { min-height: var(--tap); flex: 0 1 auto; }
+@media (max-width: 720px) {
+  .modal-overlay > .modal.appearance:not(.auto-modal) { overflow: hidden; max-height: 100%; }
+  .appearance-picks .ave-animals { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .appearance .tp-foot .btn { flex: 1; }
+  .appearance-picks .ave-sw { width: 48px; height: 48px; }
+  .tp-acts:has(.btn:nth-child(3)) .btn:last-child { flex: 2; }
+}

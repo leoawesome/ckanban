@@ -76,4 +76,5 @@ export function edgePieces(steps: number, done: number, mini = false): EdgePiece
 export const PAWS: Record<AvatarAnimal, string> = {
   penguin: "#283042", lion: "#f2b04c", tiger: "#f08a24", fox: "#4a2c1c", panda: "#1d1f24", owl: "#8d5f32",
   cat: "#4a4f5c", bear: "#75492a", rabbit: "#f4f1ea", koala: "#8e9aa6", frog: "#5bbf5a", dog: "#d9a066",
+  monkey: "#6f4128", cockatoo: "#f8f5ee", beaver: "#a35a2c", elephant: "#86a3cf",
 };

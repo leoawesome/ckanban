@@ -220,7 +220,7 @@ test("the model is heard in the list and stands in the header; a quiet teammate 
   rows[1].click();
   (await until(() => button("More for Moss"))).click(); await settled();
   expect(document.querySelector(".chatp-who small")!.textContent).toBe("Codex default · Sorts customer mail");
-  expect([...document.querySelectorAll("[role=menuitem]")].map((e) => e.textContent)).toEqual(["Start freshSame as /clear", "What Moss keeps in mind", "Open Moss in Team", "Make main"]);
+  expect([...document.querySelectorAll("[role=menuitem]")].map((e) => e.textContent)).toEqual(["Edit name and face", "Start freshSame as /clear", "What Moss keeps in mind", "Open Moss in Team", "Make main"]);
 });
 
 test("a home board is a heading in the list and stands in the header, on a phone after the model; its changes are read", async () => {

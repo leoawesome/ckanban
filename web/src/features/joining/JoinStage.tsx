@@ -102,7 +102,7 @@ export function NamePlate({ value, was = "", onChange, sub, bad, readOnly }: {
   );
 }
 
-/** The twelve faces, one to pick. */
+/** The sixteen faces, one to pick. */
 export function FaceGrid({ picked, onPick }: { picked: AvatarAnimal; onPick: (look: AvatarLook) => void }) {
   return (
     <RadioGroup label="Face" className="jn-faces">

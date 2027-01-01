@@ -6,4 +6,4 @@
 /** The files whose change changes the pictures (in this folder). */
 export const ART_FILES = ["animals3d.ts", "shader.ts", "clips.ts", "motion.ts", "pack.ts", "pixels.ts", "avatar3d.ts"];
 
-export const ART_VERSION = "6a30cdf1";
+export const ART_VERSION = "a36c5a40";

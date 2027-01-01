@@ -31,7 +31,11 @@ fn fresh_empty_and_corrupt_are_distinct() -> io::Result<()> {
     assert!(s.list(Some("red"))?.bots.is_empty());
     let old: Agent = serde_json::from_value(json!({"provider":"claude","account":"gone"}))?;
     assert!(serde_json::to_value(old)?.get("account").is_none());
+    // A redundant product name fails avatar validation. Creation still succeeds without rewriting the file.
+    let avatars = root.join("avatars.json");
+    let before = fs::read(&avatars)?;
     let id = put(&s, 1, None, profile("pip", "gemini"))?;
+    assert_eq!(fs::read(&avatars)?, before);
     assert!(put(&s, 2, None, profile("pip", "grok")).is_err());
     assert!(put(&s, 2, Some("unknown"), profile("new", "grok")).is_err());
     assert!(s.get("../", Page::Soul).is_err());
@@ -817,5 +821,79 @@ fn a_new_teammate_starts_with_its_instructions_and_they_can_be_changed_and_undon
     assert_eq!(names(&s.list(None)?), names(&before));
     // A profile edit never touches them.
     assert!(team.save_bot("red", Some(&id), &json!({"scope":"global","instructions":"Mine"}), false, None).is_err());
+    Ok(())
+}
+
+#[test]
+fn creation_saves_distinct_faces_and_edits_keep_them() -> io::Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let root = tmp.path();
+    let s = Store::new(root);
+    s.initialize()?;
+    let path = root.join("avatars.json");
+    save(&path, &json!({"you":{"animal":"monkey","tile":"mint"}}))?;
+    let id = put(&s, 1, None, profile("developer", "claude"))?;
+    let mut p = profile("robin", "claude");
+    p.does = "Sales and support".into();
+    let other = put(&s, 2, None, p)?;
+    let unknown = put(&s, 3, None, profile("sunny", "claude"))?;
+    let faces = read::<Value>(&path)?;
+    assert_eq!(faces[&id]["animal"], "monkey");
+    assert_ne!(faces[&id]["tile"], "mint");
+    assert_eq!(faces[&other], json!({"animal":"cockatoo","tile":"violet"}));
+    assert!(!matches!(faces[&unknown]["animal"].as_str(), None | Some("monkey" | "cockatoo")));
+    put(&s, 4, Some(&id), profile("architect", "claude"))?;
+    assert_eq!(read::<Value>(&path)?, faces);
+    Ok(())
+}
+
+#[test]
+fn creation_survives_unavailable_faces() -> io::Result<()> {
+    let full: serde_json::Map<_,_> = (0..500).map(|i| (format!("mate{i}"), json!({"animal":"owl","tile":"mint"}))).collect();
+    for data in ["{".to_owned(), json!(full).to_string()] {
+        let tmp = tempfile::tempdir()?;
+        let s = Store::new(tmp.path());
+        s.initialize()?;
+        let path = tmp.path().join("avatars.json");
+        fs::write(&path, &data)?;
+        put(&s, 1, None, profile("developer", "claude"))?;
+        let (_, saved) = s.put_configured(2, None, profile("sales", "claude"), &[], None, Some(&json!({"animal":"elephant","tile":"coral"})))?;
+        assert!(!saved);
+        assert_eq!(s.list(None)?.bots.len(), 2);
+        assert_eq!(fs::read_to_string(path)?, data);
+    }
+    Ok(())
+}
+
+#[test]
+fn creation_role_labels_win() -> io::Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let s = Store::new(tmp.path());
+    s.initialize()?;
+    for (i,(name,animal)) in [("UIUX","rabbit"),("UI","rabbit"),("Test","cat"),("Sales","cockatoo")].into_iter().enumerate() {
+        let mut p = profile(&name.to_lowercase(), "claude");
+        p.label = name.into();
+        p.does = "Plans and draws screen designs only".into();
+        let id = put(&s, i as u64+1, None, p)?;
+        assert_eq!(read::<Value>(&tmp.path().join("avatars.json"))?[&id]["animal"], animal);
+    }
+    Ok(())
+}
+
+#[test]
+fn creation_matches_gallery_after_collisions() -> io::Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let s = Store::new(tmp.path());
+    s.initialize()?;
+    put(&s, 1, None, profile("orchard", "claude"))?;
+    put(&s, 2, None, profile("developer", "claude"))?;
+    let preview = s.face_previews()?;
+    assert_ne!(preview["unknown"]["animal"], "frog");
+    assert_ne!(preview["monkey"]["tile"], "mint");
+    let other = put(&s, 3, None, profile("sunny", "claude"))?;
+    let second = put(&s, 4, None, profile("developer-2", "claude"))?;
+    let faces = read::<Value>(&tmp.path().join("avatars.json"))?;
+    assert_eq!(faces[&other], preview["unknown"]);
+    assert_eq!(faces[&second], preview["monkey"]);
     Ok(())
 }

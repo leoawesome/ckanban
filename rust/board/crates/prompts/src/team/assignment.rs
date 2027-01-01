@@ -204,7 +204,7 @@ impl Team {
             None => roster.revision,
             Some(v) => v.as_u64().ok_or_else(|| Fail::new(400, "Invalid revision"))?,
         };
-        let key = s.put_profile_at(revision, id, p, &self.ais(), None, instructions, by, home).map_err(conflict)?;
+        let (key, _) = s.put_profile_at(revision, id, p, &self.ais(), None, instructions, by, home, None).map_err(conflict)?;
         self.kept_who.lock().clear();
         self.who(slug).get(&key).cloned().ok_or_else(|| Fail::new(409, "Reload Team"))
     }

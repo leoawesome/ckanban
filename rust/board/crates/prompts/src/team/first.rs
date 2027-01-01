@@ -100,7 +100,9 @@ impl Team {
                     r.insert("label".into(), Value::from(label.clone()));
                     r
                 };
-                self.add_rows(None, new.into_iter().map(named).collect())?;
+                self.with_joining_face(slug, &handle, &label, "", || {
+                    self.add_rows(None, new.into_iter().map(named).collect())
+                })?;
                 for (b, r) in own {
                     self.add_rows(Some(&b), vec![named(r)])?;
                 }

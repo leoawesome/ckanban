@@ -1,4 +1,10 @@
 import { useCallback, useState, useEffect, useContext, type ReactNode } from "react";
+import { toast } from "../../components/toast";
+import { roleLook } from "../joining/joinText";
+import { FacePicker } from "../avatar/AvatarEditor";
+import { lookLine } from "../avatar/avatarEditorText";
+import type { AvatarLook } from "../avatar/avatarLook";
+import { loadAvatars } from "../avatar/AvatarFace";
 import { Modal, useFormDirty } from "../../components/Modal";
 import { aiHere, GetAi } from "../joining/GetAi";
 import { useProviders } from "../../hooks/useProviders";
@@ -53,7 +59,12 @@ export function BotEditor({
   const [getting, setGetting] = useState<RunsOn["provider"]>();
   const [gallery, setGallery] = useState<TeamAi[]>();
   const ais = gallery ?? initial;
-  const load = async () => setGallery((await api.teammateGallery(slug)).ais);
+  const [faces, setFaces] = useState<Record<string, AvatarLook>>();
+  const load = async () => {
+    const data = await api.teammateGallery(slug);
+    setGallery(data.ais);
+    setFaces(data.faces);
+  };
   const old = existing?.home.profile;
   const [label, setLabel] = useState(old?.label ?? ""),
     [name, setName] = useState(old?.name ?? ""),
@@ -64,12 +75,15 @@ export function BotEditor({
   const [look, setLook] = useState(false),
     [soul, setSoul] = useState("");
   const [preview, setPreview] = useState<Preview>();
+  const [face, setFace] = useState<AvatarLook>();
   const [created, setCreated] = useState("");
   const { error, busy, run } = useAction();
   const profile = { name: name.trim() || label.trim().toLowerCase().replace(/\s+/g, "-"), label: label.trim(), does, agent };
+  const shown = face ?? (faces && roleLook(`${profile.label} ${profile.name} ${does}`, faces));
   const path = homePath(slug, existing?.id);
   useEffect(() => {
     if (!initial) void run(load);
+    else if (!existing) void api.teammateGallery(slug).then(g => setFaces(g.faces), () => {});
   }, [slug]);
   function save() {
     void run(async () => {
@@ -84,14 +98,16 @@ export function BotEditor({
         let id = created;
         if (!id) {
           const { revision } = await post<{ revision: number }>(path);
-          id = (
-            await post<{ id: string }>(path + "/create", {
-              profile,
-              revision,
-              routines: { look: { enabled: look } },
-            })
-          ).id;
+          const result = await post<{ id: string; faceError?: string }>(path + "/create", {
+            profile,
+            revision,
+            face,
+            routines: { look: { enabled: look } },
+          });
+          id = result.id;
+          if (result.faceError) toast(result.faceError, { tone: "error" });
           setCreated(id);
+          void loadAvatars(true);
         }
         if (soul.trim()) await post(homePath(slug, id) + "/edit", { page: "soul", revision: 0, text: soul });
         saved(id);
@@ -106,7 +122,7 @@ export function BotEditor({
         !created &&
         (old
           ? label !== old.label || name !== old.name || does !== old.does || agent !== old.agent
-          : !!(soul || name || label || does))
+          : !!(soul || name || label || does || face))
       }
       guardKind="changes"
     >
@@ -158,6 +174,11 @@ export function BotEditor({
                 <input className="tp-field" value={does} onChange={(e) => setDoes(e.target.value)} />
               </label>
             </details>
+            {!old && <details className="appearance-picks">
+              <summary>Face · {shown ? lookLine(shown) : "Choose automatically"}</summary>
+              <FacePicker look={shown} pick={setFace} compact />
+              {face && <button type="button" className="btn" onClick={() => setFace(undefined)}>Choose automatically</button>}
+            </details>}
             <details open={!!old}>
               <summary>Agent · {[AI_NAMES[agent.provider], agent.model, agent.effort].filter(Boolean).join(" · ")}</summary>
               <RunsOnPicker value={agent} onChange={setAgent} ais={ais} />

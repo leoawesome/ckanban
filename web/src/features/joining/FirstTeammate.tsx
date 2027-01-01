@@ -14,15 +14,15 @@ import type { Teammate, Teammates, TeammateGallery } from "../../lib/api/types/h
 import { machine } from "../../lib/host";
 import { PROVIDERS, type ProviderId } from "../../lib/models";
 import { toast } from "../../components/toast";
-import { botName, isNamedBot, type AvatarLook } from "../avatar/avatarLook";
-import { saveAvatar, useSavedAvatars } from "../avatar/AvatarFace";
+import { avatarFor, botName, type AvatarLook } from "../avatar/avatarLook";
+import { loadAvatars, saveAvatar, useSavedAvatars } from "../avatar/AvatarFace";
 import { DeskFace } from "../desk/DeskFace";
 import { deskMate } from "../desk/desk";
 import { AiSheet, startModel } from "./AiSheet";
 import { FirstTicket } from "./FirstTicket";
 import { GetAi, aiHere } from "./GetAi";
 import { FaceGrid, JoinStage, NamePlate, RunsLine } from "./JoinStage";
-import { NEW_LOOK, firstHello, firstJobs, handleOf, HELLO, nameProblem, SOFTWARE, surpriseLook } from "./joinText";
+import { roleLook, firstHello, firstJobs, handleOf, HELLO, nameProblem, SOFTWARE, surpriseLook } from "./joinText";
 
 type Props = {
   slug: string;
@@ -74,8 +74,8 @@ function Setup({ slug, step, forChat, onMade, onStarted, onClose }: Props) {
 
   const aiName = on ? botName(saved, on) : "";
   const name = typed?.trim().replace(/\s+/g, " ") || aiName;
-  const face = look ?? NEW_LOOK;
   const handle = handleOf(name) || on || "";
+  const face = look ?? roleLook(`${name} ${handle}`, gallery?.faces);
   const problem = on && nameProblem(handle, [], on);
   const says = line ?? firstHello(name);
 
@@ -90,7 +90,8 @@ function Setup({ slug, step, forChat, onMade, onStarted, onClose }: Props) {
       if (!me) throw new Error("No default teammate was saved.");
       // A saved bot owns its face even when other bots use the same Agent.
       const identity = me.botId ?? me.name;
-      if (!isNamedBot(identity)) await saveAvatar(identity, face).catch(() => toast("Couldn’t save the face. Change it in Team."));
+      if (look) await saveAvatar(identity, look).catch(() => toast("Couldn’t save the face. Change it in Team."));
+      else await loadAvatars(true);
       if (!visit.current()) return;
       onMade(mates);
       if (forChat) onClose(true);
@@ -105,7 +106,7 @@ function Setup({ slug, step, forChat, onMade, onStarted, onClose }: Props) {
   if (made && face) {
     return (
       <Modal dirtyRef={visit.dirtyRef} title={`Give ${made.label} a first ticket`} onClose={() => { if (!busy) onClose(true); }} className="jn-full" bare focusDialog>
-        <FirstTicket slug={slug} mate={made} look={face} onStarted={(ticket) => { if (visit.current()) onStarted(ticket); }} busy={busy} setBusy={setBusy} />
+        <FirstTicket slug={slug} mate={made} look={avatarFor(made.botId ?? made.name, saved)} onStarted={(ticket) => { if (visit.current()) onStarted(ticket); }} busy={busy} setBusy={setBusy} />
       </Modal>
     );
   }
@@ -117,7 +118,7 @@ function Setup({ slug, step, forChat, onMade, onStarted, onClose }: Props) {
     );
   }
   // The picker offers animals only. Picking the original one can give it a different tile.
-  const originalFace = NEW_LOOK;
+  const originalFace = roleLook(aiName, gallery.faces);
   const dirty = name !== aiName || on !== (initialAi.current ?? first)
     || face.animal !== originalFace.animal;
   const jobs = firstJobs(on);

@@ -42,3 +42,5 @@ The Chat page: the user talks to one main teammate for all boards and opens and 
 - `place.ts`: what the page shows (teammate, ticket). `app/App.tsx` keeps it, so Back, a reload and a new version return to it.
 
 To take the page out again: this folder, `settings/ChatPageGroup.tsx`, `rust/board/src/chatpage/`, `quickchat/service/page.rs`, and what a search for `chatPage`, `chatpage` and `chat-page` finds.
+
+The desktop Chat header and the first item in More open `../team/EditAppearance.tsx`. On phones the name still opens the teammate list.

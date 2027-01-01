@@ -194,7 +194,7 @@ pub fn answer(team: &Team, call: &Call) -> Answer {
         "squads" => squads(team, call, slug),
         "teammate-gallery" => {
             if p.len() == 3 && m == "GET" {
-                return done(200, team.gallery(slug));
+                return done(200, team.joining_gallery(slug));
             }
             if p.len() == 4 && m == "POST" {
                 // The body is optional: `{ scope? }`, "board" (the default) or "global".

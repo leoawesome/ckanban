@@ -182,9 +182,9 @@ for (const first of [false, true]) for (const back of [false, true]) for (const 
       expect(current.isConnected && name() === current && current.value === "Later").toBe(true);
       expect(count()).toBe(before);
       expect(prompts.length).toBe(1);
-      expect(writes).toEqual(first ? ["POST /api/profiles/east/teammates/first", ...(ok ? ["PUT /api/avatars/" + "a".repeat(32)] : [])] : [
+      expect(writes).toEqual(first ? ["POST /api/profiles/east/teammates/first"] : [
         "POST /api/profiles/east/huddle-presets",
-        ...(ok ? ["PUT /api/avatars/engineer", "POST /api/profiles/east/teammates/default"] : []),
+        ...(ok ? ["POST /api/profiles/east/teammates/default"] : []),
       ]);
       expect(skipped()).toBeNull();
     }));

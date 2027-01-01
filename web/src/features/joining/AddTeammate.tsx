@@ -14,8 +14,8 @@ import { useTeammates } from "../../hooks/useTeammates";
 import { api } from "../../lib/api";
 import { reducedMotion } from "../../lib/motion";
 import type { GalleryEntry } from "../../lib/api/types/huddle";
-import { dropLook, saveAvatar, useSavedAvatars } from "../avatar/AvatarFace";
-import { avatarFor, galleryLook, type AvatarLook } from "../avatar/avatarLook";
+import { dropLook, loadAvatars, saveAvatar, useSavedAvatars } from "../avatar/AvatarFace";
+import { avatarFor, type AvatarLook } from "../avatar/avatarLook";
 import { DeskFace } from "../desk/DeskFace";
 import { RadioGroup } from "../desk/rows";
 import { entryTitle, freeName, groupEntries } from "../team/galleryText";
@@ -23,7 +23,7 @@ import { aiOf, switchAi, type RunsOn } from "../team/runsOn";
 import { RunsOnSheet } from "../team/RunsOnSheet";
 import { clockTime } from "../usage/limitText";
 import { FaceGrid, JoinStage, NamePlate, RunsLine } from "./JoinStage";
-import { handleOf, HELLO, MAX_NAME, nameProblem, NEW_LOOK, NEW_NAME, promptFrom, roleHello, shortList, startsOn } from "./joinText";
+import { handleOf, HELLO, MAX_NAME, nameProblem, roleLook, NEW_NAME, promptFrom, roleHello, shortList, startsOn } from "./joinText";
 
 /** A `does` line is at most this long (the server's MAX_DOES). */
 const MAX_DOES = 140;
@@ -94,8 +94,9 @@ function Setup({ slug, onClose, onJoined, onOpen }: Props) {
   const name = typed?.trim().replace(/\s+/g, " ") || was;
   const handle = name === was ? free : handleOf(name) || freeName("teammate", taken);
   const problem = nameProblem(handle, taken);
-  const faceOf = (e: GalleryEntry | null) => (e ? galleryLook(e.name) : NEW_LOOK);
-  const face = look ?? faceOf(entry);
+  const faceOf = (e: GalleryEntry | null) => roleLook(e ? `${entryTitle(e.name)} ${e.name} ${e.about}` : NEW_NAME, gallery?.faces);
+  const description = own.trim().replace(/\s+/g, " ").slice(0, MAX_DOES);
+  const face = look ?? roleLook(`${name} ${handle} ${entry?.about ?? description}`, gallery?.faces);
 
   const boss = mates?.teammates.find((m) => m.isDefault) ?? null;
   const start = gallery && startsOn(gallery.ais, boss && { name: boss.name, ai: boss.runsOn.ai }, gallery.default.provider);
@@ -138,11 +139,12 @@ function Setup({ slug, onClose, onJoined, onOpen }: Props) {
       const created = await api.saveHuddlePreset(slug, {
         name: handle, label: name, ...on,
         ...(entry ? { prompt: entry.prompt, gallery: entry.name, mode: entry.mode, lead: entry.lead, canEdit: entry.canEdit, workspace: entry.workspace }
-          : { prompt: promptFrom(name, own), does: own.trim().replace(/\s+/g, " ").slice(0, MAX_DOES), mode: "tagged", lead: false, canEdit: false, workspace: "shared" }),
+          : { prompt: promptFrom(name, own), does: description, mode: "tagged", lead: false, canEdit: false, workspace: "shared" }),
       }, "global");
       // Older preset-only boards return no ID and keep looks under the preset handle.
       const id = created?.botId ?? created?.name ?? handle;
-      await saveAvatar(id, face).catch(() => toast("Couldn’t save the face. Change it in Team."));
+      if (look) await saveAvatar(id, look).catch(() => toast("Couldn’t save the face. Change it in Team."));
+      else await loadAvatars(true);
       // Nobody started at new tickets yet: they do.
       if (mates && !mates.default) await api.setDefaultTeammate(slug, id, "global").catch(() => {});
       if (!visit.current()) return;

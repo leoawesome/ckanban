@@ -1,8 +1,8 @@
-// The 12 animals as a few rounded 3D shapes each, in head space: the head is about 1 unit across from its middle,
+// The 16 animals as a few rounded 3D shapes each, in head space: the head is about 1 unit across from its middle,
 // x to the animal's left as you look at it is negative, y up, z towards you. They follow the flat drawings of mockup g
 // (40-unit box, 1 head unit is about 12 of its units). Pure data: avatar3d.ts packs it for the shader.
 
-export const ANIMALS_3D_NAMES = ["fox", "penguin", "lion", "tiger", "panda", "owl", "cat", "bear", "rabbit", "koala", "frog", "dog"] as const;
+export const ANIMALS_3D_NAMES = ["fox", "penguin", "lion", "tiger", "panda", "owl", "cat", "bear", "rabbit", "koala", "frog", "dog", "monkey", "cockatoo", "beaver", "elephant"] as const;
 export type Animal3DName = (typeof ANIMALS_3D_NAMES)[number];
 
 export type PartKind = "sphere" | "ellipsoid" | "capsule" | "cone" | "ring";
@@ -121,6 +121,38 @@ export const ANIMALS_3D: Record<Animal3DName, Animal3D> = {
     ...pair(["ellipsoid", [-0.86, 0.08, -0.02], [0.22, 0.55, 0.3], 0.05, "#5a3b26", { rz: -14 }]),
     ["ellipsoid", [0, -0.42, 0.6], [0.42, 0.32, 0.36], 0.12, "#f4e2c8"],
     ["ellipsoid", [0, -0.26, 0.95], [0.19, 0.13, 0.11], 0, "#2b1d14"],
+  ] },
+  monkey: { name: "Monkey", tile: "mint", eye: [0.27, 0.12, 0.105], eyeColor: "#2b1a12", rim: "#ffc79a", parts: [
+    ["sphere", [0, 0.02, 0], [0.9], 0, "#6f4128"],
+    ...pair(["sphere", [-0.92, 0.04, -0.05], [0.34], 0.06, "#6f4128"]),
+    ...pair(["ellipsoid", [-0.95, 0.04, 0.2], [0.21, 0.21, 0.13], 0, "#f3c79c"]),
+    ...pair(["ellipsoid", [-0.27, 0.12, 0.62], [0.35, 0.38, 0.32], 0.08, "#f3c79c"]),
+    ["ellipsoid", [0, -0.38, 0.62], [0.56, 0.36, 0.4], 0.1, "#f3c79c"],
+    ["ellipsoid", [0, -0.2, 1.0], [0.11, 0.06, 0.05], 0, "#4a2a1a"],
+    ["cone", [0, 0.98, 0.05], [0.2, 0.04, 0.32], 0.1, "#6f4128", { rz: -14 }],
+  ] },
+  cockatoo: { name: "Cockatoo", tile: "violet", eye: [0.38, 0.1, 0.11], eyeColor: "#1d1f24", rim: "#fff3c0", parts: [
+    ["ellipsoid", [0, -0.1, 0], [0.9, 0.88, 0.86], 0, "#f8f5ee"],
+    ["ellipsoid", [0, 0.86, -0.02], [0.14, 0.44, 0.13], 0.05, "#ffc928"],
+    ...pair(["ellipsoid", [-0.27, 0.78, -0.02], [0.13, 0.38, 0.12], 0.05, "#ffc928", { rz: 26 }]),
+    ...pair(["ellipsoid", [-0.5, -0.24, 0.6], [0.19, 0.14, 0.14], 0.03, "#ffb9a0"]),
+    ["ellipsoid", [0, -0.14, 0.86], [0.23, 0.22, 0.27], 0, "#454b59"],
+    ["ellipsoid", [0, -0.34, 0.94], [0.13, 0.19, 0.16], 0.1, "#454b59"],
+  ] },
+  beaver: { name: "Beaver", tile: "teal", eye: [0.36, 0.2, 0.105], eyeColor: "#2b1d14", rim: "#ffcf9e", parts: [
+    ["ellipsoid", [0, -0.02, 0], [0.98, 0.9, 0.88], 0, "#a35a2c"],
+    ...pair(["sphere", [-0.72, 0.68, -0.08], [0.22], 0.06, "#7c3f1d"]),
+    ...pair(["ellipsoid", [-0.3, -0.24, 0.68], [0.38, 0.29, 0.34], 0.08, "#eac196"]),
+    ["ellipsoid", [0, 0.0, 0.94], [0.22, 0.15, 0.12], 0, "#2b1d14"],
+    ...pair(["ellipsoid", [-0.12, -0.6, 0.86], [0.125, 0.25, 0.08], 0, "#ffffff"]),
+  ] },
+  elephant: { name: "Elephant", tile: "coral", eye: [0.38, 0.22, 0.1], eyeColor: "#20283a", rim: "#e0ecff", parts: [
+    ["sphere", [0, 0.12, 0], [0.8], 0, "#86a3cf"],
+    ...pair(["ellipsoid", [-0.92, 0.16, -0.16], [0.48, 0.66, 0.15], 0.05, "#86a3cf", { ry: -12 }]),
+    ...pair(["ellipsoid", [-0.94, 0.14, 0.0], [0.31, 0.46, 0.09], 0, "#f4b6c2", { ry: -12 }]),
+    ["capsule", [0, -0.3, 0.84], [0.24, 0.2], 0.12, "#86a3cf", { rx: -18 }],
+    ["capsule", [0, -0.61, 0.96], [0.19, 0.17], 0.12, "#86a3cf", { rx: -8 }],
+    ...pair(["cone", [-0.36, -0.52, 0.72], [0.1, 0.03, 0.34], 0, "#fffaf0", { rx: 165 }]),
   ] },
 };
 

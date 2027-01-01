@@ -30,3 +30,5 @@ Sheets (all `Modal.tsx`) live in `TeamSheets.tsx`: `EditSheet` (face, name with 
 Words on screen: teammate, desk, visiting, resting, carry on, meeting, huddle, squad. Never bot, helper, host, owner or twin.
 
 Components are PascalCase `.tsx`, the rest camelCase. Unit tests sit next to their source (`*.test.ts`).
+
+`EditAppearance.tsx` opens from Edit beside Chat, the face, or the Chat header and menu. It stages a label and face, keeping the handle. Shared teammates use BotEditor for creation with an optional face. Older boards use AddTeammate.

@@ -3,7 +3,8 @@ import { ChatName } from "../ticket/DeskName";
 import { useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { HeaderMenu, type MenuItem } from "../../app/HeaderMenu";
 import { MoreSheet } from "../../app/PhoneNav";
-import { MemoryIcon, MoreIcon, RefreshIcon, SearchIcon, StarIcon, TeamIcon } from "../../components/icons";
+import { EditAppearance } from "../team/EditAppearance";
+import { PenIcon, MemoryIcon, MoreIcon, RefreshIcon, SearchIcon, StarIcon, TeamIcon } from "../../components/icons";
 import type { ChatEntry, ChatSearchHit, PageChat, PageTicket } from "../../lib/api";
 import { TicketLinkContext, type TicketLinks } from "../../lib/ticketLinkContext";
 import { NO_BOARD } from "../../lib/ownBoard";
@@ -78,7 +79,7 @@ function MateChat({ page, chat, home, phone, top, side, ticket, covered, onOpenT
   const data = usePageChat(chat.bot, home);
   // Kept here, so the "New" line is still there after a look at a found message.
   const newFrom = useNewFrom(chat);
-  const [dialog, setDialog] = useState<"search" | "rules" | "menu" | null>(null);
+  const [dialog, setDialog] = useState<"edit" | "search" | "rules" | "menu" | null>(null);
   const [hit, setHit] = useState<ChatSearchHit | null>(null);
   // The question stands in the chat as it goes on.
   useEffect(() => { if (asks) setHit(null); }, [asks]);
@@ -102,7 +103,9 @@ function MateChat({ page, chat, home, phone, top, side, ticket, covered, onOpenT
   const change = () => setDialog("rules");
   const freshen = useRef(() => {});
   const model = modelWords(chat.runsOn);
+  const edit = () => setDialog("edit");
   const items: MenuItem[] = [
+    { label: "Edit name and face", icon: <PenIcon size={16} />, onSelect: edit },
     ...(phone ? [{ label: "Search older messages", icon: <SearchIcon size={16} />, onSelect: () => setDialog("search") }] : []),
     // Around a search's hit the live chat isn't there.
     ...(hit ? [] : [{ label: "Start fresh", sub: "Same as /clear", icon: <RefreshIcon size={16} />, onSelect: () => freshen.current() }]),
@@ -117,8 +120,15 @@ function MateChat({ page, chat, home, phone, top, side, ticket, covered, onOpenT
           <div className="chatp-top">{top}<button type="button" className="icon-btn chatp-more" aria-label={`More for ${chat.label}`} aria-haspopup="dialog" onClick={() => setDialog("menu")}><MoreIcon size={20} /></button></div>
         ) : (
           <header className="chatp-head chatp-who">
-            <MateFace who={chat.bot} size={32} />
-            <div className="chatp-who-text"><h2>{chat.label}</h2><small>{model && <><b title={defaultTitle(chat.runsOn)}>{model}</b> · </>}{whereWords(chat)}</small></div>
+            <div className="chatp-who-text">
+              <h2><button type="button" className="chatp-edit" onClick={edit} title="Edit name and face" aria-label={`Edit name and face for ${chat.label}`}>
+                <MateFace who={chat.bot} size={32} />
+                <span>
+                  <span className="chatp-edit-label"><span>{chat.label}</span><PenIcon size={14} /></span>
+                  <small>{model && <><b title={defaultTitle(chat.runsOn)}>{model}</b> · </>}{whereWords(chat)}</small>
+                </span>
+              </button></h2>
+            </div>
             {side}
             <button type="button" className="icon-btn" aria-label="Search older messages" title="Search older messages" onClick={() => setDialog("search")}><SearchIcon size={16} /></button>
             <HeaderMenu label={`More for ${chat.label}`} items={items} theme={false} />
@@ -129,6 +139,7 @@ function MateChat({ page, chat, home, phone, top, side, ticket, covered, onOpenT
             : <LiveChat chat={chat} home={home} data={data} newFrom={newFrom} phone={phone} covered={covered} current={current} onOpenTicket={onOpenTicket} asks={asks} onAsked={onAsked} onAsks={onAsks} onChange={change} freshen={freshen} spot={spot} onSpotEnd={() => setSpot(null)} />}
         </div></TicketLinkContext.Provider></ChatName.Provider>
       </ChatTeammate.Provider>
+      {dialog === "edit" && <EditAppearance key={chat.bot} slug={home} id={chat.bot} onSaved={page.reload} onClose={() => setDialog(null)} />}
       {dialog === "menu" && <MoreSheet label={chat.label} items={items} onClose={() => setDialog(null)} />}
       {dialog === "search" && <ChatSearch chat={chat} onClose={() => setDialog(null)} onPick={(h) => { setDialog(null); setHit(h); }} />}
       {dialog === "rules" && <ChatRulesDialog chat={chat} onClose={() => setDialog(null)} />}

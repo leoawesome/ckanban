@@ -5,7 +5,7 @@ import {
 } from "./avatarLook";
 
 test("the lists, in the order the server has them", () => {
-  expect([...AVATAR_ANIMALS]).toEqual(["penguin", "lion", "tiger", "fox", "panda", "owl", "cat", "bear", "rabbit", "koala", "frog", "dog"]);
+  expect([...AVATAR_ANIMALS]).toEqual(["penguin", "lion", "tiger", "fox", "panda", "owl", "cat", "bear", "rabbit", "koala", "frog", "dog", "monkey", "cockatoo", "beaver", "elephant"]);
   expect([...AVATAR_TILES]).toEqual(["black", "white", "cream", "sky", "navy", "teal", "forest", "mint", "sand", "coral", "violet"]);
 });
 
@@ -47,8 +47,8 @@ test("an unknown teammate gets a stable look from its name, never Claude's or yo
     looks.add(`${l.animal}/${l.tile}`);
     expect(l).not.toEqual(YOU_LOOK);
   }
-  // The name spreads over the animals and tiles (not stuck on a few).
-  expect(new Set([...looks].map((k) => k.split("/")[0])).size).toBe(AVATAR_ANIMALS.length);
+  // Unsaved faces still use exactly the original animals.
+  expect(new Set([...looks].map((k) => k.split("/")[0]))).toEqual(new Set(AVATAR_ANIMALS.slice(0, 12)));
   // Every tile but cream, which came later: hashed looks keep the older list so none changed when it came.
   expect(new Set([...looks].map((k) => k.split("/")[1])).size).toBe(AVATAR_TILES.length - 1);
 });
@@ -143,4 +143,10 @@ describe("lookLeftBehind", () => {
     expect(lookLeftBehind("main", [], saved)).toBe(false);
     expect(lookLeftBehind("qa", [], saved)).toBe(false);
   });
+});
+
+test("faces from before the picker grew keep both parts", () => {
+  expect(hashedLook("demo62")).toEqual({ animal: "frog", tile: "forest" });
+  expect(hashedLook("demo1")).toEqual({ animal: "koala", tile: "sand" });
+  expect(hashedLook("demo0")).toEqual({ animal: "frog", tile: "sky" });
 });

@@ -254,6 +254,10 @@ impl Store {
             })
             .collect())
     }
+    pub(super) fn face_previews(&self) -> io::Result<Value> {
+        let i = self.current()?;
+        Ok(super::avatars::previews(self.0.parent().unwrap(), i.bots.iter().map(|b| b.id.as_str())))
+    }
     /// None reads the shared profile for editing. A board reads effective execution settings.
     pub fn list(&self, slug: Option<&str>) -> io::Result<Roster> {
         let i = self.current()?;
@@ -356,17 +360,17 @@ impl Store {
     }
     /// None explicitly creates one bot. An edit must name a current ID.
     pub fn put(&self, revision: u64, id: Option<&str>, p: Profile, ais: &[AiInfo]) -> io::Result<String> {
-        self.put_configured(revision,id,p,ais,None)
+        self.put_configured(revision,id,p,ais,None,None).map(|(id, _)| id)
     }
-    pub fn put_configured(&self, revision:u64, id:Option<&str>, p:Profile, ais:&[AiInfo], routines:Option<&Value>) -> io::Result<String> {
-        self.put_profile(revision, id, p, ais, routines, None, None)
+    pub fn put_configured(&self, revision:u64, id:Option<&str>, p:Profile, ais:&[AiInfo], routines:Option<&Value>, face:Option<&Value>) -> io::Result<(String, bool)> {
+        self.put_profile_at(revision, id, p, ais, routines, None, None, None, face)
     }
     pub(super) fn put_profile(&self, revision:u64, id:Option<&str>, p:Profile, ais:&[AiInfo], routines:Option<&Value>, soul:Option<&str>, by:Option<&str>) -> io::Result<String> {
-        self.put_profile_at(revision, id, p, ais, routines, soul, by, None)
+        self.put_profile_at(revision, id, p, ais, routines, soul, by, None, None).map(|(id, _)| id)
     }
     /// `home`: None leaves its home board as it is, `Some(None)` takes it away. In the same write as the profile.
     #[allow(clippy::too_many_arguments)]
-    pub(super) fn put_profile_at(&self, revision:u64, id:Option<&str>, mut p:Profile, ais:&[AiInfo], routines:Option<&Value>, soul:Option<&str>, by:Option<&str>, home:Option<Option<String>>) -> io::Result<String> {
+    pub(super) fn put_profile_at(&self, revision:u64, id:Option<&str>, mut p:Profile, ais:&[AiInfo], routines:Option<&Value>, soul:Option<&str>, by:Option<&str>, home:Option<Option<String>>, face:Option<&Value>) -> io::Result<(String, bool)> {
         let id_out = match id {
             Some(id) => id.to_owned(),
             None => token()?,
@@ -374,7 +378,10 @@ impl Store {
         if soul.is_some_and(|t| t.len() > pages::MAX_PAGE) {
             return Err(bad("Page exceeds 64000 bytes"));
         }
-        self.change(revision, |i| {
+        let root = self.0.parent().unwrap();
+        // Keep a failed index compare-and-swap from leaving a face for a nonexistent id.
+        let mut added = None;
+        let result = self.change(revision, |i| {
             if !i.enabled
                 || p.name.is_empty()
                 || p.name.len() > 24
@@ -417,6 +424,9 @@ impl Store {
                 if let Some(state) = routines {
                     replace(&self.path().join(&id_out).join("routines.json"), None, state)?;
                 }
+                // A face file problem must never prevent creating a teammate.
+                added = super::avatars::start(root, &id_out, &p.label, &p.name, &p.does, face,
+                    i.bots.iter().map(|b| b.id.as_str())).ok();
                 i.bots.push(Bot {
                     id: id_out.clone(),
                     profile: p,
@@ -432,8 +442,13 @@ impl Store {
                 Some(Some(b)) => _ = i.routing.homes.insert(id_out.clone(), key(&b)?.into()),
             }
             Ok(())
-        })?;
-        Ok(id_out)
+        });
+        let face_saved = added.is_some();
+        if let Some(face) = added {
+            face.finish(result.is_ok()).map_err(|(_, e)| bad(e))?;
+        }
+        result?;
+        Ok((id_out, face_saved))
     }
     fn file(&self, id: &str, page: Page) -> io::Result<PathBuf> {
         let i = self.current()?;

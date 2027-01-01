@@ -20,9 +20,10 @@ export function eyesClosed(animal: AvatarAnimal): string {
 export const FUR: Record<AvatarAnimal, string> = {
   penguin: "#283042", lion: "#f2b04c", tiger: "#f08a24", fox: "#e8692a", panda: "#1d1f24", owl: "#a8743f",
   cat: "#4a4f5c", bear: "#8a5a36", rabbit: "#f4f1ea", koala: "#8e9aa6", frog: "#5bbf5a", dog: "#d9a066",
+  monkey: "#6f4128", cockatoo: "#f8f5ee", beaver: "#a35a2c", elephant: "#86a3cf",
 };
 /** Dark fur gets a light palm. */
-const DARK_FUR: readonly AvatarAnimal[] = ["penguin", "panda", "cat", "bear", "owl"];
+const DARK_FUR: readonly AvatarAnimal[] = ["penguin", "panda", "cat", "bear", "owl", "monkey", "beaver"];
 
 function working(animal: AvatarAnimal): string {
   // Lift the fox's long muzzle over the screen; keep both of the rabbit's ears inside the tile.

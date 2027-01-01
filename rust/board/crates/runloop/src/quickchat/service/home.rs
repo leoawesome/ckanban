@@ -139,8 +139,11 @@ impl QuickChats {
         if parts == ["create"] {
             let p = serde_json::from_value(body["profile"].clone())?;
             let state = super::routines::initial(body.get("routines"))?;
-            let id = store.put_configured(rev()?, None, p, &ais(), Some(&state))?;
-            return Ok(json!({"id":id,"revision":global.revision+1}));
+            let (id, face_saved) = store.put_configured(rev()?, None, p, &ais(), Some(&state), body.get("face"))?;
+            self.bus.emit_json(json!({"type":"avatars.updated"}));
+            let mut reply = json!({"id":id,"revision":global.revision+1});
+            if body.get("face").is_some() && !face_saved { reply["faceError"] = json!("The teammate joined, but the face could not be saved. Try again in Team."); }
+            return Ok(reply);
         }
         let id = &parts[0];
         let bot = roster.select(id)?;
@@ -151,6 +154,53 @@ impl QuickChats {
             return Err(Error::other("Unknown action"));
         }
         match action {
+            "appearance" => {
+                use crate::team::avatars;
+                let fail = |(_, message): (u16, String)| Error::other(message);
+                let _lock = avatars::AVATAR_WRITES.lock().unwrap_or_else(|e| e.into_inner());
+                let mut faces = avatars::list_avatars(&self.dir.root).map_err(fail)?;
+                let mut current = profile.clone();
+                let mut name_error = None;
+                let mut face_error = None;
+                let mut revision = global.revision;
+                if let Some(expected) = body.get("expected") {
+                    // Compare this teammate only. The global revision also moves when a neighbour changes.
+                    if expected["profile"] != json!(profile) || expected["face"] != faces.get(id).cloned().unwrap_or(Value::Null) {
+                        return Err(Error::other("This teammate changed. Reopen Edit to see the latest name and face."));
+                    }
+                    if let Some(label) = body["label"].as_str().filter(|s| *s != profile.label) {
+                        let mut next = profile.clone();
+                        next.label = label.trim().to_owned();
+                        match store.put(revision, Some(id), next.clone(), &[]) {
+                            Ok(_) => {
+                                current = next;
+                                revision += 1;
+                                self.bus.emit_json(json!({"type":"core-agent.updated"}));
+                            }
+                            Err(e) if e.to_string().to_lowercase().contains("changed") => return Err(Error::other("The list changed. Try Save again.")),
+                            Err(e) => name_error = Some(e.to_string()),
+                        }
+                    }
+                    if let Some(look) = body.get("face") {
+                        let latest = store.list(None)?;
+                        if latest.select(id)?.profile != current {
+                            return Err(Error::other("This teammate changed. Reopen Edit to see the latest name and face."));
+                        }
+                        match avatars::with_avatar(&faces, id, look).and_then(|map| {
+                            avatars::save_avatars(&self.dir.root, &map)?;
+                            Ok(map)
+                        }) {
+                            Ok(map) => {
+                                faces = map;
+                                self.bus.emit_json(json!({"type":"avatars.updated"}));
+                            }
+                            Err((_, e)) => face_error = Some(e),
+                        }
+                    }
+                }
+                let people: Vec<_> = global.bots.iter().map(|b| json!({"id":b.id,"label":b.profile.label})).collect();
+                Ok(json!({"revision":revision,"profile":current,"faces":faces,"people":people,"nameError":name_error,"faceError":face_error}))
+            }
             "routines" => self.routine_request(slug, id, body),
             "profile" => {
                 // A reply can finish while access and notes load. Capture the file,
@@ -637,5 +687,36 @@ async fn a_retry_keeps_the_original_question_once_and_an_edit_ends_the_handover(
             .handover(SLUG, &cid, &saved, store.snapshot(&id, SLUG)?.cutoff)?
             .is_empty()
     );
+    Ok(())
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn appearance_retries_each_half_and_checks_only_this_teammate() -> io::Result<()> {
+    use super::tests::{SLUG, chats, test_bot};
+    let d = tempfile::tempdir()?;
+    let c = chats(d.path());
+    let s = Store::new(d.path());
+    let id = test_bot(&s)?;
+    let edit = |b| c.bot_request(SLUG, &[id.clone(), "appearance".into()], b);
+    let expected = |r: &Value| json!({"profile":r["profile"],"face":r["faces"][&id]});
+    let first = edit(json!({}))?;
+    let mut neighbour = first["profile"].clone();
+    neighbour["name"] = json!("blue");
+    s.put(2, None, serde_json::from_value(neighbour)?, &[])?;
+    let half = edit(json!({"expected":expected(&first),"label":"Rowan","face":{}}))?;
+    assert_eq!(half["profile"]["label"], "Rowan");
+    assert!(half["faceError"].is_string());
+    assert!(edit(json!({"expected":expected(&first),"label":"Late"})).is_err());
+    let face = json!({"animal":"beaver","tile":"teal"});
+    let other = edit(json!({"expected":expected(&half),"label":"","face":face}))?;
+    assert!(other["nameError"].is_string());
+    assert_eq!(other["faces"][&id], face);
+    assert!(edit(json!({"expected":expected(&half),"label":"Late"})).is_err());
+    let saved = edit(json!({"expected":expected(&other),"label":"Ari"}))?;
+    assert_eq!(saved["profile"]["label"], "Ari");
+    assert_eq!(saved["profile"]["name"], "pip");
+    assert_eq!(saved["profile"]["agent"], first["profile"]["agent"]);
+    assert_eq!(saved["faces"][&id], face);
     Ok(())
 }

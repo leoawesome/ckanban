@@ -847,3 +847,18 @@ fn guarded_defaults_settings_and_team_requests() {
     }
     assert_eq!(team.people("b").unwrap()["default"],"claude");
 }
+
+#[test]
+fn legacy_first_face_matches_the_gallery_even_when_mint_is_taken() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let team = new_folder(root, json!({}));
+    write(&root.join("avatars.json"), json!({"you":{"animal":"monkey","tile":"mint"}}));
+    let (status, gallery) = call(&team, "GET", "profiles/a/teammate-gallery", Value::Null);
+    assert_eq!(status, 200);
+    let preview = &gallery["faces"]["monkey"];
+    assert_eq!(preview["animal"], "monkey");
+    assert_ne!(preview["tile"], "mint");
+    assert_eq!(call(&team, "POST", "profiles/a/teammates/first", json!({"name":"Developer","ai":"codex"})).0, 201);
+    assert_eq!(&read(&root.join("avatars.json"))["developer"], preview);
+}

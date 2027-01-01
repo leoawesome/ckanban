@@ -4,7 +4,8 @@
 import { faceLookKey, handleBase } from "../huddle/huddleText";
 
 /** The animals, in the editor's order. The server has the same list. */
-export const AVATAR_ANIMALS = ["penguin", "lion", "tiger", "fox", "panda", "owl", "cat", "bear", "rabbit", "koala", "frog", "dog"] as const;
+const HASH_ANIMALS = ["penguin", "lion", "tiger", "fox", "panda", "owl", "cat", "bear", "rabbit", "koala", "frog", "dog"] as const;
+export const AVATAR_ANIMALS = [...HASH_ANIMALS, "monkey", "cockatoo", "beaver", "elephant"] as const;
 /** The tile colours behind the animal, in the editor's order. The server has the same list. */
 export const AVATAR_TILES = ["black", "white", "cream", "sky", "navy", "teal", "forest", "mint", "sand", "coral", "violet"] as const;
 export const AVATAR_MOODS = ["idle", "thinking", "working", "waiting", "done", "failed"] as const;
@@ -88,8 +89,8 @@ export function hashedLook(handle: string): AvatarLook {
   let h = 0x811c9dc5;
   for (const c of handleBase(handle).replace(/-\d+$/, "")) h = Math.imul(h ^ c.charCodeAt(0), 0x01000193);
   h >>>= 0;
-  const animal = AVATAR_ANIMALS[h % AVATAR_ANIMALS.length];
-  let t = Math.floor(h / AVATAR_ANIMALS.length) % HASH_TILES.length;
+  const animal = HASH_ANIMALS[h % HASH_ANIMALS.length];
+  let t = Math.floor(h / HASH_ANIMALS.length) % HASH_TILES.length;
   while (HASH_SKIP.some((s) => same({ animal, tile: HASH_TILES[t] }, s))) t = (t + 1) % HASH_TILES.length;
   return look(animal, HASH_TILES[t]);
 }

@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { FIRST_IDEAS, firstJobs, handleOf, ideaBody, MAX_NAME, nameProblem, patLine, roleHello, shortList, startsOn, surpriseLook } from "./joinText";
+import { roleLook, FIRST_IDEAS, firstJobs, handleOf, ideaBody, MAX_NAME, nameProblem, patLine, roleHello, shortList, startsOn, surpriseLook } from "./joinText";
 import { AVATAR_ANIMALS } from "../avatar/avatarLook";
 
 test("a name makes the server's handle", () => {
@@ -53,4 +53,17 @@ test("the first ticket ideas name no AI; only a picked idea has instructions", (
   expect(JSON.stringify(FIRST_IDEAS)).not.toMatch(/claude|codex/i);
   expect(ideaBody(FIRST_IDEAS[0].title)).toContain("Do not change, add or delete");
   expect(ideaBody("My own")).toBe("");
+});
+
+test("the setup preview follows the first role word", () => {
+  expect(roleLook("Developer")).toEqual({ animal: "monkey", tile: "mint" });
+  expect(roleLook("Solar Support")).toEqual({ animal: "cockatoo", tile: "violet" });
+  expect(roleLook("Devon")).toEqual({ animal: "frog", tile: "navy" });
+});
+
+test("joining previews use the server's available faces", () => {
+  const faces = { monkey: { animal: "monkey", tile: "black" }, unknown: { animal: "lion", tile: "sky" } } as const;
+  expect(roleLook("Developer 2", faces)).toEqual(faces.monkey);
+  expect(roleLook("Orchard", faces)).toEqual(faces.unknown);
+  expect(roleLook("UIUX Plans and draws screen designs only", faces).animal).toBe("rabbit");
 });

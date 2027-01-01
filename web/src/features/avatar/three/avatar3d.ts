@@ -215,7 +215,7 @@ interface Job {
   reject: (e: Error) => void;
 }
 const queue: Job[] = [];
-// Bounded: keys use FRAME_SIZES, so at most 12 animals × 6 moods × 17 sizes; a page uses a few.
+// Bounded: keys use FRAME_SIZES, so at most 16 animals × 6 moods × 17 sizes; a page uses a few.
 const strips = new Map<string, Promise<Strip>>();
 let pumping = false;
 /** Most ms of drawing per slice before giving the page its turn. */
