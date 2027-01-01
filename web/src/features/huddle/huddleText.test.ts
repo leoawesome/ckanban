@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { resetTitle, scopeChip, usageText } from "../team/teamText";
 import {
-  applyProposedTemplate, huddleIdle, IDLE_HUDDLE_MS, applyTemplate, brakeLabel, brakeHeadline, budgetRaise, budgetSentence, budgetShort, budgetText, onPlanText, huddlePlan, stepLabel, clause, closeCountdown, stoppedWhenDone, digestPreview, digestSenders, parseDigest, draftError, draftTags, idleFor, isForYou, untaggedHint, draftSize, guestTickets, handleInitials, mentionCandidates, mentionQuery, mergeMessages, participantActivity, pickHuddle, huddleRound, huddleTitle, ticketHuddles, rosterDraft, rowHandle, sortHuddles, sourceLabel, upsertHuddle, withActivity, contextText, BIG_CONTEXT_TOKENS, participantRole, clampSideWidth, SIDE_DEFAULT, handInGroups, handInStatus,
+  applyProposedTemplate, huddleIdle, IDLE_HUDDLE_MS, applyTemplate, brakeLabel, brakeHeadline, budgetRaise, budgetSentence, budgetShort, budgetText, onPlanText, huddlePlan, stepLabel, clause, closeCountdown, stoppedWhenDone, digestPreview, digestSenders, parseDigest, draftError, draftTags, idleFor, isForYou, untaggedHint, draftSize, guestTickets, handleInitials, mentionCandidates, mentionQuery, mergeMessages, participantActivity, pickHuddle, huddleRound, huddleTitle, ticketHuddles, rosterDraft, rowHandle, sortHuddles, sourceLabel, upsertHuddle, withActivity, contextText, BIG_CONTEXT_TOKENS, participantRole, clampSideWidth, SIDE_DEFAULT, handInGroups, handInStatus, waitingBoxes,
 } from "./huddleText";
 import { mergeSteps, modelLabel, sessionMeta, sessionState, shortSession, toolIcon } from "../chat/sessionText";
 
@@ -366,4 +366,12 @@ test("closeCountdown: minutes during the grace, then what keeps it open, nothing
   expect(closeCountdown(h("a hand-in waits for your decision"), at + 1)).toBe("Closes once nothing waits: a hand-in waits for your decision");
   expect(closeCountdown({ closeRequest: {}, closeWaitsFor: null }, at)).toBeNull();
   expect(closeCountdown({ closeRequest: null }, at)).toBeNull();
+});
+
+test("waitingBoxes: one box per huddle and state, without the board's instructions, by message number", () => {
+  const q = (id: string, text: string, huddle: string, state: "queued" | "unsent" = "queued") => ({ id, state, peer: true, text: `${text}\n\n<ckanban-context note="x" huddle="${huddle}">\nReply there.\n</ckanban-context>` });
+  const boxes = waitingBoxes([q("a", "[#9] @mila: late", "h1", "unsent"), q("b", "[#3] @otto: b", "h2"), q("c", "[#4] @otto: early", "h1", "unsent"), q("d", "[#12] @mila: d", "h1"),
+    { id: "e", state: "queued", peer: true, text: "From the board" }, { id: "f", state: "queued", text: 'I typed <ckanban-context huddle="h1">' }]);
+  expect(boxes.map((b) => [b.state, b.messages.map((m) => m.id)])).toEqual([["unsent", ["c", "a"]], ["queued", ["b"]], ["queued", ["d"]]]);
+  expect(boxes[0].messages[0].text).toBe("[#4] @otto: early");
 });

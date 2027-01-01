@@ -418,6 +418,30 @@ export function parseDigest(text: string): { entries: DigestEntry[]; note: strin
 /** Distinct sender handles of a digest, in order ("(system)" left out). */
 export const digestSenders = (entries: DigestEntry[]) => [...new Set(entries.flatMap((e) => (e.from ? [e.from] : [])))];
 
+/** A queued message that carries huddle messages (see the server's huddleMainPrompt), and which huddle's. */
+const HUDDLE_TAG = /<ckanban-context[^>]* huddle="([^"]*)"/;
+interface Queued { id: string; text: string; state: "queued" | "unsent" | "held"; peer?: boolean }
+export const fromHuddle = (q: Queued): boolean => !!q.peer && HUDDLE_TAG.test(q.text);
+
+/** Messages of one huddle in the same state, shown as one box; each text without the board's own instructions. */
+export interface WaitingBox { key: string; state: Queued["state"]; messages: { id: string; text: string }[] }
+
+/** The queue's huddle messages as boxes, one per huddle and state. Inside a box they go by message number: the board puts one that couldn't be sent at the end of its queue. */
+export function waitingBoxes(queued: readonly Queued[]): WaitingBox[] {
+  const out = new Map<string, WaitingBox>();
+  for (const q of queued) {
+    const huddle = q.peer && HUDDLE_TAG.exec(q.text)?.[1];
+    if (typeof huddle !== "string") continue;
+    const key = `${q.state}:${huddle}`;
+    const box = out.get(key) ?? { key, state: q.state, messages: [] };
+    box.messages.push({ id: q.id, text: q.text.split("<ckanban-context")[0].trim() });
+    out.set(key, box);
+  }
+  const first = (m: { text: string }) => parseDigest(m.text).entries[0]?.seq ?? 0;
+  for (const box of out.values()) if (box.messages.length > 1) box.messages.sort((a, b) => first(a) - first(b));
+  return [...out.values()];
+}
+
 /** One-line card preview of a digest: "@x: first message" (or "(system) …"), with "+N more" when there are others. */
 export function digestPreview(text: string): string {
   const { entries } = parseDigest(text);

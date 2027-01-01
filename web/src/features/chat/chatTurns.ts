@@ -260,6 +260,25 @@ export function chatTimeline<B extends Block>(source: B[], who: (b: B) => string
   return { blocks, layout, deferredAt, liveStarts };
 }
 
+/**
+ * A huddle's messages in a row are one box: the block that draws it has all their entries, the blocks that join it an
+ * empty list. gap: something else shows right before block i; drawn: block i shows anything at all.
+ */
+export function huddleRuns(blocks: readonly Block[], gap: (i: number) => boolean, drawn: (b: Block) => boolean): Map<Block, SessionEntry[]> {
+  const out = new Map<Block, SessionEntry[]>();
+  let run: SessionEntry[] | null = null;
+  blocks.forEach((b, i) => {
+    if (gap(i)) run = null;
+    if (!drawn(b)) return;
+    if (b.kind !== "entry" || !b.e.huddleId) { run = null; return; }
+    if (run?.[0].huddleId === b.e.huddleId) {
+      run.push(b.e);
+      out.set(b, []);
+    } else out.set(b, run = [b.e]);
+  });
+  return out;
+}
+
 /** A background task's text for the chat's background bar: its first line, and whether it is a shell command (shown in
  *  monospace). Claude names a task by its description ("Count timeouts") or by the command it runs. */
 export function taskLine(description: string): { text: string; command: boolean } {

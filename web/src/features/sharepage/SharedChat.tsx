@@ -25,7 +25,7 @@ import { ChatComposer } from "../chat/ChatComposer";
 import { CARDS, ChatFiles, group, speaker, UserText, WakeNote } from "../chat/ChatParts";
 import { jumpAfterScroll } from "../chat/chatFollow";
 import { laterCounts } from "../chat/chatMemo";
-import { chatTimeline, placeByTime } from "../chat/chatTurns";
+import { chatTimeline, huddleRuns, placeByTime } from "../chat/chatTurns";
 import { ChatTeammate, LetterAvatar, ReplyActions, ReplyAnnouncer, StepsLine, TimeDivider, Turn, useWorkingRing, WorkingRow } from "../chat/ConvTurn";
 import { guestParts, GuestPartView, useGuests } from "../chat/GuestTurn";
 import { JumpLatest } from "../chat/JumpLatest";
@@ -35,7 +35,7 @@ import { TryItCard } from "../chat/TryItCard";
 import { WorkflowBlocks } from "../chat/WorkflowBlock";
 import { filesByReply } from "../files/fileCards";
 import { recentOutputs } from "../files/outputsOnce";
-import { HuddleDigest } from "../huddle/HuddleDigest";
+import { ReadHuddle } from "../huddle/HuddleDigest";
 import { OwnBubble, PersonTurn } from "../share/PersonMessage";
 import { entryMessages, needsOlder, shareRows } from "../share/shareRows";
 import { clock } from "../share/shareText";
@@ -123,6 +123,10 @@ export function SharedChat({ slug, ticket, ai, owner, phone, say, hello, foot, m
   const guestAt = placeByTime(guestParts(guests.turns), blockAts, place, ready);
   const triesAt = placeByTime(ticket.tryIts ?? [], blockAts, place, ready);
 
+  // A huddle's messages with nothing shown between them are one box, as in the owner's chat.
+  const huddleBoxes = huddleRuns(blocks, (i) => i === deferredAt || !!layout[i].divider || triesAt.has(i) || guestAt.has(i) || !!peopleAt.get(i)?.some((r) => r.kind === "message"),
+    (b) => b.kind !== "entry" || (b.e.kind === "board" ? !!(b.e.wake || b.e.text) : !blankReply(b.e, !!cards.get(b.e.uuid)?.length)));
+
   const [helloShut, setHelloShut] = usePersistentState<boolean>(say?.helloKey ?? null, () => false, (v) => !v, (v) => typeof v === "boolean");
   // Too low for it beside the message box (a phone held sideways, the keyboard open): it stays in the log.
   const low = useMedia("(max-height: 500px)");
@@ -151,7 +155,10 @@ export function SharedChat({ slug, ticket, ai, owner, phone, say, hello, foot, m
       if (e.wake) return <WakeNote entry={e} old={false} />;
       return e.text ? <div className="chat-note"><TicketText text={e.text} />{e.at && <span title={fullTime(e.at)}> · {timeAgo(e.at)}</span>}</div> : null;
     }
-    if (e.huddleId) return <HuddleDigest text={e.text} meta={e.at && <time className="muted small" dateTime={e.at} title={fullTime(e.at)}>{timeAgo(e.at)}</time>} />;
+    if (e.huddleId) {
+      const run = huddleBoxes.get(b) ?? [e];
+      return run.length ? <ReadHuddle entries={run} /> : null;
+    }
     if (e.share?.ids.length) {
       const list = entryMessages(e, messages);
       if (list) return <>{list.map(drawMessage)}</>;

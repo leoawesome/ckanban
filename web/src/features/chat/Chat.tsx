@@ -15,7 +15,8 @@ import {
   api, NotStarted, onReconnect, subscribe, type Huddle, type MeetingResult, type OutputFile, type QueuedMessage, type SessionEntry, type TryIt, type Ticket,
 } from "../../lib/api";
 import { HuddleCard } from "../huddle/HuddleCard";
-import { HuddleDigest } from "../huddle/HuddleDigest";
+import { ReadHuddle, WaitingHuddle } from "../huddle/HuddleDigest";
+import { fromHuddle, waitingBoxes } from "../huddle/huddleText";
 import type { TeamRequest } from "../team/Team";
 import { TeammateCard } from "../team/TeammateCard";
 import { SquadCard } from "../team/SquadCard";
@@ -76,7 +77,7 @@ import { listing, type Listing } from "./sendFiles";
 import { askCard, finishCardAsk, placeSendCards, useCardAsk, useHeldPlaces } from "./sendCards";
 import { type ChatPlace, keepPlace, newSince, openChats, placeOf, topMessage } from "./chatPlace";
 import { ideaGroups } from "../ideas/ideasText";
-import { fromAutomation, fromTicket, labelOutside, chatTimeline, outsideKey, placeByTime, plainActivity, splitFolded, stepsSummary, waitingIdle, type TurnLayout } from "./chatTurns";
+import { fromAutomation, fromTicket, labelOutside, chatTimeline, huddleRuns, outsideKey, placeByTime, plainActivity, splitFolded, stepsSummary, waitingIdle, type TurnLayout } from "./chatTurns";
 import { DockedLive } from "./ComposerStrip";
 import { dockShown, needsYou } from "./stripRules";
 import { ASKED_IN_WORDS, attentionGoal, failedRun, OPEN_BOX, REPLY, type BoxKind } from "../board/attentionGoal";
@@ -129,8 +130,6 @@ import { SignInPauseBanner } from "../browsers/SignInPause";
 /** Place notes relative to the last step in each consecutive group. */
 const blockAt = (b: Block) => (b.kind === "entry" ? b.e.at : b.items.at(-1)!.at);
 
-/** A queued peer message that carries huddle messages (see the server's huddleMainPrompt). */
-const HUDDLE_TAG = /<ckanban-context[^>]* huddle="/;
 
 /** How long the chat keeps an open form in view after coming back from its preview, while cards below it load. */
 const FORM_HOLD_MS = 1500;
@@ -997,7 +996,10 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
       ...(foldedTries.has(blocks.indexOf(b)) ? [files, ticket.outputDir, runUndo.runs.map((r) => r.id).join()] : [])];
     if (e.kind === "board" || e.commandOutput || e.peer?.automation || e.peer?.outside) return [...base, e];
     if (e.share?.ids.length) return null;
-    if (e.huddleId) return [...base, e, !!onOpenHuddle];
+    if (e.huddleId) {
+      const run = huddleBoxes.get(b) ?? [e];
+      return [...base, !!onOpenHuddle, run.at(-1)?.at ? timeAgo(run.at(-1)!.at) : "", ...run];
+    }
     if (e.peer?.ticketId) return [...base, e, ticketById.get(e.peer.ticketId)?.title];
     if (e.role === "user") return [...base, e, actionsOff, ticket.title, counts.textAfter[b.index], commands, b === seenBlock, claude, caps.rewind];
     const mine = cards.get(e.uuid);
@@ -1052,10 +1054,9 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
             return <div key={e.uuid} className={`chat-note${old ? " inherited" : ""}`}><TicketText text={e.text} />{e.at && <span title={fullTime(e.at)}> · {timeAgo(e.at)}</span>}</div>;
           }
           if (e.huddleId) {
-            return (
-              <HuddleDigest key={e.uuid} text={e.text} old={old} onOpen={onOpenHuddle && (() => latest.current.onOpenHuddle?.())}
-                meta={e.at && <time className="muted small" dateTime={e.at} title={fullTime(e.at)}>{timeAgo(e.at)}</time>} />
-            );
+            const run = huddleBoxes.get(b) ?? [e];
+            // None: shown in the box of the messages before it.
+            return run.length ? <ReadHuddle key={e.uuid} entries={run} old={old} onOpen={onOpenHuddle && (() => latest.current.onOpenHuddle?.())} /> : null;
           }
           // People's messages the user sent on: as they wrote them, in the user's place in the conversation.
           if (e.share?.ids.length) return <Fragment key={e.uuid}>{personChat.entry(e)}</Fragment>;
@@ -1336,6 +1337,10 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
     }
     sideAt.set(i, list);
   }
+  // A huddle's read messages with nothing shown between them are one box.
+  const besides: ReadonlyMap<number, unknown[]>[] = [notesAt, resultsAt, undoAt, checksAt, triesAt, ideasAt, offerAt, sendsAt, sideAt, guestAt, personAt, meetingAt];
+  const huddleBoxes = huddleRuns(blocks, (i) => i === dividerAt || i === deferredAt || !!layout[i].divider || besides.some((m) => m.get(i)?.length),
+    (b) => b.kind !== "entry" || !!b.e.setup || !(isBlank(b) || merged.has(b.e)));
   const newestOf = new Map(stepTalk.messages.map((m) => [m.stepId, m.uuid]));
   // A task waiting on the user shows one short card where its newest message is; its earlier messages are one line each.
   // The task's chat itself opens in the side sheet.
@@ -1826,23 +1831,12 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
           </div>
           );
         })}
-        {queued.filter((q) => q.peer && HUDDLE_TAG.test(q.text)).map((q) => {
+        {waitingBoxes(queued).map((b) => {
           tail = "peer";
-          return (
-          <HuddleDigest key={q.id} text={q.text.split("<ckanban-context")[0].trim()} pending onOpen={onOpenHuddle}
-            meta={<span className="muted small">{q.state === "queued" ? `queued · ${claude} reads this ${caps.steer ? "at its next step" : "after its current turn"}` : `not sent · ${claude} was stopped before reading it`}</span>}>
-            {q.state === "unsent" && (
-              <div className="queued-actions">
-                <button className="btn primary small" disabled={stopping}
-                  onClick={() => api.sendQueued(slug, ticket.id, q.id).catch((e) => onError(e.message))}>Send</button>
-                <button className="btn ghost small"
-                  onClick={() => api.discardQueued(slug, ticket.id, q.id).catch((e) => onError(e.message))}>Discard</button>
-              </div>
-            )}
-          </HuddleDigest>
-          );
+          return <WaitingHuddle key={b.key} box={b} ai={claude} steer={caps.steer} stopping={stopping} onOpen={onOpenHuddle} onError={onError}
+            onSend={(id) => api.sendQueued(slug, ticket.id, id)} onDiscard={(id) => api.discardQueued(slug, ticket.id, id)} />;
         })}
-        {queued.filter((q) => (q.peer && !HUDDLE_TAG.test(q.text)) || (q.from && !inSession({ ...q, text: fromTicket(q.text)?.text ?? q.text }, entries))
+        {queued.filter((q) => (q.peer && !fromHuddle(q)) || (q.from && !inSession({ ...q, text: fromTicket(q.text)?.text ?? q.text }, entries))
           || (q.automation && !inSession({ ...q, text: fromAutomation(q.text)?.text ?? q.text }, entries))
           || (q.outside && !inSession(q, entries))).map((q) => {
           const body = q.from ? fromTicket(q.text)?.text ?? q.text : q.automation ? fromAutomation(q.text)?.text ?? q.text : q.text.split("<ckanban-context")[0].trim();

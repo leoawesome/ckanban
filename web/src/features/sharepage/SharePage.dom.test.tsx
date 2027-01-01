@@ -238,6 +238,17 @@ test("a person's words are plain text with links", async () => {
   expect([...document.querySelectorAll("a")].map((a) => a.getAttribute("href") ?? "").filter((h) => h.includes("t_secret"))).toEqual([]);
 });
 
+test("a huddle's messages in a row are one box here too, until something stands between them", async () => {
+  const c = answers["/api/profiles/bakery/tickets/t_shop/conversation"] as any;
+  const from = (uuid: string, min: number, text: string) => ({ uuid, at: at(min), role: "user", kind: "text", text, huddleId: "h_1" });
+  c.entries.push(from("h1", 2.9, "[#1] @mila: a"), from("h2", 2.8, "[#2] @otto: b"), { uuid: "r1", at: at(2), role: "assistant", kind: "text", text: "Read both." }, from("h3", 1, "[#3] @mila: c"));
+  await open(IN());
+  const heads = [...document.querySelectorAll(".huddle-digest > summary")].map((e) => e.textContent!);
+  expect(heads.length).toBe(2);
+  expect(heads[0]).toContain("2 messages· from @mila, @otto");
+  expect(heads[1]).toContain("1 message· from @mila");
+});
+
 const VALUE = "sk-typed-by-maya";
 const keyField = () => document.querySelector<HTMLInputElement>(".keys-field input");
 const asksFor = (more: object, id = "t_shop") => {

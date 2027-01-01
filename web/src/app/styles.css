@@ -2714,20 +2714,26 @@ p.waiting-jobs-note { margin: 0; font-size: var(--fs-sm); }
 .conv-msg.peer .conv-head { display: flex; color: var(--muted); }
 .conv-msg.peer .conv-head b { font-weight: 600; color: var(--text); }
 /* huddle messages delivered to a ticket's session: a collapsible huddle entry, not a user bubble */
-.conv-msg.huddle-digest > summary { cursor: pointer; list-style: none; margin-bottom: 0; }
+.conv-msg.huddle-digest { max-width: 100%; }
+.conv-msg.huddle-digest > summary { align-items: center; cursor: pointer; list-style: none; margin-bottom: 0; }
 .conv-msg.huddle-digest > summary::-webkit-details-marker { display: none; }
-.conv-msg.huddle-digest > summary::before { content: "▸"; font-size: var(--fs-2xs); color: var(--muted); align-self: center; transition: transform var(--dur-base); }
-.conv-msg.huddle-digest[open] > summary::before { transform: rotate(90deg); }
+.hdg-arrow { flex: none; color: var(--muted); transition: transform var(--dur-base); }
+.huddle-digest[open] > summary > .hdg-arrow { transform: rotate(90deg); }
 .conv-msg.huddle-digest[open] > summary { margin-bottom: var(--sp-2h); }
-.conv-msg.huddle-digest .hdg-sum { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* The state goes to a second line when the box has no room for it, whatever the screen. Only the names may be cut. */
+.hdg-main { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1) var(--sp-5); }
+.hdg-top { min-width: 0; display: flex; align-items: center; gap: var(--sp-2h); white-space: nowrap; }
+.hdg-top > * { flex: none; }
+.hdg-top > .hdg-from { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.hdg-part + .hdg-part { border-top: 1px solid var(--border); margin-top: var(--sp-2h); padding-top: var(--sp-2h); }
 .hdg-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--sp-2h); }
 .hdg-list li { border-top: 1px solid var(--border); padding-top: var(--sp-2h); }
 .hdg-list li:first-child { border-top: 0; padding-top: 0; }
 .hdg-list li.system { color: var(--muted); font-size: var(--fs-sm); }
 .hdg-who { font-size: var(--fs-xs); font-weight: 600; color: var(--accent-text); }
 .hdg-list li.system .hdg-who { color: var(--muted); font-weight: 500; }
-.hdg-wrap { align-self: flex-start; max-width: 86%; display: flex; flex-direction: column; gap: var(--sp-2h); }
-.hdg-wrap > .conv-msg { max-width: none; }
+.hdg-wrap { align-self: flex-start; max-width: 100%; display: flex; flex-direction: column; gap: var(--sp-2h); }
+.hdg-wrap > .queued-actions { margin-top: 0; }
 
 /* ============ chat turns (ConvTurn.tsx): avatar + name line, then the replies under it ============ */
 /* relative: the turn holds its screen-reader name (.sr-only), which would otherwise stretch the page below the panel. */
@@ -8177,8 +8183,9 @@ button.composer-old:hover { color: var(--text); }
   .panel-ticket .pr-head .pr-label { white-space: nowrap; }
   .panel-ticket .pr-head .pr-base { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .panel-ticket .pr-head .pr-sp { display: none; }
-  /* A huddle digest's folded header in the chat: a 40px tap row. */
+  /* A huddle's box in the chat: its folded header, Send and Discard are full tap rows. */
   .huddle-digest > summary.conv-head { min-height: var(--tap); }
+  .hdg-wrap > .queued-actions > .btn { min-height: var(--tap); padding: 0 var(--sp-5); }
 }
 .show-on-board { white-space: nowrap; }
 
@@ -11173,6 +11180,8 @@ button.tk-go:active { opacity: 0.75; }
 .chat-over:has(.sheet-wrap) { z-index: var(--z-sheet); }
 /* What stands over the box: as wide as it, with a fill of its own. */
 .floats > .chat-over > :not(.chat-jump, .chatp-undo, .chat-composer) { margin: 0 var(--over-side) var(--sp-3); box-shadow: var(--shadow-pop); }
+/* Right over the box, whose own shadow is there already: a light one, and as round as the bar. */
+.floats > .chat-over > .bg-bar { border-radius: var(--r-md); box-shadow: var(--shadow-sm); }
 .chat-over > :is(.dk-reads, .share-seen, .tool-note, .composer-warn) { min-height: 32px; padding: var(--sp-2h) var(--sp-4); border-radius: var(--r-md); background: var(--surface); }
 .floats > .chat-over > .chat-composer { margin: 0 var(--over-side); padding: var(--sp-2) var(--sp-2h); border: 1px solid var(--glass-line); border-radius: var(--r-box); background: none; box-shadow: var(--shadow-pop); transition: border-color var(--dur-fast) var(--ease-out); }
 .floats > .chat-over > .chat-composer:focus-within { border-color: var(--border-strong); }

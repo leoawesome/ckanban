@@ -12,6 +12,9 @@ Components are PascalCase `.tsx`, the rest camelCase. Unit tests sit next to the
 - A tap opens the face sheet (`SeatSheet`, a Modal): Saved against Now, why, Open teammate, Its work, Show only their messages, Message. No AI picker.
 - AI notes in the chat (limit, pause, "It reads this at", back on, added from the gallery) are tinted pills with the seat's face; a byline names the AI only while a seat runs on another AI than its saved one. The bar counts helpers per AI when they differ: Claude against the budget, the others "on your plan".
 
+## Huddle messages in a ticket's chat (`HuddleDigest.tsx`)
+One box per huddle, in the ticket's chat and on the shared page. Waiting and not sent messages: one box per huddle and state (`waitingBoxes` in `huddleText.ts`); Send and Discard go through them one after another and stop at the first error. Read ones: one box while nothing shown in the chat stands between them (`huddleRuns` in `chat/chatTurns.ts`). The state goes to a second line when the box itself is too narrow, so no screen width decides it.
+
 ## Meetings
 - `api.meetingOptions`, and `progress`, `doing`, `gone`, `waitUntil`, `leftOut` and `result` in `lib/api/types/huddle.ts`, follow contracts/api.md "Huddles: a meeting called from a desk". The Huddle tab also marks a deleted teammate (`DeletedMark`) and a waiting meeting ("starts 16:00").
 - `MeetingSheet.tsx` "Call a meeting": one question, a squad or teammates picked by hand, then Start (the likely squad is picked already). With someone resting: "Start with 4" or "Wait for all". Spending limits and own roles stay in the Huddle tab's form (`HuddleStart.tsx`), opened from its last line.
