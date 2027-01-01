@@ -123,7 +123,7 @@ it](#from-the-user)); otherwise 403. The 403 text explains it is for the user on
 (read)" needs no `Origin` (a browser sends none on a same-origin GET); the other checks are the same.
 
 <a id="looking-from-a-board-browser"></a>**Looking from a board browser.** A page in one of the board's own browsers on this Mac, which an AI drives, may look at the
-Chat page and press nothing. The caller is one when every process that holds the connection is a browser's program in or below
+Chat page and press nothing. The caller is one when every process that holds the connection is in or below
 a Chrome the board runs as a board browser now (`of_board_browser` in `rust/src/guard.rs`); another browser, also a headless one
 a run started, is not. The user's plain sign-in window isn't either.
 - It may read, beside what every caller on this Mac may: `GET /api/chat-page` with `last`, `/api/chat-page/questions`, `.../questions/:id/place`,

@@ -1,17 +1,29 @@
 // A page open in a board browser: the board starts a stand-in Chrome (live-chrome.ts) and the requests come from a
 // program below that one, as a real Chrome's network process sends them. The daemon looks at the process behind a
 // connection, so nothing else can stand in for it.
-import { readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { mkdirSync, mkdtempSync, readFileSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
 import type { Daemon } from "./daemon";
 import { LIVE_CHROME } from "./live-chrome";
-import { chromeLink, type UserAnswer } from "./user-browser";
+import type { UserAnswer } from "./user-browser";
+
+// Board Chrome's network helper has no Google Chrome.app in its path.
+function boardHelperLink(): string {
+  const root = mkdtempSync(join(tmpdir(), "ck-contract-boardbrowser-"));
+  const helper = "Google Chrome Helper (Aperitif)";
+  const dir = join(root, "Board Chrome.app", "Contents", "Helpers", helper + ".app", "Contents", "MacOS");
+  mkdirSync(dir, { recursive: true });
+  const link = join(dir, helper);
+  symlinkSync(process.execPath, link);
+  return link;
+}
 
 /** `google-chrome` for a daemon's `stubs`: LIVE_CHROME that also sends the request it is given at `/page`. */
 export const pageChrome = () => LIVE_CHROME.replace(
   `const u = new URL(req.url);`,
   `const u = new URL(req.url);
-  if (u.pathname === "/page") return req.text().then((t) => { const p = Bun.spawn([${JSON.stringify(chromeLink())}, ${JSON.stringify(join(import.meta.dir, "user-browser.ts"))}, t], { stdout: "pipe", stderr: "inherit" }); return new Response(p.stdout); });`,
+  if (u.pathname === "/page") return req.text().then((t) => { const p = Bun.spawn([${JSON.stringify(boardHelperLink())}, ${JSON.stringify(join(import.meta.dir, "user-browser.ts"))}, t], { stdout: "pipe", stderr: "inherit" }); return new Response(p.stdout); });`,
 );
 
 /** Sends one request as the board's page in board browser `id` does: an Origin on all but a GET, and a browser's headers. */

@@ -510,8 +510,8 @@ async fn user_browser_check(peer_port: u16, own_pid: u32, limit: Duration) -> Lo
     ))
 }
 
-/// Whether the caller is a page in one of the board's own browsers: a browser's program in or below one of `browsers`
-/// (`BoardBrowsers::pids`), on every process that holds the connection. None: it can't be told (nobody found, or a tool
+/// The caller is a page in a board browser when every process holding the connection is in or below one of
+/// `browsers` (`BoardBrowsers::pids`). None: it can't be told (nobody found, or a tool
 /// too slow twice). Who reads something for it takes None as no; who refuses a change takes it as yes.
 pub async fn of_board_browser(peer_port: u16, own_pid: u32, browsers: &[u32]) -> Option<bool> {
     let c = conn();
@@ -530,11 +530,7 @@ pub async fn of_board_browser(peer_port: u16, own_pid: u32, browsers: &[u32]) ->
             return Some(None);
         }
         let parents = tree(limit).await?.parents;
-        if !pids.iter().all(|p| below_one(*p, browsers, &parents)) {
-            return Some(Some(false));
-        }
-        let (commands, _) = programs(&pids, &parents, limit).await?;
-        Some(Some(pids.iter().all(|p| is_browser(commands.get(p).map_or("", String::as_str)))))
+        Some(Some(pids.iter().all(|p| below_one(*p, browsers, &parents))))
     })
     .await
     .flatten();
