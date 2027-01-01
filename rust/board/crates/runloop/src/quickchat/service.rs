@@ -1560,7 +1560,7 @@ impl QuickChats {
                     {
                         let beside = if on_page {
                             let session = me.get(&run2.slug, &run2.id).and_then(|c| s(&c, "sessionId").map(str::to_string)).unwrap_or_default();
-                            cards::beside(&out2.events, shown, &session)
+                            cards::beside(&out2.events, shown, reply, &session)
                         } else {
                             Value::Null
                         };

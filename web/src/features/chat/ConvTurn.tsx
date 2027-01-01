@@ -190,10 +190,12 @@ function useSecondTick(on: boolean) {
  * so far"). One line with a chevron at its end while closed; a tap opens the step list inside the same bubble, and the
  * action then shows in full. When the run ends the bubble turns into the pill in the same place.
  */
-export function StepsLine({ items, before = 0, live, activity, old, children }: {
+export function StepsLine({ items, before = 0, messages, live, activity, old, children }: {
   items: { text: string; error?: true; at?: string }[];
   /** Steps done before these, which are not in the list (a teammate's own chat keeps the newest ones). */
   before?: number;
+  /** Short messages among the steps, folded with them (a teammate's own chat). */
+  messages?: number;
   live: "step" | "wait" | false;
   /** The run's live line ("Running gh"); fills in when the step's own label says nothing plain. */
   activity?: string | null;
@@ -201,7 +203,7 @@ export function StepsLine({ items, before = 0, live, activity, old, children }: 
   /** The step list (ToolRows). */
   children: ReactNode;
 }) {
-  const s = stepsSummary(items, live, activity, before);
+  const s = stepsSummary(items, live, activity, before, messages);
   const since = live === "step" ? items.at(-1)?.at : undefined;
   return (
     <details className={`steps-line${old ? " inherited" : ""}${live ? " live" : ""}`}>

@@ -16,6 +16,7 @@ const { Toaster } = await import("../../components/toast");
 const { NO_PLACE } = await import("./place");
 const { noteAnswer } = await import("./answers");
 const { RETRY } = await import("../chat/ChatParts");
+const { HANDOFF_RUNNING_MS } = await import("../../lib/liveReply");
 const { TicketLinkContext, ticketFinder } = await import("../../lib/ticketLinkContext");
 
 const PIP = "a".repeat(32), MOSS = "b".repeat(32);
@@ -1689,6 +1690,30 @@ for (const ms of [700, 6000]) test(`a finished answer never leaves the screen wh
   expect(document.querySelector("[data-entry=r1]")).not.toBeNull();
   expect(document.querySelector(".turn.live")).toBeNull();
 }, 20_000);
+
+test("short messages stay while it works, and fold into the steps line in the moment the answer is saved", async () => {
+  entries = [said("u1", "Which vase?")];
+  live = { ...live, running: true, reply: "one" };
+  await open();
+  await event({ type: "chat.draft", text: "I look at the vases." });
+  await event({ type: "chat.draft", text: "", final: "I look at the vases." });
+  // Long past the time after which a copy that is never saved would go.
+  const real = Date.now, later = HANDOFF_RUNNING_MS + 5000;
+  Date.now = () => real() + later;
+  try {
+    await settled(1200);
+    expect(document.querySelector(".turn.live")?.textContent).toContain("I look at the vases.");
+    await event({ type: "chat.draft", text: "", final: "The blue one." });
+    entries = [...entries, reply("r1", "The blue one.", { steps: [{ id: "a", text: "Read: vases.csv" }], said: [{ at: 0, text: "I look at the vases." }] })];
+    live = { ...live, running: false };
+    await event({ type: "chat.updated", chat: live });
+    await until(() => document.querySelector("[data-entry=r1]"));
+    await settled();
+    expect(document.querySelector(".turn.live")).toBeNull();
+    expect(document.querySelector(".steps-line summary")!.textContent).toBe("Did 1 step · 1 message");
+    expect([page().split("The blue one.").length, page().split("I look at the vases.").length]).toEqual([2, 2]);
+  } finally { Date.now = real; }
+});
 
 test("without network a finished answer stays; once read it stands there once", async () => {
   entries = [said("u1", "Which vase?")];

@@ -180,11 +180,11 @@ export function plainActivity(activity: string | null | undefined): string | nul
 /** The steps line: done "Did 6 steps"; live on a step "Looking through files" with "step 3" beside it; live between
  *  steps (thinking) the plain action from the run's live line, else null (the caller says "Thinking").
  *  activity: the run's live line ("Running gh"), used when the step's own label says nothing plain. */
-export function stepsSummary(items: { text: string; error?: true }[], live: "step" | "wait" | false, activity?: string | null, before = 0): { text: string | null; step: string; failed: number } {
+export function stepsSummary(items: { text: string; error?: true }[], live: "step" | "wait" | false, activity?: string | null, before = 0, messages = 0): { text: string | null; step: string; failed: number } {
   const failed = items.filter((t) => t.error).length;
   const n = before + items.length;
   // Done: only the count; the steps themselves are in the list it opens to.
-  if (!live) return { text: `Did ${n} step${n === 1 ? "" : "s"}`, step: "", failed };
+  if (!live) return { text: [(n || !messages) && `Did ${n} step${n === 1 ? "" : "s"}`, messages && `${messages} message${messages === 1 ? "" : "s"}`].filter(Boolean).join(" · "), step: "", failed };
   if (live === "wait") return { text: plainActivity(activity), step: `${n} step${n === 1 ? "" : "s"} so far`, failed };
   const own = plainAction(items.at(-1)?.text ?? "");
   return { text: own && own !== "Working" ? own : plainActivity(activity) ?? own ?? "Working", step: `step ${n}`, failed };

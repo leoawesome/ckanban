@@ -862,8 +862,8 @@ writes it anew, and only a repeat from before could make a second one.
 
 ### `chats/<id>.activity.jsonl`, `.side-spend.jsonl`, `.simplified.json`, `.context.json`
 
-- Same formats as the ticket files of the same name. The chat's activity log holds only `result` events, all with
-  `run: 1` (it exists for spend). Activity append errors are swallowed.
+- Same formats as the ticket files of the same name. The chat's activity log holds all the run's events but the
+  partial ones (`stream_event`), all with `run: 1`. Activity append errors are swallowed.
 - **Tier:** CORE (activity, side-spend), CACHE (simplified, context).
 
 The conversation text of a ticket or quick chat is **not** in the data folder: it is Claude Code's own session
@@ -1349,7 +1349,7 @@ is a trip's too), to, toName, from, fromName, fromHandle, ask and first (the las
 stopped it, and until they write again nothing goes on with it. trips in a turn file has to (`{bot, label}`) as well.
 trip<...>/talk.jsonl is the exchange's record: one JSON line per message, `{n, ms, at, key, what, from, fromName, to, toName, text}`, what said, failed (text: why) or stopped, n the number of messages so far, key (`<chat>:<turn>`, null for a question) so that an answer is noted once. Only added to, read from its end; a cut off line is skipped.
 
-Forms and cards on the Chat page: a turn file also has cards (`[{uuid, done?, taken?, ...}]`, one kind of card each, as in `contracts/api.md` "Forms and cards"; taken: a press is on its way since, ms), steps (`[{id, text, error?}]`, at most 200), stepsLeft and session (whose record has the steps whole). Only cards change after the file is written, by the user's press. The chat's file has
+Forms and cards on the Chat page: a turn file also has cards (`[{uuid, done?, taken?, ...}]`, one kind of card each, as in `contracts/api.md` "Forms and cards"; taken: a press is on its way since, ms), steps (`[{id, text, error?}]`, at most 200), stepsLeft, session (whose record has the steps whole) and said (`[{at, text}]`, at most 200: the short messages before the answer, at: how many of steps came before; rows from before January 2027 have none). Only cards change after the file is written, by the user's press. The chat's file has
 homeTell (`[{ms, text, wake?}]`, at most 20: what the user did with cards, told in every turn until a reply that began later is done; wake: how many more times the board starts one for it) and sendCards, as a ticket's. In chat-page/questions.json a form's question has form (`{uuid, count}`), its card. No file here ever holds a key's value.
 
 ### Assignment after personal bot activation

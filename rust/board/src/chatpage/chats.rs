@@ -166,7 +166,7 @@ fn back(lines: &Reading, starts: &[Value], bot: &str, rows: u64, row_at: impl Fn
                 if r["trips"].is_array() {
                     e["visited"] = r["trips"].clone();
                 }
-                for k in ["steps", "stepsLeft"] {
+                for k in ["steps", "stepsLeft", "said"] {
                     if !r[k].is_null() {
                         e[k] = r[k].clone();
                     }

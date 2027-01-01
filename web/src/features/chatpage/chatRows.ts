@@ -107,6 +107,16 @@ export function ticketPlaces(rows: ChatRow[], later?: ReadonlySet<string>, held?
 
 const REPLIES = /<ckanban-replies\s*>([\s\S]*?)<\/ckanban-replies\s*>/g;
 /** A reply's words and the answers it suggests: until the server cuts its hidden block out, it stands in the text. */
+/** What a reply did, in order: its short messages (`said`), and the steps between them from number `from` on. */
+export function stepsParts<S>(steps: S[], said: { at: number; text: string }[]): ({ said: string } | { from: number; steps: S[] })[] {
+  const parts: ReturnType<typeof stepsParts<S>> = [];
+  let from = 0;
+  const upTo = (to: number) => { if (to > from) parts.push({ from, steps: steps.slice(from, to) }); from = Math.max(from, to); };
+  for (const m of said) { upTo(Math.min(m.at, steps.length)); parts.push({ said: m.text }); }
+  upTo(steps.length);
+  return parts;
+}
+
 export function splitReplies(text: string): { text: string; replies: string[] } {
   if (!text.includes("<ckanban-replies")) return { text, replies: [] };
   let replies: string[] = [];

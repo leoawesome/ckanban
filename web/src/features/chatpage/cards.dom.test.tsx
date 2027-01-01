@@ -140,6 +140,23 @@ test("what it did stands over the words, with a count of all steps", async () =>
   expect(document.querySelectorAll(".turn.start")).toHaveLength(1);
 });
 
+test("its short messages are folded with the steps, in order, and the answer stands once", async () => {
+  const steps = [{ id: "a", text: "Read: orders.csv" }, { id: "b", text: "Grep: pickup" }];
+  await show(entry([], { steps, said: [{ at: 0, text: "I look at the **orders**." }, { at: 1, text: 'Now the pickups.\n<ckanban-replies>["Yes"]</ckanban-replies>' }] }));
+  const line = document.querySelector<HTMLDetailsElement>(".steps-line")!;
+  expect([line.open, line.querySelector("summary")!.textContent]).toEqual([false, "Did 2 steps · 2 messages"]);
+  expect([...line.children].slice(1).map((c) => c.textContent!.trim())).toEqual(["I look at the orders.", "Read: orders.csv", "Now the pickups.", "Grep: pickup"]);
+  expect(page().split("Here it is.")).toHaveLength(2);
+  // Only a card's tool came after it, which is no step.
+  await show(entry([form()], { said: [{ at: 0, text: "One question." }] }));
+  expect(document.querySelector(".steps-line summary")!.textContent).toBe("1 message");
+  // Saved before messages were kept, or nothing but the answer.
+  await show(entry([], { steps }));
+  expect(document.querySelector(".steps-line summary")!.textContent).toBe("Did 2 steps");
+  await show(entry([]));
+  expect(document.querySelector(".steps-line")).toBeNull();
+});
+
 test("a message that waits can be written again or taken back; too late says so and keeps the words", async () => {
   const went: string[] = [];
   let late = true;

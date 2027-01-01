@@ -16,7 +16,7 @@
 // `<<regex>>` in the text becomes what its first group finds in the prompt).
 // FAKE_SIDE_JSON=1: a side call (`-p --output-format json`, e.g. simplify) prints one JSON
 // result like the real CLI (text FAKE_SIDE_TEXT, cost $0.002) and exits; without it side calls get stream lines and fail.
-// FAKE_PLAN_FILE=<path>: JSON [{match, tools?: [{name, input}], text?, status?}]. A turn whose message contains `match` (the first
+// FAKE_PLAN_FILE=<path>: JSON [{match, tools?: [{name, input, say?}] (`say`: a short message before that call), text?, status?}]. A turn whose message contains `match` (the first
 // that does) calls those tools (tool use ids tu_plan_<run>_<n>, unique per run) and adds `text` to its reply (ending with `status` when set); that turn's assistant messages
 // are saved in the transcript, so the chat shows forms, proposals and blocks (contract tests of the chat). With `results: true`
 // each call gets its tool result back, like the real CLI. `calls`: [{method, path, body?, waitFile?}] sent to the board by a quick chat
@@ -289,7 +289,7 @@ if (process.env.FAKE_SCRIPT_DIR && process.env.CKANBAN_TICKET && !sideCall) {
     }
   }
 }
-type Plan = { match: string; tools?: { name: string; input: unknown }[]; text?: string; status?: string; results?: boolean; calls?: { method: string; path: string; body?: unknown; waitFile?: string }[] };
+type Plan = { match: string; tools?: { name: string; input: unknown; say?: string }[]; text?: string; status?: string; results?: boolean; calls?: { method: string; path: string; body?: unknown; waitFile?: string }[] };
 function planFor(msg: string | null): Plan | null {
   const f = process.env.FAKE_PLAN_FILE;
   if (!f || msg === null || !existsSync(f)) return null;
@@ -304,6 +304,10 @@ const planRun = `${Date.now().toString(36)}${process.pid.toString(36)}`;
 function planTools() {
   for (const t of plan?.tools ?? []) {
     const id = `tu_plan_${planRun}_${++planTool}`;
+    if (t.say) {
+      emit({ type: "stream_event", event: { type: "content_block_delta", index: 0, delta: { type: "text_delta", text: t.say } } });
+      emit({ type: "assistant", message: { content: [{ type: "text", text: t.say }] } });
+    }
     emit({ type: "assistant", message: { content: [{ type: "tool_use", id, name: t.name, input: t.input }] } });
     if (plan?.results) emit({ type: "user", message: { role: "user", content: [{ type: "tool_result", tool_use_id: id, content: "Shown to the user." }] } });
   }

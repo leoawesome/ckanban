@@ -130,6 +130,8 @@ export interface ChatReply {
   /** What it did, the newest ones; `stepsLeft`: how many came before them. */
   steps?: { id: string; text: string; error?: true }[];
   stepsLeft?: number;
+  /** The short messages before its answer; `at`: how many of `steps` came before each. */
+  said?: { at: number; text: string }[];
   /** The form and cards it showed. */
   cards?: PageCard[];
 }

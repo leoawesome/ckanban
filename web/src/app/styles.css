@@ -2860,6 +2860,8 @@ p.waiting-jobs-note { margin: 0; font-size: var(--fs-sm); }
 .steps-line ul { margin: var(--sp-2) 0 var(--sp-2) var(--sp-7); padding: 0; }
 .steps-icon { flex: none; display: inline-flex; align-items: center; }
 .steps-line li { overflow-wrap: anywhere; }
+/* A short message among the steps (the Chat page): plain words as quiet as the steps, at the same left edge as their text. */
+.steps-said { margin: var(--sp-2) 0 var(--sp-2) var(--sp-4); padding: 0 var(--sp-2); max-width: 72ch; line-height: 1.5; overflow-wrap: anywhere; }
 
 /* "Preparing questions…" under a reply that is still streaming: one plain muted line (Chat.tsx). Claude's live line
    itself is the typing bubble (.live-line.typing, further down). */

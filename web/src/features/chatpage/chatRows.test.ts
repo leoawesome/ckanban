@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import type { ChatEntry, ChatNews, PageChat, PageTicket } from "../../lib/api";
 import { dividerLabel } from "../chat/chatTurns";
-import { byBoard, chatRows, firstNews, foldable, newestRows, newReply, oneLine, rowTime, sinceFresh, ticketPlaces, splitReplies, withoutIds } from "./chatRows";
+import { byBoard, chatRows, firstNews, foldable, newestRows, newReply, oneLine, rowTime, sinceFresh, ticketPlaces, splitReplies, stepsParts, withoutIds } from "./chatRows";
 
 const NOW = Date.parse("2026-12-26T15:00:00Z");
 const at = (min: number) => new Date(NOW - min * 60_000).toISOString();
@@ -38,6 +38,12 @@ test("only a ticket's last row is its newest one", () => {
 test("each ticket in the news keeps what its newest line said, and when", () => {
   const [row] = chatRows([news("1", "asks", "a", 9), news("2", "done", "b", 8), news("3", "ready", "a", 7)], NOW);
   expect(row.tickets.map((t) => [t.id, t.news?.what, t.news?.at])).toEqual([["b", "done", at(8)], ["a", "ready", at(7)]]);
+});
+
+test("short messages stand between the steps, where they were said", () => {
+  expect(stepsParts(["a", "b", "c"], [{ at: 0, text: "First" }, { at: 2, text: "Then" }, { at: 2, text: "And" }])).toEqual([{ said: "First" }, { from: 0, steps: ["a", "b"] }, { said: "Then" }, { said: "And" }, { from: 2, steps: ["c"] }]);
+  expect(stepsParts(["a"], [{ at: 9, text: "Late" }])).toEqual([{ from: 0, steps: ["a"] }, { said: "Late" }]);
+  expect(stepsParts(["a"], [])).toEqual([{ from: 0, steps: ["a"] }]);
 });
 
 test("suggested answers leave the text, at most three, also cut off or broken", () => {

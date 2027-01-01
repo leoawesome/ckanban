@@ -483,7 +483,7 @@ async function cards(d: Daemon): Promise<void> {
   const at = `/api/chat-page/chats/${PIP}`;
   const card = (tool: string, input: object) => [{ method: "POST", path: `${at}/cards`, body: { tool, input } }];
   const replies: { asked: string; text: string; calls: object[]; tools?: object[] }[] = [
-    { asked: "Any idea for the shop?", text: "One idea from the last orders: many people ask for a pickup time.", tools: [{ name: "Read", input: { file_path: "/shop/orders.csv" } }, { name: "Grep", input: { pattern: "pickup" } }],
+    { asked: "Any idea for the shop?", text: "One idea from the last orders: many people ask for a pickup time.", tools: [{ name: "Read", input: { file_path: "/shop/orders.csv" }, say: "I'm looking at the last orders first." }, { name: "Grep", input: { pattern: "pickup" }, say: "Many of them have a note. I'm counting the ones about **pickup**, and check that none of them is from last year." }],
       calls: card("propose_ticket", { profile: SLUG, title: "Let customers pick a pickup time", description: "Customers choose a 15 minute slot between 8:00 and 17:00 on the order page." }) },
     { asked: "Can we try the cake page another way, without losing this one?", text: "Yes, on a copy. Press the button and the first one stays as it is.", calls: card("propose_branch", { profile: SLUG, ticket: id("page"), reason: "Two photos in a row instead of three, with the price under each." }) },
     { asked: "We need somebody for the photos", text: "This is who I would add.", calls: card("propose_teammate", { name: "lumi", prompt: "You take care of the shop's photos.\nCheck that each one is sharp, bright and smaller than 300 KB.", why: "Photos came back in four tickets this month." }) },
@@ -495,7 +495,7 @@ async function cards(d: Daemon): Promise<void> {
     { asked: "Book the new card reader", text: "For that I need the key of the payment provider.", calls: card("ask_keys", { profile: SLUG, keys: [{ envName: "CARD_READER_KEY", label: "Card reader key", help: "needs read access" }], reason: "to book the card reader" }) },
     { asked: "Put the market days into my calendar", text: "The calendar isn't connected yet.", calls: card("ask_connection", { service: "calendar", reason: "I need it to add the market days." }) },
     { asked: "Answer Nora about the tarts", text: "This is what I would send her.", calls: [{ method: "POST", path: `${at}/sends`, body: { to: "Nora", where: "Gmail", about: "answers her question about Saturday", text: TARTS } }] },
-    { asked: "Plan the spring gift boxes", text: GIFTS, tools: [{ name: "Read", input: { file_path: "/shop/box-prices.csv" } }, { name: "Read", input: { file_path: "/shop/orders.csv" } }], calls: card("ask_questions", { title: boxes.title, questions: GIFT_FORM }) },
+    { asked: "Plan the spring gift boxes", text: GIFTS, tools: [{ name: "Read", input: { file_path: "/shop/box-prices.csv" }, say: "I'm checking what the boxes cost." }, { name: "Read", input: { file_path: "/shop/orders.csv" } }], calls: card("ask_questions", { title: boxes.title, questions: GIFT_FORM }) },
   ];
   writeFileSync(join(ROOT, "plan.json"), JSON.stringify([
     { match: "My answers", text: "Good, then I set the boxes up with exactly that. The first ones can be packed on Monday." },

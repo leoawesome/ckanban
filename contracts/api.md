@@ -2578,7 +2578,7 @@ A chat's `entries` are oldest first; `older` (null at the beginning) goes into `
 - `user`: `text`; `queued: true` while it waits for the reply before it (its id for `.../queued/:id` is its `uuid` after `<bot>-`); `form: true`: a form's answers.
 - `reply`: `text`, `tickets` (`[{board, ticketId, title}]`, the ones it made, started or wrote to), `saved` (the line it kept, replaced or took out, in words, or null). A
   reply that was cut off has `text` null and `incomplete`, and the last one a `retry` token; its `tickets` and `saved` are what came before the next question.
-  `steps` (`[{id, text, error?}]`): what it did, the newest 200, with `stepsLeft` for how many came before those; one step whole is `GET .../chats/home<bot>/tool/:id?row=`. `cards`: "Forms and cards" above.
+  `steps` (`[{id, text, error?}]`): what it did, the newest 200, with `stepsLeft` for how many came before those; one step whole is `GET .../chats/home<bot>/tool/:id?row=`. `said` (`[{at, text}]`): the short messages it wrote before its answer, `at` how many of `steps` came before each. `cards`: "Forms and cards" above.
   `asked`: the number of the turn it answered; `visited` (`[{board, name, chat, state, took, why?}]`), only on an answer to trips: where it was, `state` `back`, `failed` (with `why`) or `stopped`, `took` in ms.
 - `news`: `what` (`asks`, `asking`, `ready`, `stuck`, `done`), `board`, `ticketId`, `title` as it was then, `text` (what it asks or why). Written by the
   board without an AI, once for each event that holds for 5 seconds, whatever the alert settings are, for the tickets this chat handed out

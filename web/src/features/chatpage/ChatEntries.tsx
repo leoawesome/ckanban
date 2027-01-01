@@ -16,7 +16,7 @@ import { replyText, simplifiable } from "../ticket/simplifyText";
 import { ReplyCard, type CardUse } from "./ReplyCards";
 import { FreshLine, type LineUse } from "./FreshStart";
 import { NewsFold } from "./NewsFold";
-import { foldable, ruleChanged, splitReplies, ticketPlaces, withoutIds, type ChatRow, type NamedTicket } from "./chatRows";
+import { foldable, ruleChanged, splitReplies, stepsParts, ticketPlaces, withoutIds, type ChatRow, type NamedTicket } from "./chatRows";
 import { NewsTime, TicketRows } from "./TicketRows";
 import { visitKey, VisitRows, VisitsDone, type VisitUse } from "./Visits";
 import { AskedRow, ExchangeDialog, type ExchangeAt } from "./Exchange";
@@ -110,11 +110,15 @@ export function ChatEntries({ rows, home, tickets, current, later, round, hit, s
     let placed = said;
     const entry = () => { const at = placed ? undefined : r.uuid; placed = true; return at; };
     const hit = (on: boolean) => (mark && on ? "chatp-hit" : undefined);
-    const steps = !!e.steps?.length && (() => { const at = entry(); return (
+    // Its short messages fold away with the steps once the answer is there.
+    const did = e.steps ?? [], notes = (e.said ?? []).map((m) => ({ ...m, text: shownReply(m.text) })).filter((m) => m.text);
+    const steps = did.length + notes.length > 0 && (() => { const at = entry(); return (
       <Turn start={start()} at={r.at} entry={at} className={hit(!!at)}>
-        <StepsLine items={e.steps!} before={e.stepsLeft} live={false}>
-          <ToolRows slug={home} ticketId={`chat:home${who.bot}`} live={false} load={(id) => api.chatTool(home, `home${who.bot}`, id, rowOf(r.uuid))}
-            items={e.steps!.map((t, n) => ({ key: `${r.uuid}-${n}`, label: t.text, toolUseId: t.id, error: t.error }))} />
+        <StepsLine items={did} before={e.stepsLeft} messages={notes.length} live={false}>
+          {stepsParts(did, notes).map((p, k) => "said" in p ? <div key={k} className="steps-said"><Markdown text={p.said} /></div> : (
+            <ToolRows key={k} slug={home} ticketId={`chat:home${who.bot}`} live={false} load={(id) => api.chatTool(home, `home${who.bot}`, id, rowOf(r.uuid))}
+              items={p.steps.map((t, n) => ({ key: `${r.uuid}-${p.from + n}`, label: t.text, toolUseId: t.id, error: t.error }))} />
+          ))}
         </StepsLine>
       </Turn>
     ); })();

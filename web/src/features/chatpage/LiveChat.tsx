@@ -135,7 +135,7 @@ export function LiveChat({ chat, home, data, newFrom, phone, covered, current, o
   const streamNow = useRef("");
   streamNow.current = stream;
   const [handoff, setHandoff] = useState<Handoff[]>([]);
-  const said = useMemo(() => entries.flatMap((e) => (e.kind === "reply" && e.text !== null ? [{ role: "assistant" as const, kind: "text", text: splitReplies(e.text).text }] : [])), [entries]);
+  const said = useMemo(() => entries.flatMap((e) => (e.kind === "reply" ? [...(e.said ?? []).map((m) => m.text), ...(e.text !== null ? [e.text] : [])].map((t) => ({ role: "assistant" as const, kind: "text", text: splitReplies(t).text })) : [])), [entries]);
   const saidNow = useRef(said);
   saidNow.current = said;
   const finish = useCallback((text: string) => {
@@ -168,6 +168,8 @@ export function LiveChat({ chat, home, data, newFrom, phone, covered, current, o
   // Which reply Stop means: when one follows another right away, for a moment still the one before.
   const reply = running ? live?.reply : undefined;
   /** `shown`: when the messages on screen were read after the change (0: not yet); until then he sees the one before. */
+  /** When the reply before this one gave way to it: its unsaved messages wait no longer than after a run's end. */
+  const followed = useRef(0);
   const seen = useRef<{ now?: string; before?: string; shown: number; ended: number }>({ shown: 0, ended: 0 });
   useLayoutEffect(() => {
     if (!reply) return;
@@ -177,7 +179,7 @@ export function LiveChat({ chat, home, data, newFrom, phone, covered, current, o
       // The one he stopped has ended: the next in line isn't stopping.
       setStopping(false);
       // One reply right after another: "Thinking" counts from now.
-      if (s.now) setStartedAt(new Date().toISOString());
+      if (s.now) { setStartedAt(new Date().toISOString()); followed.current = Date.now(); }
     }
     return () => { seen.current.ended = Date.now(); };
   }, [reply]);
@@ -192,7 +194,9 @@ export function LiveChat({ chat, home, data, newFrom, phone, covered, current, o
     let going = 0;
     const timer = setInterval(() => {
       const at = Date.now();
-      const over = (h: Handoff) => expired(h, at, endedAt.current) && (endedAt.current === null || readNo.current.applied > endedRead.current);
+      // While the reply goes on its messages stay, however long it takes: they are saved only with its answer.
+      const over = (h: Handoff) => endedAt.current === null ? h.at < followed.current && expired(h, at, followed.current)
+        : expired(h, at, endedAt.current) && readNo.current.applied > endedRead.current;
       setHandoff((hs) => (hs.some(over) ? hs.filter((h) => !over(h)) : hs));
       if (going && at - going < READ_LOST_MS) return;
       going = at;

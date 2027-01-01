@@ -1,8 +1,8 @@
 //! What a reply on the Chat page shows besides its words: the forms and cards its tools made, and the steps it took.
 //!
 //! - A card tool's call reaches the board through the teammate's own pass (`page_add_card`). The card waits in the running
-//!   reply and is saved with it, in the row's file (`cards`). Steps are read from the run's events (`steps`), so neither needs
-//!   the AI's own record of the conversation, which a new session leaves behind.
+//!   reply and is saved with it, in the row's file (`cards`). Steps, and the short messages between them, are read from the
+//!   run's events (`steps`, `said`), so none needs the AI's own record of the conversation, which a new session leaves behind.
 //! - A card is answered once: its outcome (`done`) is written into the row under `writes`. Something that acts first (making
 //!   a ticket) claims the card before (`claim`), so a second tap or window finds it taken.
 //! - `homeTell` in the chat's file: what the user did with a card, for the teammate. Every turn is told until a reply that
@@ -13,6 +13,8 @@ use crate::sessions::markers::card_entry;
 
 /// The steps kept of one reply: the newest ones, and how many there were.
 const STEPS_KEPT: usize = 200;
+/// The short messages kept of one reply: the newest ones.
+const SAID_KEPT: usize = 200;
 /// The things told at once at most; older ones are in the chat.
 const TELL_MAX: usize = 20;
 /// A reply that starts for them and fails is tried this often; then they wait for the user's next message.
@@ -27,14 +29,24 @@ const DONE: &str = "This card was answered already.";
 const TAKEN: &str = "This card is being answered right now.";
 
 /// What goes into the row beside the words: `cards`, `steps`, `stepsLeft` (older ones that weren't kept) and the session they
-/// can be looked up in.
-pub(super) fn beside(events: &[Value], cards: Vec<Value>, session: &str) -> Value {
+/// can be looked up in. `said`: what it wrote before its answer (`reply`), each with how many of `steps` came before it (`at`).
+pub(super) fn beside(events: &[Value], cards: Vec<Value>, reply: &str, session: &str) -> Value {
     let (mut steps, mut failed): (Vec<Value>, HashSet<String>) = (Vec::new(), HashSet::new());
+    let mut said: Vec<(usize, &str)> = Vec::new();
+    // The messages with work after them: none of these is a part of the answer.
+    let mut worked_on = 0;
     for e in events.iter().filter(|e| e.get("parent_tool_use_id").is_none_or(Value::is_null)) {
         let Some(blocks) = e.get("message").and_then(|m| m.get("content")).and_then(Value::as_array) else { continue };
         for b in blocks {
             match (e["type"].as_str(), b["type"].as_str()) {
+                (Some("assistant"), Some("text")) if !notice(e) => {
+                    let text = b["text"].as_str().map_or("", js::trim);
+                    if !text.is_empty() && said.last() != Some(&(steps.len(), text)) {
+                        said.push((steps.len(), text));
+                    }
+                }
                 (Some("assistant"), Some("tool_use")) => {
+                    worked_on = said.len();
                     let Some(id) = b["id"].as_str() else { continue };
                     if card_entry(b).is_none() && !steps.iter().rev().take(50).any(|s| s["id"] == id) {
                         steps.push(json!({ "id": id, "text": tool_label(b) }));
@@ -47,6 +59,15 @@ pub(super) fn beside(events: &[Value], cards: Vec<Value>, session: &str) -> Valu
             }
         }
     }
+    // The answer has its own place: whole, or in the pieces its last message came in.
+    let reply = js::trim(reply);
+    while said.len() > worked_on && said.last().is_some_and(|(_, t)| reply.contains(t)) {
+        said.pop();
+    }
+    if said.last().is_some_and(|(_, t)| *t == reply) {
+        said.pop();
+    }
+    said.drain(..said.len().saturating_sub(SAID_KEPT));
     let over = steps.len().saturating_sub(STEPS_KEPT);
     steps.drain(..over);
     for s in &mut steps {
@@ -58,6 +79,9 @@ pub(super) fn beside(events: &[Value], cards: Vec<Value>, session: &str) -> Valu
     if !cards.is_empty() {
         out.insert("cards".into(), cards.into());
     }
+    if !said.is_empty() {
+        out.insert("said".into(), said.iter().map(|(at, t)| json!({ "at": at.saturating_sub(over), "text": t })).collect());
+    }
     if !steps.is_empty() {
         out.insert("steps".into(), steps.into());
         out.insert("session".into(), session.into());
@@ -66,6 +90,11 @@ pub(super) fn beside(events: &[Value], cards: Vec<Value>, session: &str) -> Valu
         }
     }
     Value::Object(out)
+}
+
+/// The AI program's own line about a limit or an error, in the shape of a message.
+fn notice(e: &Value) -> bool {
+    js::truthy(e.get("error")) || js::truthy(e.get("is_api_error_message")) || e["message"]["model"] == "<synthetic>"
 }
 
 /// What the teammate hasn't heard yet of the user's presses.
@@ -200,5 +229,47 @@ impl QuickChats {
     /// The board this chat works on: its keys, connections and folder are the reply's.
     pub fn page_works_on(&self, slug: &str, bot: &str) -> String {
         self.works_at(slug, &page::home_id(bot)).slug
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn text(t: &str) -> Value {
+        json!({ "type": "assistant", "message": { "content": [{ "type": "text", "text": t }] }, "parent_tool_use_id": null })
+    }
+    fn tool(id: &str) -> Value {
+        json!({ "type": "assistant", "message": { "content": [{ "type": "tool_use", "id": id, "name": "Bash", "input": { "command": "ls" } }] } })
+    }
+    fn said(events: &[Value], reply: &str) -> Value {
+        beside(events, Vec::new(), reply, "s")["said"].clone()
+    }
+
+    #[test]
+    fn short_messages_are_kept_in_their_place_and_the_answer_is_not_one() {
+        let helper = json!({ "type": "assistant", "message": { "content": [{ "type": "text", "text": "A helper's words" }] }, "parent_tool_use_id": "a" });
+        let limit = json!({ "type": "assistant", "message": { "model": "<synthetic>", "content": [{ "type": "text", "text": "Limit reached" }] } });
+        let run = [text("I look first."), tool("a"), helper, tool("b"), limit, text(" Now the prices. "), tool("c"), text("All done.")];
+        assert_eq!(said(&run, "All done.\n"), json!([{ "at": 0, "text": "I look first." }, { "at": 2, "text": "Now the prices." }]));
+        assert_eq!(said(&[tool("a"), text("All done.")], "All done."), Value::Null);
+    }
+
+    #[test]
+    fn an_answer_in_pieces_or_before_its_last_step_shows_once_and_an_earlier_one_stays() {
+        assert_eq!(said(&[tool("a"), text("One."), text("Two.")], "One.\n\nTwo."), Value::Null);
+        assert_eq!(said(&[text("Pick one."), tool("a")], "Pick one."), Value::Null);
+        // It went on by itself after a first answer.
+        assert_eq!(said(&[tool("a"), text("It runs."), text("It is done.")], "It is done."), json!([{ "at": 1, "text": "It runs." }]));
+        // Words the answer happens to hold as well, with work after them.
+        assert_eq!(said(&[text("Done"), tool("a"), text("Done with all.")], "Done with all."), json!([{ "at": 0, "text": "Done" }]));
+    }
+
+    #[test]
+    fn with_steps_left_out_the_messages_keep_their_place_among_the_rest() {
+        let mut run = vec![text("First.")];
+        run.extend((0..STEPS_KEPT + 5).map(|n| tool(&format!("t{n}"))));
+        run.extend([text("Nearly."), tool("z"), text("End.")]);
+        assert_eq!(said(&run, "End."), json!([{ "at": 0, "text": "First." }, { "at": STEPS_KEPT - 1, "text": "Nearly." }]));
     }
 }
