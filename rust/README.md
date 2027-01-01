@@ -23,7 +23,7 @@ these guides or in a code comment is found there (`git show fca356b2:src/<path>`
   Bun's Host, Origin and JSON checks. `src/passes.rs`: the board's passes and saved keys; `src/agents.rs`: whether
   `ckanban-rs mcp` is registered with Claude Code and Codex; `src/guard.rs`: the user-only caller check (`userOnly`:
   no run headers, an Origin, and every process on the caller's end of the connection is a browser this server didn't
-  start, nor in a live run's or job's process group or session; kept per connection, `guard::Conn`), with
+  start, nor in a live run's or job's process group or session; kept per connection, `guard::Conn`) and the board browsers' (a page there may look at the Chat page and change nothing: `looks_on`, `press_refused`), with
   `src/mac_procs.rs` asking macOS which process holds a socket (libproc and sysctl, no `lsof` or `ps`); `src/mask.rs`: hiding saved keys in answers (and `ShareMask`, the stricter one for colleagues); `src/js.rs`: JavaScript string rules the answers copy.
 - `src/floating_ais.rs`: `GET`/`PUT /api/floating-ais?profile=` (routed as an own route in `board_mode.rs`): who floats as
   a chat on a board, using the permanent teammate ID and availability from the kept

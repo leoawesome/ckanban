@@ -189,6 +189,11 @@ impl ChatPage {
         Ok(v)
     }
 
+    /// The file for who only looks: as it is, nothing is settled by that. The caller holds `lock`.
+    fn questions_for(&self, looks: bool) -> Result<Value, Fail> {
+        if looks { self.object(FILE) } else { self.questions_file() }
+    }
+
     /// An answer was cut off, and the chat can't say yet whether it went in (`questions_file`).
     fn unsure(&self, q: &Value) -> bool {
         q["sending"].is_u64() && !self.answering.lock().contains(text(q, "id"))
@@ -296,14 +301,14 @@ impl ChatPage {
     }
 
     /// Gives the forms among these entries the question to answer (`ask: {id, rev}`), or to open again (`reopen`).
-    pub(super) fn mark_forms(&self, at: &Place, entries: &mut [Value]) {
+    pub(super) fn mark_forms(&self, at: &Place, entries: &mut [Value], looks: bool) {
         let forms = |e: &Value| e["cards"].as_array().is_some_and(|l| l.iter().any(|c| c["questions"].is_array()));
         if !entries.iter().any(forms) {
             return;
         }
         let v = {
             let _l = self.lock.lock();
-            self.questions_file()
+            self.questions_for(looks)
         };
         let Ok(v) = v else { return };
         let of = |k: &str, uuid: &str| v[k].as_array().into_iter().flatten().rfind(|q| is_at(q, at) && uuid.ends_with(q["form"]["uuid"].as_str().unwrap_or("-"))).cloned();
@@ -319,11 +324,16 @@ impl ChatPage {
 
     /// `GET /api/chat-page/questions`: `{questions}`, newest first: those whose chat is on the page now.
     pub fn questions(&self) -> Result<Value, Fail> {
+        self.questions_to(false)
+    }
+
+    /// `questions`; `looks`: for a teammate that only looks at the page.
+    pub(super) fn questions_to(&self, looks: bool) -> Result<Value, Fail> {
         let home = self.home();
         let known: Vec<String> = self.d.chats.page_bots().map_err(|e| (500, e.to_string()))?.0.into_iter().map(|b| b.id).collect();
         let v = {
             let _l = self.lock.lock();
-            self.questions_file()?
+            self.questions_for(looks)?
         };
         let now = time::now_ms();
         let l: Vec<Value> = v["open"].as_array().into_iter().flatten().rev().filter(|q| q["home"].as_str() == home.as_deref() && !self.unsure(q) && known.iter().any(|b| q["bot"] == b.as_str())).map(|q| shown(q, now)).collect();
@@ -515,10 +525,10 @@ impl ChatPage {
     }
 
     /// Where a question's chat is. Err when that isn't on the page now.
-    fn question_place(&self, id: &str) -> Result<(Place, Value), Fail> {
+    fn question_place(&self, id: &str, looks: bool) -> Result<(Place, Value), Fail> {
         let q = {
             let _l = self.lock.lock();
-            self.questions_file()?["open"].as_array().into_iter().flatten().find(|q| q["id"] == id).cloned()
+            self.questions_for(looks)?["open"].as_array().into_iter().flatten().find(|q| q["id"] == id).cloned()
         }
         .ok_or((409, GONE.to_string()))?;
         let at = Place { home: text(&q, "home").into(), bot: text(&q, "bot").into() };
@@ -540,7 +550,7 @@ impl ChatPage {
             return self.questions();
         }
         // A repeat finds its question closed: whose chat it went to is in the closed ones then.
-        let at = match self.question_place(id) {
+        let at = match self.question_place(id, false) {
             Ok((at, _)) => at,
             Err(e) => self.closed_place(id).ok_or(e)?,
         };
@@ -632,8 +642,8 @@ impl ChatPage {
 
     /// `GET .../questions/:id/place`: `{bot, uuid, before}`, the reply that asked, as a search's hit opens it: also one from
     /// before a fresh start. `uuid` null while that reply is still being written.
-    pub fn place_of_question(&self, id: &str) -> Result<Value, Fail> {
-        let (at, q) = self.question_place(id)?;
+    pub fn place_of_question(&self, id: &str, looks: bool) -> Result<Value, Fail> {
+        let (at, q) = self.question_place(id, looks)?;
         let row = q["row"].as_u64().unwrap_or(0);
         let before = if row == 0 || row > self.d.chats.page_rows(&at.home, &at.bot) { None } else { Some(self.page_with_reply(&at, row)?) };
         Ok(json!({ "bot": at.bot, "uuid": before.as_ref().map(|_| reply_of(&q)), "before": before }))

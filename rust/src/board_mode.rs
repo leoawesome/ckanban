@@ -1353,7 +1353,8 @@ impl BoardMode {
         let indirect = h.get(write_routes::SOURCE_HEADER).is_none_or(|source| source != "ui")
             || h.contains_key("x-ckanban-quick-chat") || h.contains_key(write_routes::AGENT_HEADER);
         if method == "GET" && chat_routes::parts_of(&path).is_some_and(|p|p[2]=="chats" && p.get(3).is_some_and(|id|id.starts_with("home") && id.len()==36 || ckanban_board::quickchat::service::trip::is_trip(id)))
-            && !guard::user_reads(via,h,peer_port,remote_port).await {
+            && !guard::user_reads(via,h,peer_port,remote_port).await
+            && !(chat_routes::parts_of(&path).is_some_and(|p| chat_routes::to_look_at(&method, &p)) && guard::looks_on(via, h, peer_port, &self.browsers.board_browsers.pids()).await) {
             return Ok(self.error(StatusCode::FORBIDDEN, &guard::refusal("Private home chat")));
         }
         let routine = chat_routes::parts_of(&path).is_some_and(|p| p.len()==5 && p[2]=="bot-homes" && p[4]=="routines");
@@ -1816,6 +1817,10 @@ impl BoardMode {
                     && self.chatpage.home().is_some_and(|home| l.board == home)
             })
         };
+        // A teammate that looks at the page in a board browser: it sees the chats, as the user does.
+        let looks = cr::to_look_at(req.method().as_str(), &parts)
+            && !self.chatpage_user(h, peer, via, false).await
+            && guard::looks_on(via, h, peer.port(), &self.browsers.board_browsers.pids()).await;
         let mut asker = None;
         if cr::asks(req.method().as_str(), &parts) {
             let (page, by) = (self.chatpage.clone(), live.clone());
@@ -1828,7 +1833,7 @@ impl BoardMode {
                 return Ok(self.json(403, &json!({ "error": "Only the teammate's own reply in this chat can pass on an answer, save a question, give a file or go to a board here." }), false));
             }
         } else if cr::private(&parts) && !(cr::also_from_reply(req.method().as_str(), &parts) && own()) {
-            let is_user = self.chatpage_user(h, peer, via, mutation).await;
+            let is_user = looks || self.chatpage_user(h, peer, via, mutation).await;
             if !is_user {
                 return Ok(self.json(403, &json!({ "error": guard::refusal("The Chat page") }), false));
             }
@@ -1837,7 +1842,7 @@ impl BoardMode {
         }
         // The settings are for whoever reads the boards; what was said last in each chat only for the user, also in the
         // answer to a change.
-        let words = parts.len() > 1 || self.chatpage_user(h, peer, via, mutation).await;
+        let words = looks || parts.len() > 1 || self.chatpage_user(h, peer, via, mutation).await;
         let method = req.method().as_str().to_string();
         let query = req.uri().query().unwrap_or("").to_string();
         let body = if mutation {
@@ -1849,7 +1854,7 @@ impl BoardMode {
         } else {
             Bytes::new()
         };
-        let (status, mut v) = cr::answer(&self.chatpage, &method, &parts, &query, &body, asker).await;
+        let (status, mut v) = cr::answer(&self.chatpage, &method, &parts, &query, &body, asker, looks).await;
         if !words {
             ckanban_board::chatpage::ChatPage::hide_words(&mut v);
         }
@@ -2393,6 +2398,12 @@ impl BoardMode {
             if let Err(why) = crate::remote_agents::board_gate(via == Listener::Local, req.method().as_str(), req.uri().path(), req.headers()) {
                 return self.error(StatusCode::FORBIDDEN, why);
             }
+        }
+        // 2a''. A page in a board browser only looks: no change and no WebSocket, on any route.
+        if (!matches!(*req.method(), Method::GET | Method::HEAD) || wants_upgrade(req.headers()))
+            && let Some(why) = guard::press_refused(via, req.headers(), peer.port(), &self.browsers.board_browsers.live_pids()).await
+        {
+            return self.error(StatusCode::FORBIDDEN, why);
         }
         // 2b. Which run or chat this is, proven once for every route below (`crate::identify`).
         let mut req = req;

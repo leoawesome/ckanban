@@ -43,6 +43,8 @@ pub struct Conn {
     outside: OnceCell<bool>,
     forwarder: OnceCell<bool>,
     connector: OnceCell<bool>,
+    /// Set once the caller was found to be a board browser; a "no" isn't kept (a Chrome may just be starting).
+    board_browser: OnceCell<()>,
     warming: AtomicBool,
 }
 
@@ -508,6 +510,93 @@ async fn user_browser_check(peer_port: u16, own_pid: u32, limit: Duration) -> Lo
     ))
 }
 
+/// Whether the caller is a page in one of the board's own browsers: a browser's program in or below one of `browsers`
+/// (`BoardBrowsers::pids`), on every process that holds the connection. None: it can't be told (nobody found, or a tool
+/// too slow twice). Who reads something for it takes None as no; who refuses a change takes it as yes.
+pub async fn of_board_browser(peer_port: u16, own_pid: u32, browsers: &[u32]) -> Option<bool> {
+    let c = conn();
+    if c.as_ref().is_some_and(|c| c.board_browser.initialized()) {
+        return Some(true);
+    }
+    if browsers.is_empty() {
+        return Some(false);
+    }
+    if peer_port == 0 {
+        return None;
+    }
+    let found = slow_retry("board browser check", |limit| async move {
+        let pids: Vec<u32> = caller_pids(peer_port, limit).await?.into_iter().filter(|p| *p != own_pid).collect();
+        if pids.is_empty() {
+            return Some(None);
+        }
+        let parents = tree(limit).await?.parents;
+        if !pids.iter().all(|p| below_one(*p, browsers, &parents)) {
+            return Some(Some(false));
+        }
+        let (commands, _) = programs(&pids, &parents, limit).await?;
+        Some(Some(pids.iter().all(|p| is_browser(commands.get(p).map_or("", String::as_str)))))
+    })
+    .await
+    .flatten();
+    if let (Some(true), Some(c)) = (found, c) {
+        let _ = c.board_browser.set(());
+    }
+    found
+}
+
+/// `pid` is one of `browsers` or below one.
+fn below_one(pid: u32, browsers: &[u32], parents: &HashMap<u32, u32>) -> bool {
+    browsers.iter().any(|b| descends_from(pid, *b, parents))
+}
+
+/// Whether a teammate looks at the page in a board browser: for the reads that show the user's chats, and nothing else
+/// (`contracts/api.md`, "Looking from a board browser"). Only on this Mac's own port, and only for a page that names
+/// nobody: a run, a huddle helper, a quick chat, an ask_ticket answer and a remote agent keep their own rights.
+pub async fn looks_on(via: ckanban_board::gate::request::Listener, headers: &HeaderMap, peer_port: u16, browsers: &[u32]) -> bool {
+    via == ckanban_board::gate::request::Listener::Local
+        && !NAMES.iter().any(|n| headers.contains_key(*n))
+        && of_board_browser(peer_port, std::process::id(), browsers).await == Some(true)
+}
+
+/// The headers that say who is calling.
+const NAMES: [&str; 6] = [
+    RUN_HEADER,
+    HUDDLE_HEADER,
+    crate::board_mode::QUICK_CHAT_HEADER,
+    ckanban_board::runloop::ask::ASK_HEADER,
+    ckanban_board::tickets::routes::AGENT_HEADER,
+    crate::identify::PASS_HEADER,
+];
+
+/// The refusals of `press_refused`.
+const LOOK_ONLY: &str = "A page in a board browser can only look at the board, not change anything there. Use the ckanban tools, or ask the user to do it in the board.";
+const TOO_BUSY: &str = "This computer is too busy to tell which browser this came from, so nothing was changed. Try again in a moment.";
+const USE_LOCALHOST: &str = "Nothing was changed: on this computer, open the board at its localhost address to change something while a board browser runs.";
+
+/// Why a change (or a WebSocket) is refused because a page in a board browser may have sent it: text on a page an AI reads
+/// could make it press something there, and it would count as the user's. Only a request with a browser's headers is
+/// looked up (a page can't leave them out), and the user's own browser first: its answer is kept for the connection.
+/// `browsers`: `BoardBrowsers::live_pids`. On the phone's port the caller is always Tailscale: while a board browser
+/// runs, a page opened on this Mac under its tailnet name is refused, whichever browser it is in.
+pub async fn press_refused(via: ckanban_board::gate::request::Listener, headers: &HeaderMap, peer_port: u16, browsers: &[u32]) -> Option<&'static str> {
+    use ckanban_board::gate::request::Listener;
+    if !looks_like_browser(headers) {
+        return None;
+    }
+    if via == Listener::Remote {
+        return (!browsers.is_empty() && from_this_mac(headers)).then_some(USE_LOCALHOST);
+    }
+    let known = conn().is_some_and(|c| c.board_browser.initialized());
+    if via != Listener::Local || (browsers.is_empty() && !known) || (!known && from_user_browser(peer_port, std::process::id()).await) {
+        return None;
+    }
+    match of_board_browser(peer_port, std::process::id(), browsers).await {
+        Some(true) => Some(LOOK_ONLY),
+        Some(false) => None,
+        None => Some(TOO_BUSY),
+    }
+}
+
 /// `outsideBoard`: whether every process on the caller's end of `peer_port` is a program this server didn't start (the
 /// user's own Claude or terminal, a browser): not a board run, its shell, a job's command or the satellite, nor a
 /// program left in a live run's or job's process group or session (`of_board`). Nothing found counts as the board's.
@@ -938,6 +1027,32 @@ tcp4       0      0  127.0.0.1.7778         *.*                    LISTEN       
         two.append("x-ckanban-run", HeaderValue::from_static(""));
         two.append("x-ckanban-run", HeaderValue::from_static("abc"));
         assert!(!headers_allow(&two));
+    }
+
+    #[test]
+    fn only_what_is_in_or_below_a_board_browser_is_one() {
+        // 1 launchd, 10 the daemon, 20 a board browser with its network process 21, 30 a run's own headless Chrome.
+        let parents = HashMap::from([(10, 1), (20, 10), (21, 20), (30, 10), (40, 1)]);
+        assert!(below_one(20, &[20], &parents) && below_one(21, &[20], &parents));
+        for other in [10, 30, 40] {
+            assert!(!below_one(other, &[20], &parents), "{other}");
+        }
+    }
+
+    #[tokio::test]
+    async fn this_macs_tailnet_address_presses_nothing_while_a_board_browser_runs() {
+        use ckanban_board::gate::request::Listener::Remote;
+        let from = |ip: &'static str| h(&[("origin", "https://mac.example.ts.net"), (FORWARDED_FOR, ip)]);
+        assert_eq!(press_refused(Remote, &from("127.0.0.1"), 1, &[20]).await, Some(USE_LOCALHOST));
+        assert_eq!(press_refused(Remote, &from("127.0.0.1"), 1, &[]).await, None);
+        assert_eq!(press_refused(Remote, &from("100.64.0.2"), 1, &[20]).await, None, "the phone");
+    }
+
+    #[tokio::test]
+    async fn without_a_board_browser_nobody_is_one_and_an_unknown_caller_is_not_cleared() {
+        let me = std::process::id();
+        assert_eq!(of_board_browser(1, me, &[]).await, Some(false));
+        assert_eq!(of_board_browser(0, me, &[me]).await, None);
     }
 
     #[test]

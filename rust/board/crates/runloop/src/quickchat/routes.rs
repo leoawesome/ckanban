@@ -82,6 +82,12 @@ pub fn wanted(path: &str) -> bool {
     parts_of(path).is_some()
 }
 
+/// What a teammate that looks at the Chat page in a board browser may read of a teammate's own chat or a visit: the chat,
+/// its conversation, a step and the plain-words versions (`parts` from `parts_of`).
+pub fn to_look_at(method: &str, parts: &[String]) -> bool {
+    method == "GET" && matches!(parts.iter().skip(4).map(String::as_str).collect::<Vec<_>>()[..], [] | ["conversation" | "simplified"] | ["tool", _])
+}
+
 /// The methods whose body Bun reads on these routes (POST and PATCH).
 pub fn reads_body(method: &str) -> bool {
     method == "POST" || method == "PATCH"

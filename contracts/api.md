@@ -122,6 +122,21 @@ session of a live run or job (process lookup in `rust/src/guard.rs`, kept per co
 it](#from-the-user)); otherwise 403. The 403 text explains it is for the user only. A GET marked "user only
 (read)" needs no `Origin` (a browser sends none on a same-origin GET); the other checks are the same.
 
+<a id="looking-from-a-board-browser"></a>**Looking from a board browser.** A page in one of the board's own browsers on this Mac, which an AI drives, may look at the
+Chat page and press nothing. The caller is one when every process that holds the connection is a browser's program in or below
+a Chrome the board runs as a board browser now (`of_board_browser` in `rust/src/guard.rs`); another browser, also a headless one
+a run started, is not. The user's plain sign-in window isn't either.
+- It may read, beside what every caller on this Mac may: `GET /api/chat-page` with `last`, `/api/chat-page/questions`, `.../questions/:id/place`,
+  `/api/chat-page/chats/:bot`, its `/search` and `/talks/:board/:chat`, and of a teammate's own chat or a visit `GET /api/profiles/:slug/chats/:cid`,
+  `/conversation`, `/simplified` and `/tool/:id`. Such a read writes nothing: unread and open questions stay as they are. Only on the local
+  listener, and only when it names nobody (`x-ckanban-run`, `-huddle-agent`, `-quick-chat`, `-ask`, `-agent`, `-team-pass`). Every other "user only (read)" stays 403.
+- Every change (any method but GET and HEAD) and every WebSocket from it is 403 on every route, also where any program on this Mac may
+  change something: `A page in a board browser can only look at the board, not change anything there. ...`. This holds until its Chrome
+  has ended, also while it starts or doesn't answer the board. When the caller can't be told while a board browser runs, a request with a
+  browser's headers is refused too (`This computer is too busy to tell ...`).
+- On the phone listener the caller can't be seen (it is Tailscale): while a board browser runs, a change or WebSocket that comes from this
+  Mac itself under its tailnet name is 403 (`... open the board at its localhost address ...`). The phone isn't touched by this.
+
 **The server (since the Rust port's P4).** `ckanban-rs dev` (launchd's `ckanban` daemon) is the whole server: it owns
 the board (taking `board.lock`; if another daemon holds it, it exits 1 naming the reason), answers every route here
 itself and serves the built web page (`web/dist`) for any other path, `index.html` for paths that aren't files. A
@@ -158,7 +173,7 @@ checklist, follow-up, files, questions) when the user's own terminal names it.
 
 What stays the user's alone: phone and Cloudflare access, remote agents' keys, passes, connections, sign-ins and tool
 servers, key and connect boxes, notification, alert and push settings, an alert rule's Add, board browsers' own settings
-and live picture, reading Chrome profiles, private home chats, saving a new automation (also its check now, copy, connections and saved keys, and the script of one
+and live picture, reading Chrome profiles, private home chats (a page in a board browser may [look at them](#looking-from-a-board-browser)), saving a new automation (also its check now, copy, connections and saved keys, and the script of one
 that has any), and marking things seen.
 
 **Written down.** A change of another ticket gets an `ai` comment there naming who made it ("by @maya, visiting t_1"). A
@@ -242,7 +257,8 @@ release binaries (else this binary's own team; an unreadable one fails the updat
 
 `GET /api/profiles/:slug/shell?ticket=<id>&cols=<n>&rows=<n>` upgrades to a WebSocket for an interactive shell in the
 board folder, or in that ticket's copy of the folder. `cols` default 80, `rows` default 24, both clamped to 1..1000.
-The upgrade needs an `Origin` equal to the board's own origin (local) or the tailnet URL (remote).
+The upgrade needs an `Origin` equal to the board's own origin (local) or the tailnet URL (remote). From a page in a
+board browser it is 403, as is every change ([Looking from a board browser](#looking-from-a-board-browser)).
 - Errors before the upgrade, in this order: `501` when the Bun runtime has no PTY support; `403` bad Origin; `400`
   invalid ticket id (`^[A-Za-z0-9_-]{1,80}$`); `404` unknown ticket; `400` not a WebSocket upgrade.
 - The shell starts in the ticket's copy of the folder, or the board folder when the ticket has none or no ticket is
@@ -1554,7 +1570,8 @@ Ticket drafting and conversion return 409 while recovery is pending or the curre
 belongs to a different teammate or agent. Get a reply from the selected teammate first.
 
 Prefix `/api/profiles/:slug/chats`. "User only" here is the `userOnly` check, which a
-live run or chat passes too, but not for key and connect boxes and private home chats. A route with `:cid` answers
+live run or chat passes too, but not for key and connect boxes and private home chats (a page in a board browser may
+[look at those](#looking-from-a-board-browser)). A route with `:cid` answers
 `404 chat not found` first for an unknown chat. `QuickChatView` is in quickchat.ts. A huddle helper
 (`x-ckanban-huddle-agent`) needs its live pass like a run; the refusal of others reads `Quick chats is for the user only, from the board in
 a browser: ...`.
@@ -2462,7 +2479,7 @@ board, the chats' home, so its live events are `chat.updated`, `chat.draft` and 
 The settings and the ticket list are read by whoever may read the boards; the settings are changed by the user or a live run or chat
 with its pass. A chat (`/chats/...`) is the user's alone, to read and to write, like a private home chat (403 for a run, a huddle, a
 chat or a script); for anyone but the user `last` in the settings (what was said last) is null. `.../answer`, `.../send-file` and `POST .../trips` are the teammate's own calls, from its reply in that same chat; there it may also call `GET .../search`,
-`GET .../message`, `POST .../rules` and `GET` and `POST .../questions`. `POST /api/chat-page/ask` is any teammate's own call, from a reply in a chat of the page or in a trip or exchange that began in one; the live pass alone says which.
+`GET .../message`, `POST .../rules` and `GET` and `POST .../questions`. `POST /api/chat-page/ask` is any teammate's own call, from a reply in a chat of the page or in a trip or exchange that began in one; the live pass alone says which. A page in a board browser may look at the chats and the open questions, and change nothing ([Looking from a board browser](#looking-from-a-board-browser)).
 
 | Method | Path | Request | Success | Errors |
 |---|---|---|---|---|

@@ -15,13 +15,14 @@ export const all = "/api/chat-page/questions";
 interface ToolAnswer { text: string; isError?: boolean }
 
 /** One board and a stand-in AI whose replies wait while `hold` is on. */
-export async function startChatRoom(seed?: (home: string) => void) {
+export async function startChatRoom(seed?: (home: string) => void, stubs?: Record<string, string>) {
   const dir = mkdtempSync(join(tmpdir(), "ck-contract-questions-"));
   const gate = join(dir, "gate"), calls = join(dir, "calls.json");
   writeFileSync(gate, "");
   writeFileSync(calls, JSON.stringify([{ method: "GET", path: "/api/profiles", waitFile: gate }]));
   const d: Daemon = await startRoomDaemon({
     fakeMode: "call",
+    stubs,
     env: { CKANBAN_TICK_MS: "200", FAKE_ENV_KEYS: "CKANBAN_TEAM_TOKEN,CKANBAN_QUICK_CHAT", FAKE_CALLS_FILE: calls, FAKE_CALL_OUT: join(dir, "out.jsonl") },
     before(dirs) {
       mkdirSync(join(dirs.home, "profiles/one"), { recursive: true });

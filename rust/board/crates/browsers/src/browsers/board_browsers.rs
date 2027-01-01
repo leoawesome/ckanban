@@ -679,6 +679,9 @@ struct State {
     pending: HashMap<String, PendingWindow>,
     errors: HashMap<String, String>,
     busy: HashMap<String, &'static str>,
+    /// Every Chrome the board drove, until it has ended: also one just started, and one that stopped answering its port
+    /// and left `running`.
+    chromes: HashSet<u32>,
     retry: HashMap<String, (f64, u32)>,
     checked_at: HashMap<String, String>,
     out_ticks: HashMap<String, u32>,
@@ -714,6 +717,7 @@ impl State {
         self.running.iter().find(|(k, _)| k == id).map(|(_, r)| r)
     }
     fn set_rt(&mut self, id: &str, rt: Runtime) {
+        self.chromes.extend(rt.pid);
         match self.running.iter_mut().find(|(k, _)| k == id) {
             Some(e) => e.1 = rt,
             None => self.running.push((id.to_string(), rt)),
@@ -930,6 +934,18 @@ impl BoardBrowsers {
 
     pub fn get(&self, id: &str) -> Option<BoardBrowser> {
         self.state.lock().get(id).cloned()
+    }
+
+    /// The Chromes the board drives now. Not the user's plain windows: no AI works there.
+    pub fn pids(&self) -> Vec<u32> {
+        self.state.lock().running.iter().filter_map(|(_, r)| r.pid).filter(|p| *p > 1).collect()
+    }
+
+    /// Every Chrome the board drove that hasn't ended, also one just started or one it lost touch with.
+    pub fn live_pids(&self) -> Vec<u32> {
+        let mut s = self.state.lock();
+        s.chromes.retain(|p| *p > 1 && (self.d.alive)(*p));
+        s.chromes.iter().copied().collect()
     }
 
     pub fn ids(&self) -> Vec<String> {
@@ -1403,6 +1419,7 @@ impl BoardBrowsers {
         let major = (self.d.chrome_major)().await;
         let argv = chrome_args(bin, &dir.to_string_lossy(), mode, major.as_deref(), url.as_deref());
         let pid = (self.d.spawn)(&argv).map_err(|e| err(502, format!("Chrome couldn't start: {e}")))?;
+        self.state.lock().chromes.insert(pid);
         // Timeouts go by the real clock (now() is the board's, for idle times).
         let deadline = Instant::now() + Duration::from_millis(self.d.start_timeout_ms);
         let mut found = None;
@@ -3010,6 +3027,7 @@ fn load(file: &Path) -> State {
                     },
                 },
             ));
+            s.chromes.extend(s.running.last().and_then(|(_, r)| r.pid));
         }
     }
     s

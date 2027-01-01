@@ -35,8 +35,15 @@ pub fn also_from_reply(method: &str, parts: &[String]) -> bool {
     parts.get(1).is_some_and(|p| p == "chats") && parts.len() == 4 && matches!((method, parts[3].as_str()), ("GET", "search" | "message") | ("POST", "rules"))
 }
 
-/// The status and answer. `asker`: for `asks`, the chat the call comes from. Everything here reads or writes files, so it runs on the blocking pool.
-pub async fn answer(d: &Arc<ChatPage>, method: &str, parts: &[String], query: &str, body: &[u8], asker: Option<(String, String)>) -> (u16, Value) {
+/// What a teammate that looks at the page in a board browser may read too: the list, a chat, its search, what two
+/// teammates wrote to each other, and the open questions. Every other read of the page stays the user's.
+pub fn to_look_at(method: &str, parts: &[String]) -> bool {
+    let p: Vec<&str> = parts.iter().map(String::as_str).collect();
+    method == "GET" && matches!(p[..], ["chat-page"] | ["chat-page", "questions"] | ["chat-page", "questions", _, "place"] | ["chat-page", "chats", _] | ["chat-page", "chats", _, "search"] | ["chat-page", "chats", _, "talks", _, _])
+}
+
+/// The status and answer. `looks`: a teammate only looks, so the read writes nothing. `asker`: for `asks`, the chat the call comes from. Everything here reads or writes files, so it runs on the blocking pool.
+pub async fn answer(d: &Arc<ChatPage>, method: &str, parts: &[String], query: &str, body: &[u8], asker: Option<(String, String)>, looks: bool) -> (u16, Value) {
     let (d, method, parts, query, body) = (d.clone(), method.to_string(), parts.to_vec(), query.to_string(), body.to_vec());
     let r = tokio::task::spawn_blocking(move || {
         let parts: Vec<&str> = parts.iter().map(String::as_str).collect();
@@ -57,8 +64,8 @@ pub async fn answer(d: &Arc<ChatPage>, method: &str, parts: &[String], query: &s
                     return Err((409, "The Chat page is off".to_string()));
                 }
                 match (m, rest) {
-                    ("GET", []) => d.questions().map(|v| (200, v)),
-                    ("GET", [id, "place"]) => d.place_of_question(id).map(|v| (200, v)),
+                    ("GET", []) => d.questions_to(looks).map(|v| (200, v)),
+                    ("GET", [id, "place"]) => d.place_of_question(id, looks).map(|v| (200, v)),
                     ("POST", [id, "answer"]) => d.answer_question(id, &sent()?).map(|v| (200, v)),
                     ("POST", [id, what @ ("dismiss" | "reopen" | "snooze" | "unsnooze")]) => d.press_question(id, what, &sent()?).map(|v| (200, v)),
                     _ => Err((404, "not found".to_string())),
@@ -70,7 +77,7 @@ pub async fn answer(d: &Arc<ChatPage>, method: &str, parts: &[String], query: &s
                 }
                 let at = d.place(bot)?;
                 match (m, rest) {
-                    ("GET", []) => d.read(&at, param(&query, "before").as_deref(), param(&query, "limit").and_then(|l| l.parse().ok())).map(|v| (200, v)),
+                    ("GET", []) => d.read(&at, param(&query, "before").as_deref(), param(&query, "limit").and_then(|l| l.parse().ok()), looks).map(|v| (200, v)),
                     ("PUT", []) => d.list_chat(&at, true).map(|v| (200, v)),
                     ("DELETE", []) => d.list_chat(&at, false).map(|v| (200, v)),
                     ("POST", ["messages"]) => d.send(&at, &sent()?).map(|v| (202, v)),

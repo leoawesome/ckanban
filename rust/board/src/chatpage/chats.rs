@@ -442,7 +442,8 @@ impl ChatPage {
     }
 
     /// `GET /api/chat-page/chats/:bot?before=&limit=` (blocking): the newest entries before `before`, oldest first.
-    pub fn read(&self, at: &Place, before: Option<&str>, limit: Option<usize>) -> Result<Value, Fail> {
+    /// `looks`: not the user, so an open form isn't put back among the questions here.
+    pub fn read(&self, at: &Place, before: Option<&str>, limit: Option<usize>, looks: bool) -> Result<Value, Fail> {
         let chat = self.d.chats.page_view(&at.home, &at.bot);
         // A wake answers no question: one that was cut off before it keeps its row and its Retry.
         let running = chat.as_ref().is_some_and(|c| c["running"] == true) && self.d.chats.page_waking(&at.home, &at.bot).is_none();
@@ -463,10 +464,10 @@ impl ChatPage {
             }
         }
         self.mark_asked(&mut entries);
-        if before.is_none_or(str::is_empty) {
+        if !looks && before.is_none_or(str::is_empty) {
             self.forms_waiting(at);
         }
-        self.mark_forms(at, &mut entries);
+        self.mark_forms(at, &mut entries, looks);
         let tickets = self.named_in(&entries);
         let line = self.d.chats.page_starts(&at.home, &at.bot).pop().map(|s| json!({ "id": s["id"], "at": time::iso(s["ms"].as_f64().unwrap_or(0.0)), "undo": s["undo"] }));
         Ok(json!({ "bot": at.bot, "home": at.home, "chat": chat, "entries": entries, "older": found.older, "tickets": tickets, "trips": self.trips(at), "line": line, "sends": self.d.chats.page_sends(&at.home, &at.bot) }))
