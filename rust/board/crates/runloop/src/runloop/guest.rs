@@ -891,6 +891,9 @@ impl RunLoop {
     }
 
     fn guest_cant(&self, ais: &[AiInfo], ai: &'static str, now: f64) -> Option<String> {
+        if crate::provider::in_use::removed(ai) {
+            return Some(crate::provider::in_use::gone_words(ai).trim_end_matches('.').to_string());
+        }
         if self.providers.get(ai).is_none() {
             return Some(format!("{} isn't available on this board", provider_name(ai)));
         }
@@ -1668,7 +1671,7 @@ impl RunLoop {
         let seat = self.seat_key(slug, &t);
         let ai_list: Vec<Value> = crate::provider::PROVIDER_IDS
             .iter()
-            .filter(|ai| **ai != seat && !who.as_ref().is_some_and(|w| w.personal))
+            .filter(|ai| !crate::provider::in_use::removed(ai) && **ai != seat && !who.as_ref().is_some_and(|w| w.personal))
             .map(|ai| {
                 let mate = who.as_ref().and_then(|w| w.of_ai(ai));
                 let saved = match mate {

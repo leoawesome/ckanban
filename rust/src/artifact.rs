@@ -705,6 +705,10 @@ impl Drop for Session {
 /// (`CLAUDE_CODE_ARTIFACT=1`); when that Claude Code doesn't offer them, the hidden interactive session as before.
 /// Blocks for up to `o.timeout` (plus a few seconds to stop Claude).
 pub fn run_job(job: &Job, o: &Options) -> Outcome {
+    // It starts Claude itself, also from a command or the tool server, so it asks the saved list.
+    if let Some(why) = ckanban_board::provider::in_use::refusal_in(&crate::settings::data_root(), "claude") {
+        return Outcome::Failed(why);
+    }
     // At the plan's limit Claude Code would go on with extra credit: not when that is off (`Pool::held_until`).
     if let Some((pool, id)) = no_credit(o) {
         let model = o.model.clone().filter(|m| !m.is_empty()).unwrap_or_else(|| "haiku".into());

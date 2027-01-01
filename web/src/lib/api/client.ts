@@ -26,7 +26,7 @@ import type { DiskAccess } from "./types/diskAccess";
 import type { ChatPageState, ChatRules, Exchange, PageChatSearch, PageChatView, PageQuestion, PageTicket } from "./types/chatpage";
 import type { DreamChange, DreamDay, DreamingState, Suggestions } from "./types/dreaming";
 import type { DiskSpace, FreeUp, RestartState, UpdateInstall, VersionInfo } from "./types/disk";
-import type { ProviderInfo } from "./types/providers";
+import type { AiRemoval, AiRemoved, AiRestored, ProviderInfo } from "./types/providers";
 import type { AiTool } from "./types/aiTools";
 import type { GuestOptions, GuestsView, PickedMention } from "./types/guests";
 import type { ClaudeDefaults, ProviderId } from "../models";
@@ -353,6 +353,13 @@ export const api = {
       { scope: checkedScope(m), expectedVersion: review.version ?? null, expectedDefault: review.default, expectedSharedVersion: review.sharedVersion, takers, ...(def ? { default: def } : {}) }),
   undoDeleteTeammate: (slug: string, id: string) =>
     req<Teammates & { restored: { name: string; desksKept: { title: string; who: string }[] } }>("POST", `/api/profiles/${encodeURIComponent(slug)}/teammates/undo-delete`, { id }),
+  /** What removing an AI from "Your AIs" changes, for all boards. */
+  aiRemoval: (slug: string, ai: ProviderId) => req<AiRemoval>("GET", `/api/profiles/${encodeURIComponent(slug)}/ais/${ai}/removal`),
+  /** Removes it; 409 carries a fresh `removal`. */
+  removeAi: (slug: string, ai: ProviderId, body: { version: string; teammates: Record<string, "delete" | "move">; takers: Record<string, string>; default?: string }) =>
+    req<{ removed: AiRemoved }>("POST", `/api/profiles/${encodeURIComponent(slug)}/ais/${ai}/remove`, body),
+  undoRemoveAi: (slug: string, id: string) => req<{ restored: AiRestored }>("POST", `/api/profiles/${encodeURIComponent(slug)}/ais/undo-remove`, { id }),
+  addAi: (slug: string, ai: ProviderId) => req<{ added: { ai: ProviderId; name: string; hasTeammate: boolean } }>("POST", `/api/profiles/${encodeURIComponent(slug)}/ais/${ai}/add`, {}),
   /** The shared memory: the rules, the facts, and the titles of Claude's own memory of the project. */
   memory: (slug: string) => req<MemoryView>("GET", `/api/profiles/${encodeURIComponent(slug)}/memory`),
   /** One file of Claude's own memory, with its text. */

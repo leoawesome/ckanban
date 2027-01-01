@@ -21,6 +21,9 @@ mod upgrade;
 mod assignment;
 #[path = "gone.rs"]
 mod gone;
+#[path = "on_ai.rs"]
+mod on_ai;
+pub use on_ai::OnAi;
 
 fn bad(s: impl Into<String>) -> io::Error {
     io::Error::other(s.into())

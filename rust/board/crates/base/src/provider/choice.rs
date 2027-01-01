@@ -12,7 +12,7 @@
 use serde_json::{Map, Value, json};
 
 use super::catalog::{CODEX_EFFORTS, EFFORTS, ID_EFFORTS};
-use super::{CLAUDE, CODEX, GEMINI, GROK, HUDDLE_AI, ModelChoice, PROVIDER_IDS, provider_help, provider_name};
+use super::{CLAUDE, CODEX, GEMINI, GROK, HUDDLE_AI, in_use, ModelChoice, PROVIDER_IDS, provider_help, provider_name};
 
 /// Every effort name any AI uses, lowest first: the scale "closest effort" measures on.
 const EFFORT_SCALE: [&str; 8] = ["none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"];
@@ -33,9 +33,9 @@ pub struct AiInfo {
 }
 
 impl AiInfo {
-    /// Can run: installed, signed in and not at its usage limit.
+    /// Can run: in use, installed, signed in and not at its usage limit.
     pub fn can_run(&self) -> bool {
-        self.ready && !self.at_limit
+        self.ready && !self.at_limit && !in_use::removed(self.id)
     }
 
     /// The AI's default model: the one it marks as its default (None: the AI picks, as with Claude when Claude Code
@@ -151,7 +151,7 @@ pub fn can_run(ais: &[AiInfo], id: &str) -> bool {
 
 /// The gallery's default AI on a board: Claude when Claude can run, else the first AI that can, else Claude.
 pub fn gallery_ai(ais: &[AiInfo]) -> &'static str {
-    first_can_run(ais).unwrap_or(CLAUDE)
+    first_can_run(ais).unwrap_or_else(in_use::base)
 }
 
 /// Why the gallery picked `ai`, in one plain line: "because Claude is signed in", "because this board only has Codex",
@@ -179,7 +179,7 @@ pub fn gallery_reason(ais: &[AiInfo], ai: &str) -> String {
 /// The AI a board's huddle helpers use: its `huddleProvider` setting when it names an AI, else the first AI that can
 /// run (Claude when none can). The setting is kept even when that AI can't run now: the huddle says so then.
 pub fn huddle_ai(profile: Option<&Map<String, Value>>, ais: &[AiInfo]) -> &'static str {
-    let set = profile.and_then(|p| p.get(HUDDLE_AI)).and_then(Value::as_str).and_then(ai_id);
+    let set = profile.and_then(|p| p.get(HUDDLE_AI)).and_then(Value::as_str).and_then(ai_id).filter(|ai| !in_use::removed(ai));
     set.unwrap_or_else(|| gallery_ai(ais))
 }
 
@@ -255,6 +255,9 @@ pub fn default_choice(ai: Option<&AiInfo>) -> (Option<String>, Option<String>) {
 pub fn check_choice(info: Option<&AiInfo>, ai: &str, model: Option<&str>, effort: Option<&str>) -> Result<(), String> {
     if ai_id(ai).is_none() {
         return Err(format!("\"{ai}\" is not an AI. Use {}.", provider_help()));
+    }
+    if let Some(why) = in_use::refusal(ai) {
+        return Err(why);
     }
     let name = provider_name(ai);
     let models = info.map(|i| i.models.as_slice()).unwrap_or(&[]);

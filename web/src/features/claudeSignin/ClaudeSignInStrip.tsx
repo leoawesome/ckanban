@@ -4,7 +4,7 @@ import type { ClaudeSignInState } from "../../lib/api/types/claudeSignin";
 import { ClaudeMissingSheet } from "./ClaudeMissingSheet";
 import { ClaudeSignInSheet } from "./ClaudeSignInSheet";
 import { stripOf } from "./signinText";
-import { otherAiReady, useProviders } from "../../hooks/useProviders";
+import { aiRemoved, otherAiReady, useProviders } from "../../hooks/useProviders";
 
 /**
  * Under the header on every screen when Claude Code's sign-in on the Mac needs the user: yellow a few days before it
@@ -32,7 +32,7 @@ export function ClaudeSignInStrip({ used = true }: {
     };
   }, []);
 
-  const strip = used || (providers && !otherAiReady(providers)) ? stripOf(state?.status) : null;
+  const strip = aiRemoved(providers, "claude") ? null : used || (providers && !otherAiReady(providers)) ? stripOf(state?.status) : null;
   return (
     <>
       {strip && (

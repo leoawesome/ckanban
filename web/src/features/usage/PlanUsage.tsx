@@ -4,7 +4,7 @@ import { fullTime, timeAgo } from "../../lib/time";
 import { machine } from "../../lib/host";
 import { useNow } from "../../hooks/useNow";
 import type { UsageState } from "../../hooks/useUsage";
-import { reloadProviders, useProviders } from "../../hooks/useProviders";
+import { aiRemoved, reloadProviders, useProviders } from "../../hooks/useProviders";
 import { cellReset, claudeRows, foldMeters, meterPercent, meterSays, meterText, meterTip, noteText, otherRows, rowChips, runsLine, settleRows, usageAlert, type PlanCell, type PlanRow } from "./planRows";
 import { staleNote, usageError, usageTone } from "./usage";
 
@@ -24,7 +24,7 @@ export function usePlanRows(state: UsageState): { rows: PlanRow[] } {
   const providers = useProviders();
   // Every 30s, so a window whose reset time passes flips to "Reset, updating" without a reload.
   const now = useNow();
-  return { rows: settleRows([...claudeRows(state.usage, state.plan), ...otherRows(providers, now)], now) };
+  return { rows: settleRows([...(aiRemoved(providers, "claude") ? [] : claudeRows(state.usage, state.plan)), ...otherRows(providers, now)], now) };
 }
 
 /** "Claude is full" for the phone Menu tab's dot and name; null while no plan is full. */

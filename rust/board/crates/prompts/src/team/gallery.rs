@@ -9,6 +9,7 @@ use serde_json::{Map, Value, json};
 use super::jsv::Obj;
 use super::presets::{self, MAIN_PRESET, first_sentence, preset_name};
 use crate::provider::choice::{self, AiInfo};
+use crate::provider::in_use;
 
 /// The longest teammate name (`presets::preset_name` cuts there).
 const MAX_NAME: usize = 24;
@@ -104,7 +105,7 @@ pub fn list(teammates: &[Obj], ais: &[AiInfo], profile: Option<&Map<String, Valu
         .collect();
     json!({
         "default": { "provider": ai, "model": model, "effort": effort, "reason": reason, "standIn": stand_in, "standInText": stand_in_text },
-        "ais": ais.iter().map(AiInfo::to_json).collect::<Vec<_>>(),
+        "ais": ais.iter().filter(|a| !in_use::removed(a.id)).map(AiInfo::to_json).collect::<Vec<_>>(),
         "entries": entries,
     })
 }

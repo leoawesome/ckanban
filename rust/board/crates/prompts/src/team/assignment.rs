@@ -119,7 +119,7 @@ impl Store {
 }
 
 impl Team {
-    fn registry(&self) -> Store {
+    pub(super) fn registry(&self) -> Store {
         Store::new(&self.dir.root)
     }
     pub fn personal_enabled(&self) -> bool {

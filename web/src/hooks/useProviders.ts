@@ -3,9 +3,9 @@
 // probes in the background); a failed ask leaves Claude alone, with every feature.
 import { shareSid } from "../lib/shareMode";
 import { useEffect, useState } from "react";
-import { api } from "../lib/api";
+import { api, subscribe } from "../lib/api";
 import type { ProviderCapabilities, ProviderInfo } from "../lib/api/types/providers";
-import { setClaudeModels, type ProviderId } from "../lib/models";
+import { PROVIDERS, setClaudeModels, type ProviderId } from "../lib/models";
 
 /** Every board feature on: Claude's, and the fallback while the list loads or when it can't be read. */
 export const ALL_CAPABILITIES: ProviderCapabilities = {
@@ -20,6 +20,7 @@ let asking: Promise<void> | null = null;
 /** Something changed while an ask was on its way: ask once more after it. */
 let again = false;
 const listeners = new Set<() => void>();
+let offEvent: (() => void) | null = null;
 
 function keep(list: ProviderInfo[]): void {
   kept = list;
@@ -84,7 +85,12 @@ export function useProviders(): ProviderInfo[] | null {
     const f = () => tick((n) => n + 1);
     listeners.add(f);
     load();
-    return () => void listeners.delete(f);
+    // One ear for all of them: an AI was removed or added, here or on another device.
+    offEvent ??= subscribe((e) => { if (e.type === "ais.updated") reloadProviders(); });
+    return () => {
+      listeners.delete(f);
+      if (!listeners.size) { offEvent?.(); offEvent = null; }
+    };
   }, []);
   return kept;
 }
@@ -96,8 +102,14 @@ export const noListYet = (list: ProviderInfo[] | null): "checking" | "failed" | 
 /** One AI's entry, or null when the server didn't list it (yet). */
 export const providerInfo = (list: ProviderInfo[] | null, id: ProviderId): ProviderInfo | null => list?.find((p) => p.id === id) ?? null;
 
+/** Whether the user removed this AI ("Your AIs"). False while the list isn't here. */
+export const aiRemoved = (list: ProviderInfo[] | null, id: ProviderId): boolean => !!providerInfo(list, id)?.removed;
+
+/** The AIs to offer: every one the user didn't remove. */
+export const offeredAis = (list: ProviderInfo[] | null): ProviderId[] => PROVIDERS.filter((id) => !aiRemoved(list, id));
+
 /** Can work on this Mac as far as the list says (`signedIn` null: the AI can't tell before a run). */
-const usable = (p: ProviderInfo): boolean => p.installed && p.signedIn !== false;
+const usable = (p: ProviderInfo): boolean => p.installed && p.signedIn !== false && !p.removed;
 
 /** Another AI than Claude can work here. */
 export const otherAiReady = (list: ProviderInfo[] | null): boolean => !!list?.some((p) => p.id !== "claude" && usable(p));
@@ -109,12 +121,14 @@ export function unpickedAi(list: ProviderInfo[] | null): ProviderId {
 }
 
 /** The AI a ticket runs on: the AI of its chat once there is one, else its own pick, else the board's default, else the
- *  one for a board that picked none (`unpickedAi`). */
+ *  one for a board that picked none (`unpickedAi`). A pick from before its AI was removed counts as none, as on the
+ *  server. */
 export function ticketProvider(
   t: { provider?: ProviderId | null; conversationProvider?: ProviderId | null } | null | undefined,
   board?: { provider?: ProviderId | null } | null,
 ): ProviderId {
-  return t?.conversationProvider || t?.provider || board?.provider || unpickedAi(kept);
+  const inUse = (id?: ProviderId | null) => (id && !aiRemoved(kept, id) ? id : null);
+  return t?.conversationProvider || inUse(t?.provider) || inUse(board?.provider) || unpickedAi(kept);
 }
 
 /** A ticket's AI and the board features it has. Claude: every feature, also before the list loads. */

@@ -260,7 +260,7 @@ impl Team {
         self.boards().into_iter().filter(|b| !self.who(b).is_waiting()).filter_map(|slug| Some(BoardRows { profile: self.profile_map(&slug)?, rows: self.level_presets(Some(&slug)), slug })).collect()
     }
 
-    pub(super) fn boards(&self) -> Vec<String> {
+    pub fn boards(&self) -> Vec<String> {
         self.dir.list_profiles().map(|ps| ps.iter().filter_map(|p| p.slug().map(str::to_string)).collect()).unwrap_or_default()
     }
 
@@ -268,6 +268,9 @@ impl Team {
     /// whose teammate was deleted): for all boards, and a version of its own where a board's settings differ.
     pub fn ensure_ai(&self, slug: &str, ai: &str) -> Result<Obj, Fail> {
         let Some(ai) = ai_id(ai) else { return Err(Fail::new(400, format!("\"{ai}\" is not an AI"))) };
+        if let Some(why) = crate::provider::in_use::refusal(ai) {
+            return Err(Fail::new(409, why));
+        }
         if let Some(r) = self.who(slug).of_ai(ai) {
             return Ok(r.clone());
         }

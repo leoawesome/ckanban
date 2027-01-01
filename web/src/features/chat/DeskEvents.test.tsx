@@ -42,6 +42,12 @@ test("rapid switches on the same AI use each event's names, with Undo on the lat
   expect(html).toContain(">Undo<");
 });
 
+test("a removed AI's ticket says who carries on, without an Undo of its own", () => {
+  const html = draw({ at: next, toTeammate: "ink", reason: "removed" }, ["codex", "ink"].map((who, i) => ({ who, kind: "desk", from: [at, next][i] })));
+  expect(html).toContain("Codex was removed. @ink carries on here");
+  expect(html).not.toContain(">Undo<");
+});
+
 test("old handoffs and default AI seats fall back independently", () => {
   expect(draw({})).toContain("Ticket handed over");
   expect(draw({})).toContain(">Earlier chat<");

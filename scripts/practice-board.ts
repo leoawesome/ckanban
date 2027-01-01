@@ -31,6 +31,7 @@ const SCENES: Record<string, { about: string; tickets: (b: Board) => void; after
   chat: { about: "the Chat page: a main teammate that handed out tickets on three boards, with their news, and one on Pip's own hidden board; a ticket Mira works on asks in her chat; tell Pip to ask Mira something", tickets: chatPage, after: mira },
   new: { about: "a new install: no board and no teammate yet, the Chat page is there", tickets: () => {} },
   usage: { about: "Plan usage: what used the 5-hour limit now and in earlier sessions, on three boards", tickets: usage },
+  ais: { about: "Your AIs (Team, Defaults): Codex has two teammates, a ticket at work, one that waits and a weekly job, on two boards", tickets: (b) => moreBoards(b.home), after: ais },
   huddle: { about: "an open meeting (huddle) on a ticket, with three teammates, messages and a finding", tickets: huddleHost, after: huddle },
 };
 
@@ -458,6 +459,21 @@ async function mira(d: Daemon): Promise<void> {
   await asUser(d.url, "POST", `/api/chat-page/chats/${PIP}/messages`, { text: "Make size labels for the cake boxes", typed: true });
 }
 
+/** Work for Codex to hand over when it is removed: Gemini has none. */
+async function ais(d: Daemon): Promise<void> {
+  const { fixtureBot } = await import("../test/contract/huddle-bots");
+  const { until } = await import("../test/contract/daemon");
+  const codex = fixtureBot(d, "codex"), reviewer = fixtureBot(d, "reviewer", { provider: "codex" }, "Reviewer");
+  fixtureBot(d, "gemini", null);
+  const open = (board: string, title: string, teammate: string, says: string) =>
+    send(d, "POST", `/api/profiles/${board}/tickets`, { title, body: says, teammate, mode: "auto", status: "ready" });
+  await open(SLUG, "Opening hours on the home page", codex, "Say it on every page. RESULT-DONE");
+  await open("flowers", "Price labels for the spring menu", codex, "All the new prices. SLEEP");
+  await open("flowers", "Names for the new vases", reviewer, "Short ones. RESULT-DONE");
+  await send(d, "POST", "/api/profiles/recipes/schedules", { name: "Weekly stock check", title: "Stock check", body: "What is running out?", cron: "0 9 * * 1", teammate: reviewer });
+  await until(async () => (await d.api("GET", `/api/profiles/${SLUG}/tickets?scope=list`)).data.tickets.some((t: any) => t.status === "review"), 30_000, "Codex's first answer");
+}
+
 function huddleHost(b: Board): void {
   b.ticket("page", "New order page: is it ready for customers?", "review", {
     body: "Check the new order page together before it goes live.", hoursAgo: 2,
@@ -490,7 +506,8 @@ async function huddle(d: Daemon): Promise<void> {
   await send(d, "POST", `${base}/${h.id}/findings`, { action: "add", text: "The Pay button is hidden behind the keyboard on phones" });
 }
 
-/** The Chat page's chats are the user's alone, so this scene's address answers as to the user (practice-user.ts). */
+/** The Chat page's chats, and who is on the team, are the user's alone, so these scenes' address answers as to the user
+ *  (practice-user.ts). */
 async function asUserSees(url: string): Promise<string> {
   const { chromeLink } = await import("../test/contract/user-browser");
   const p = Bun.spawn([chromeLink(), join(import.meta.dir, "practice-user.ts"), url, String(process.pid)], { stdout: "pipe", stderr: "inherit" });
@@ -528,7 +545,7 @@ try {
   if (stopping) await new Promise(() => {});
   writeFileSync(join(ROOT, "server.pid"), String(board.pid));
   await scene.after?.(board);
-  const page = name === "chat" || name === "new" ? await asUserSees(board.url) : board.url;
+  const page = ["chat", "new", "ais"].includes(name) ? await asUserSees(board.url) : board.url;
   if (!stopping) console.log(`Practice board: ${page}/\nScene: ${name}. Stop it with: kill ${process.pid}`);
   await board.exited();
   if (!stopping) {

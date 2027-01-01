@@ -1,4 +1,5 @@
 import type { ProviderId } from "../../models";
+import type { Handover, HandoverItem, HandoverPerson } from "./huddle";
 
 /** One model of an AI as its pickers show it. */
 export interface ProviderModel {
@@ -44,6 +45,8 @@ export interface ProviderInfo {
   /** "Claude", "Codex". */
   name: string;
   installed: boolean;
+  /** The user removed it in "Your AIs": no place offers it. */
+  removed?: boolean;
   /** null: the AI can't tell before a run (Claude). */
   signedIn: boolean | null;
   /** The kind of sign-in, never an email; null when unknown. */
@@ -56,3 +59,42 @@ export interface ProviderInfo {
   /** Plan usage as last kept (Claude: GET /api/usage's answer); null when unknown. */
   usage: unknown;
 }
+
+/** An open ticket that has the AI at its desk, with no teammate that runs on it. */
+export interface RemovalTicket { board: string; boardName: string | null; ticketId: string; title: string; running: boolean }
+
+/** A teammate on the AI: it leaves the team ("delete") or moves to the next AI. */
+export interface RemovalTeammate {
+  id: string;
+  handle: string;
+  label: string;
+  hidden: boolean;
+  preset: "delete" | "move";
+  jobs: HandoverItem[];
+  desks: HandoverItem[];
+  /** It starts at new desks: deleting it needs somebody else for that. */
+  default: Handover["default"];
+  /** Tickets it works on right now. */
+  working: number;
+}
+
+/** GET ais/:ai/removal: what removing the AI changes, and what there is to choose. */
+export interface AiRemoval {
+  ai: ProviderId;
+  name: string;
+  canRemove: boolean;
+  why: string | null;
+  version: string;
+  /** Who takes over from it. */
+  next: { ai: ProviderId; name: string } | null;
+  teammates: RemovalTeammate[];
+  people: HandoverPerson[];
+  tickets: RemovalTicket[];
+  /** Quick chats that can't change AI. */
+  stays: RemovalTicket[];
+  /** What stops working without it (Claude). */
+  claudeOnly: string[];
+}
+
+export interface AiRemoved { id: string; ai: ProviderId; name: string; at: string; instead: ProviderId; deleted: string[]; moved: string[]; tickets: number }
+export interface AiRestored { ai: ProviderId; name: string; desksKept: { board: string; ticketId: string; who: string; title: string }[]; stayDeleted: string[] }

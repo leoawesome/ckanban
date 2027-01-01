@@ -1,13 +1,16 @@
 //! One teammate's whole life on a board, put together from every part that knows a piece of it: its jobs (`jobs.rs`),
-//! where it is right now (`now.rs`), and deleting it with a hand-over (`handover.rs`, `delete.rs`). The rows themselves,
+//! where it is right now (`now.rs`), deleting it with a hand-over (`handover.rs`, `delete.rs`), and removing the AI it runs
+//! on (`ais.rs`). The rows themselves,
 //! the default and the memory are `team` (`ckanban-board-prompts`); this module sits above the run loop, schedules and
 //! meetings, because a teammate's desks and jobs are there.
 //!
 //! Routes under `/api/profiles/:slug` (contracts/api.md "One list of teammates"): `GET teammates`,
 //! `POST teammates/default`, `GET teammates/:name/now`, `GET teammates/:name/handover`, `POST teammates/:name/delete`,
-//! `POST teammates/undo-delete`, `PUT jobs`, and the older `DELETE huddle-presets/:name`, which follows the same rules.
+//! `POST teammates/undo-delete`, `PUT jobs`, `GET ais/:ai/removal`, `POST ais/:ai/remove`, `POST ais/undo-remove`,
+//! `POST ais/:ai/add`, and the older `DELETE huddle-presets/:name`, which follows the same rules.
 //! Anyone reads; the user and every run or chat that works now change (checked by the server, `rust/src/identify.rs`).
 
+pub mod ais;
 pub mod delete;
 pub mod handover;
 mod instructions;
@@ -37,7 +40,8 @@ pub struct Teammates {
     pub runs: Arc<RunLoop>,
     pub schedules: Arc<Schedules>,
     alerts: OnceLock<AlertsJob>,
-    /// One change of jobs, deletion or Undo at a time.
+    ai_removed: OnceLock<ais::AiRemoved>,
+    /// One change of jobs, deletion, removal of an AI or Undo at a time.
     busy: ReentrantMutex<()>,
 }
 
@@ -69,6 +73,11 @@ enum Ask<'a> {
     Manage,
     UndoDelete,
     Jobs,
+    /// What removing an AI changes, on all boards.
+    AiRemoval(&'a str),
+    RemoveAi(&'a str),
+    UndoRemoveAi,
+    AddAi(&'a str),
     /// `DELETE huddle-presets/:name`.
     OldDelete(&'a str),
 }
@@ -87,6 +96,10 @@ fn ask<'a>(method: &str, parts: &'a [String]) -> Option<Ask<'a>> {
         ("GET", ["teammates", n, "handover"]) => Ask::Handover(n),
         ("POST", ["teammates", n, "delete"]) => Ask::Delete(n),
         ("PUT", ["jobs"]) => Ask::Jobs,
+        ("GET", ["ais", ai, "removal"]) => Ask::AiRemoval(ai),
+        ("POST", ["ais", "undo-remove"]) => Ask::UndoRemoveAi,
+        ("POST", ["ais", ai, "remove"]) => Ask::RemoveAi(ai),
+        ("POST", ["ais", ai, "add"]) => Ask::AddAi(ai),
         ("DELETE", ["huddle-presets", n]) => Ask::OldDelete(n),
         _ => return None,
     })
@@ -106,7 +119,7 @@ fn body(call: &Call) -> Result<Value, Refused> {
 
 impl Teammates {
     pub fn new(core: Arc<Core>, team: Arc<Team>, runs: Arc<RunLoop>, schedules: Arc<Schedules>) -> Arc<Teammates> {
-        Arc::new(Teammates { team, core, runs, schedules, alerts: OnceLock::new(), busy: ReentrantMutex::new(()) })
+        Arc::new(Teammates { team, core, runs, schedules, alerts: OnceLock::new(), ai_removed: OnceLock::new(), busy: ReentrantMutex::new(()) })
     }
 
     pub fn on_alerts_job(&self, f: AlertsJob) {
@@ -168,6 +181,12 @@ impl Teammates {
                 self.put_jobs(slug, &body(call)?)?;
                 self.list(slug)
             }
+            Ask::AiRemoval(ai) => self.ai_removal(slug, ai),
+            Ask::RemoveAi(ai) => self.remove_ai(slug, ai, &body(call)?),
+            Ask::UndoRemoveAi => self.undo_remove_ai(&body(call)?, call.by_ai),
+            // An AI that is refused because the user removed this one can't add it back by itself.
+            Ask::AddAi(_) if call.by_ai => Err(refused(403, ais::ONLY_THE_USER)),
+            Ask::AddAi(ai) => self.add_ai(ai),
             Ask::OldDelete(n) => self.old_delete(slug, n, call.scope.as_deref()),
         }
     }
@@ -230,6 +249,10 @@ mod tests {
             ("POST", "profiles/b/teammates/x/delete"),
             ("POST", "profiles/b/teammates/undo-delete"),
             ("PUT", "profiles/b/jobs"),
+            ("GET", "profiles/b/ais/codex/removal"),
+            ("POST", "profiles/b/ais/codex/remove"),
+            ("POST", "profiles/b/ais/codex/add"),
+            ("POST", "profiles/b/ais/undo-remove"),
             ("DELETE", "profiles/b/huddle-presets/x"),
         ] {
             assert!(claims(m, &parts(p)), "{m} {p}");

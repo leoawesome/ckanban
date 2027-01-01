@@ -106,6 +106,7 @@ impl Catalog {
                         Value::Null => self.providers.get(&id).map(|p| p.usage()).unwrap_or(Value::Null),
                         v => v,
                     };
+                    e["removed"] = super::in_use::removed(&id).into();
                     e
                 })
                 .collect(),

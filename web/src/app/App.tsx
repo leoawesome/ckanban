@@ -289,7 +289,7 @@ export function App() {
   const [cmdCard, setCmdCard] = useState<string | null>(null);
   const [dismissed, setDismissed] = useState(readDismissed);
   // Model names all over the page come from the AIs' own lists: draw again when they arrive or change.
-  useProviders();
+  const providers = useProviders();
   const [shortcuts, setShortcuts] = useState(false);
   useHintReveal(); // its legend, <HintLegend />, sits at the top of the JSX below
   const [bugReport, setBugReport] = useState(false);
@@ -344,7 +344,7 @@ export function App() {
   const [askPick, setAskPick] = useState(() => {
     try { return localStorage.getItem(ASK_AI_KEY) ?? ""; } catch { return ""; }
   });
-  const names = useMemo(() => botNames(mates), [mates]);
+  const names = useMemo(() => botNames(mates, providers?.flatMap((p) => p.removed ? [p.id] : [])), [mates, providers]);
   const revision = mates?.coreRevision ?? 0;
   const starter = mates?.teammates.find((m) => m.isDefault);
   const askAi = !availableChats ? "" : askFace(availableChats, askPick, revision, starter ? `teammate:${starter.name}` : "");

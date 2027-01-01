@@ -2,6 +2,7 @@ import { useState } from "react";
 import { CloseIcon } from "../../components/icons";
 import { toast } from "../../components/toast";
 import { setAiTools, useAiTools } from "../../hooks/useAiTools";
+import { aiRemoved, useProviders } from "../../hooks/useProviders";
 import { usePhone } from "../../hooks/usePhone";
 import { api } from "../../lib/api";
 import type { ProviderId } from "../../lib/models";
@@ -27,7 +28,8 @@ export async function updateAi(id: ProviderId): Promise<void> {
  * what came with it or why it failed. `UpdateBanner` shows it only while it has nothing to say about ckanban itself.
  */
 export function AiUpdateBanner() {
-  const tools = useAiTools();
+  const providers = useProviders();
+  const tools = useAiTools()?.filter((t) => !aiRemoved(providers, t.id)) ?? null;
   const phone = usePhone();
   const [hidden, setHidden] = useState(readHidden);
   const [asking, setAsking] = useState(false);

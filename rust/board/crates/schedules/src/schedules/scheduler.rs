@@ -593,7 +593,9 @@ impl Schedules {
                 let team = self.teammates(slug);
                 let p = runs_on::find(&team, tm).ok_or_else(|| format!("Didn't run: @{tm} no longer exists"))?;
                 let (provider, model, effort) = runs_on::teammate_ai(p);
-                let field = |k: &str| s.get(k).and_then(Value::as_str).filter(|v| !v.is_empty()).map(str::to_owned);
+                // A pin to an AI the user removed since says nothing any more, nor does the model that went with it.
+                let unpinned = st(s, "provider") != provider && crate::provider::in_use::removed(st(s, "provider"));
+                let field = |k: &str| s.get(k).and_then(Value::as_str).filter(|v| !v.is_empty() && !unpinned).map(str::to_owned);
                 if personal && field("provider").is_some_and(|v| v != provider) {
                     return Err("Didn't run: the teammate changed Agent. Check the schedule pin.".into());
                 }

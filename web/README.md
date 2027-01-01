@@ -49,7 +49,7 @@ The board is used on phones as much as on a Mac.
 
 ## The practice board
 
-To look at a screen or try a change, start `bun run practice-board <mixed|feature|chat|new|huddle|usage>` in the background: a safe trial board with sample tickets and stand-in AIs. It needs a built page (`bun run build:web`) and gets its own server, so a ticket that changes nothing in `rust/` needs no `cargo build`. It prints its address and removes everything when you stop it. Don't write your own script, and never start a trial server on a real project folder or `~/.claude-kanban`.
+To look at a screen or try a change, start `bun run practice-board <mixed|feature|chat|new|huddle|usage|ais>` in the background: a safe trial board with sample tickets and stand-in AIs. It needs a built page (`bun run build:web`) and gets its own server, so a ticket that changes nothing in `rust/` needs no `cargo build`. It prints its address and removes everything when you stop it. Don't write your own script, and never start a trial server on a real project folder or `~/.claude-kanban`.
 
 ## Every change follows the design system
 

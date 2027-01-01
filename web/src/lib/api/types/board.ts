@@ -157,6 +157,7 @@ export type BusEvent =
   | { type: "run-undo"; profile: string; id: string }
   | { type: "activity"; profile: string; id: string; run: number; event: any }
   | { type: "core-agent.updated" }
+  | { type: "ais.updated" }
   | { type: "avatars.updated" }
   | { type: "profile.updated"; slug: string; profile: Profile | null }
   | { type: "session.updated"; profile: string; id: string; session: SessionSummary }

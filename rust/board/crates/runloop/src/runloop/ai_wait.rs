@@ -30,6 +30,9 @@ pub struct Blocked {
 /// of it (treated as not installed).
 pub fn ai_blocked_text(id: &str, ai: Option<&AiInfo>, now: f64) -> Option<Blocked> {
     let name = provider_name(id);
+    if crate::provider::in_use::removed(id) {
+        return Some(Blocked { why: format!("{} Switch this ticket to another teammate", crate::provider::in_use::gone_words(id)), reset: None, limit: false });
+    }
     let Some(ai) = ai else { return Some(Blocked { why: format!("{name} isn't installed on this Mac, the run waits"), reset: None, limit: false }) };
     if !ai.ready {
         let why = ai.why.as_deref().unwrap_or("");

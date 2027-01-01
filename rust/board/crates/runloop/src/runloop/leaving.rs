@@ -4,7 +4,6 @@
 //! The hand-over itself starts nobody: the work goes on a little later (`start_given`), once the whole deletion is done
 //! and its Undo is gone, so an Undo finds the desks as they were left.
 
-use std::sync::Arc;
 use std::time::Duration;
 
 use serde_json::Value;
@@ -75,6 +74,10 @@ impl RunLoop {
             return Ok(());
         }
         if conversation_provider(&t.json).is_none() {
+            // Stopped before its first word, or it waited for its AI: back in the line.
+            if t.status == "review" && t.s("outcome") == Some("stopped") {
+                self.patch(slug, id, super::board::obj(serde_json::json!({ "status": "ready", "outcome": null })))?;
+            }
             self.dispatch(slug);
             return Ok(());
         }
@@ -84,7 +87,7 @@ impl RunLoop {
         if self.is_running(slug, id) || !self.get(slug, id).is_some_and(|t| handed(&t, from, who, since)) {
             return Ok(());
         }
-        self.go_on_with(slug, id, None, &handoff_text(&format!("@{from}"))).map(|_| ())
+        self.go_on_with(slug, id, None, &handoff_text(&self.mention(slug, from))).map(|_| ())
     }
 
     /// Undo of `give_desk`: `from` sits there again with its own chat and wait, if nobody worked there since. `resume`:
@@ -147,7 +150,7 @@ impl RunLoop {
 
     /// Whether somebody's work at this desk goes on by itself once it is handed over: it is at work, or it waits for its
     /// own credit.
-    pub fn works_on(&self, slug: &str, t: &Arc<Tk>) -> bool {
+    pub fn works_on(&self, slug: &str, t: &Tk) -> bool {
         self.is_running(slug, &t.id) || desk::rest(t).is_some()
     }
 }

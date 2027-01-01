@@ -125,7 +125,7 @@ pub fn create(w: &Writes, req: &Req) -> Result<Reply, Refusal> {
     if b.get("ultracode") == Some(&Value::Bool(true)) {
         p.insert("ultracode".into(), true.into());
     }
-    let ai = ai_settings(&b)?;
+    let ai = ai_settings(&b, None)?;
     p.extend(ai.into_iter().filter(|(_, v)| !v.is_null()));
     if b.get("folderTurns") == Some(&Value::Bool(true)) {
         p.insert("folderTurns".into(), true.into());
@@ -146,17 +146,27 @@ pub fn create(w: &Writes, req: &Req) -> Result<Reply, Refusal> {
     Ok(Reply::Json(201, Value::Object(saved)))
 }
 
+/// Whether `id` is an AI the user removed that the saved setting `key` still names: sent back as it was, it changes nothing.
+/// Err: it is removed and newly picked.
+fn stays_removed(saved: Option<&Map<String, Value>>, key: &str, id: &str) -> Result<bool, Refusal> {
+    let Some(why) = crate::provider::in_use::refusal(id) else { return Ok(false) };
+    if saved.and_then(|p| p.get(key)).and_then(Value::as_str) == Some(id) { Ok(true) } else { Err((409, why)) }
+}
+
 /// The board's AI settings in a create or PATCH body, checked: `provider` (the default AI, null or "" for Claude),
 /// `codexModel`, `codexEffort`, `geminiModel`, `geminiEffort`, `grokModel`, `grokEffort` (null or "" for that AI's own
-/// default). Only the keys the body has.
-fn ai_settings(b: &Map<String, Value>) -> Result<Map<String, Value>, Refusal> {
+/// default). Only the keys the body has. An AI the user removed can't be picked; one a saved setting (`saved`) still names
+/// may come back with the form, and stays as it is.
+fn ai_settings(b: &Map<String, Value>, saved: Option<&Map<String, Value>>) -> Result<Map<String, Value>, Refusal> {
     let mut out = Map::new();
     if let Some(v) = b.get("provider") {
         let id = v.as_str().unwrap_or("");
         if !(v.is_null() || id.is_empty() || known_provider(id)) {
             return Err(bad(format!("\"{}\" is not an AI. Use {}.", js_string(Some(v), ""), provider_help())));
         }
-        out.insert("provider".into(), if id.is_empty() { Value::Null } else { id.into() });
+        if !stays_removed(saved, "provider", id)? {
+            out.insert("provider".into(), if id.is_empty() { Value::Null } else { id.into() });
+        }
     }
     // Which AI runs the board's huddle helpers and short helper answers (null or "": Claude).
     for k in crate::provider::HELPER_AI_KEYS {
@@ -164,6 +174,9 @@ fn ai_settings(b: &Map<String, Value>) -> Result<Map<String, Value>, Refusal> {
             let id = v.as_str().unwrap_or("");
             if !(v.is_null() || id.is_empty() || known_provider(id)) {
                 return Err(bad(format!("{k}: \"{}\" is not an AI. Use {}.", js_string(Some(v), ""), provider_help())));
+            }
+            if stays_removed(saved, k, id)? {
+                continue;
             }
             if let Some(why) = crate::provider::pick_refusal(k, id) {
                 return Err(bad(why));
@@ -230,6 +243,12 @@ fn parse_task_models(v: &Value, saved: Option<&Value>, mate: &dyn Fn(&str) -> Op
             && !known_provider(ai)
         {
             return Err(format!("taskModels.{kind}: \"{ai}\" is not an AI. Use {}.", provider_help()));
+        }
+        if let Some(ai) = provider
+            && was.and_then(|r| r.get("provider")).and_then(Value::as_str) != Some(ai)
+            && let Some(why) = crate::provider::in_use::refusal(ai)
+        {
+            return Err(format!("taskModels.{kind}: {why}"));
         }
         let step = match pick.get("effortStep") {
             None | Some(Value::Null) => 0,
@@ -595,7 +614,7 @@ pub fn routes(w: &Writes, req: &Req, slug: &str) -> Result<Reply, Refusal> {
         }
         set(&mut next, "taskModels", picked);
     }
-    let ai = ai_settings(&b)?;
+    let ai = ai_settings(&b, Some(&profile))?;
     // Unset and "claude" are told apart, so a run can't flip between them either.
     let board_ai = |v: Option<&Value>| v.and_then(Value::as_str).filter(|s| !s.is_empty()).map(str::to_string);
     if let Some(v) = ai.get("provider")

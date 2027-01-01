@@ -1,0 +1,49 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://ckanban.dev/contracts/schemas/ai-removed.schema.json",
+  "title": "Removal of an AI",
+  "description": "ais-removed/<id>.json in the data folder root: what removing one AI changes. Written before anything changes; a removal that isn't `done` is taken back at the next start, with the teammates-deleted/ records whose `removal` is its id. Removed by Undo, when the AI is added again, or 30 days after `at` by the daily clean-up. Pretty JSON, final newline, atomic.",
+  "type": "object",
+  "additionalProperties": true,
+  "required": ["id", "at", "state", "ai", "name", "instead", "board", "agents", "busy", "desks", "started"],
+  "properties": {
+    "id": { "type": "string" },
+    "at": { "type": "string", "description": "ISO time of the removal." },
+    "state": { "enum": ["doing", "done", "undoing"] },
+    "ai": { "type": "string" },
+    "name": { "type": "string", "description": "What people read: \"Codex\"." },
+    "instead": { "type": "string", "description": "The AI its teammates moved to." },
+    "board": { "type": "string", "description": "The board it was removed from; it goes from all of them." },
+    "agents": {
+      "type": "array",
+      "description": "The teammates that stayed, each with its AI, model and effort before and after.",
+      "items": { "type": "object", "required": ["id", "handle", "was", "now"], "properties": { "id": { "type": "string" }, "handle": { "type": "string" }, "was": { "$ref": "#/$defs/agent" }, "now": { "$ref": "#/$defs/agent" } } }
+    },
+    "busy": {
+      "type": "array",
+      "description": "The tickets on it whose work went on by itself then: at work (`running`), waiting for its credit, or just handed over. All that run are stopped.",
+      "items": { "type": "object", "required": ["board", "id", "running"], "properties": { "board": { "type": "string" }, "id": { "type": "string" }, "running": { "type": "boolean" } } }
+    },
+    "desks": {
+      "type": "array",
+      "description": "The tickets that started a new chat, beside those of the deleted teammates.",
+      "items": {
+        "type": "object",
+        "required": ["board", "id", "from", "to", "running", "start"],
+        "properties": {
+          "board": { "type": "string" },
+          "id": { "type": "string", "description": "The ticket." },
+          "from": { "type": "string", "description": "Who sat there." },
+          "to": { "type": "string", "description": "Who does now: the same teammate on its new AI, or the default one." },
+          "running": { "type": "boolean", "description": "It was at work, and was stopped for the change." },
+          "start": { "type": "boolean", "description": "Its work goes on by itself a few seconds later." }
+        }
+      }
+    },
+    "over": { "type": "boolean", "description": "A later removal of another AI ended its Undo." },
+    "started": { "type": "boolean", "description": "The work went on." }
+  },
+  "$defs": {
+    "agent": { "type": "object", "required": ["provider", "model", "effort"], "properties": { "provider": { "type": "string" }, "model": { "type": ["string", "null"] }, "effort": { "type": ["string", "null"] } } }
+  }
+}

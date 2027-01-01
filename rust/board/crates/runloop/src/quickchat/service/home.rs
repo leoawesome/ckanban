@@ -182,6 +182,9 @@ impl QuickChats {
                     return Err(Error::other("Teammate list changed"));
                 }
                 let next: Profile = serde_json::from_value(body["profile"].clone())?;
+                if next.agent.provider != profile.agent.provider && let Some(why) = crate::provider::in_use::refusal(&next.agent.provider) {
+                    return Err(Error::other(why));
+                }
                 let a = store.effective(id, slug, &next.agent)?;
                 let preview = json!({"revision":global.revision,"profile":next,"from":self.access(slug,&bot.profile.agent),"to":self.access(slug,&a)});
                 if action == "preview" {

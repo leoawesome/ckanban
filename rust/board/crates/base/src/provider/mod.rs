@@ -11,6 +11,7 @@ pub mod choice;
 pub mod clean;
 pub mod claude;
 pub mod history;
+pub mod in_use;
 pub mod registry;
 pub mod run;
 pub mod terminal;
@@ -46,9 +47,9 @@ pub fn known_provider(id: &str) -> bool {
     PROVIDER_IDS.contains(&id)
 }
 
-/// `"claude", "codex", "gemini" or "grok"`, for refusals.
+/// `"claude", "codex", "gemini" or "grok"` (those in use), for refusals.
 pub fn provider_help() -> String {
-    let all: Vec<String> = PROVIDER_IDS.iter().map(|p| format!("\"{p}\"")).collect();
+    let all: Vec<String> = in_use::in_use().iter().map(|p| format!("\"{p}\"")).collect();
     match all.split_last() {
         Some((last, rest)) if !rest.is_empty() => format!("{} or {last}", rest.join(", ")),
         _ => all.join(""),
@@ -80,8 +81,9 @@ pub fn not_available(id: &str) -> String {
 /// Which provider works a ticket, by its layers (each `None` or empty when unset): the ticket's own `provider`, else
 /// (tool tickets) its kind's "Who does tasks" row, else the main ticket's, else the board's, else Claude. Pure: the callers
 /// look the layers up (`RunLoop::provider_id_of`, the create route for a new tool ticket).
+/// One the user removed counts as unset.
 pub fn resolve_provider<'a>(own: Option<&'a str>, kind_row: Option<&'a str>, main: Option<&'a str>, board: Option<&'a str>) -> &'a str {
-    [own, kind_row, main, board].into_iter().flatten().find(|p| known_provider(p)).unwrap_or(CLAUDE)
+    [own, kind_row, main, board].into_iter().flatten().find(|p| known_provider(p) && !in_use::removed(p)).unwrap_or_else(|| in_use::base())
 }
 
 /// The provider of the conversation a ticket (its JSON) already has: `conversationProvider`, else Claude when a
@@ -115,15 +117,18 @@ pub fn outside_refusal(ai: &str) -> Option<&'static str> {
 
 /// Why `id` can't be picked for the board setting `key`, if it can't.
 pub fn pick_refusal(key: &str, id: &str) -> Option<String> {
+    if let Some(why) = in_use::refusal(id) {
+        return Some(why);
+    }
     let why = outside_refusal(id).filter(|_| key == HELPER_AI)?;
     Some(format!("{} can't do small jobs: they read text from outside, and {why}. Pick Claude, Codex or Grok.", provider_name(id)))
 }
 
 /// The AI a board's setting `key` (`HELPER_AI_KEYS`) picks: its id, else Claude. One that can't do it any more stays the
-/// pick (`pick_refusal` says why it doesn't work); it is never swapped for another AI.
+/// pick (`pick_refusal` says why it doesn't work); it is never swapped for another AI. One the user removed counts as unset.
 pub fn board_pick(profile: Option<&Map<String, Value>>, key: &str) -> &'static str {
     let id = profile.and_then(|p| p.get(key)).and_then(Value::as_str).unwrap_or("");
-    PROVIDER_IDS.iter().copied().find(|p| *p == id).unwrap_or(CLAUDE)
+    PROVIDER_IDS.iter().copied().find(|p| *p == id && !in_use::removed(p)).unwrap_or_else(in_use::base)
 }
 
 /// The board's model and effort for an AI other than Claude (`codexModel`/`codexEffort`...), each None for the AI's own
@@ -140,7 +145,7 @@ pub fn board_model(profile: Option<&Map<String, Value>>, ai: &str) -> (Option<St
 /// The provider runs use: Claude Code as `bin` (`CKANBAN_CLAUDE_BIN`, else `claude`). Board parts that stay Claude
 /// (huddle helpers, ask_ticket, side calls) use it directly; ticket runs pick through `Providers`.
 pub fn for_bin(bin: impl Into<String>) -> std::sync::Arc<dyn Provider> {
-    std::sync::Arc::new(claude::ClaudeProvider::new(bin))
+    in_use::guarded(std::sync::Arc::new(claude::ClaudeProvider::new(bin)))
 }
 
 /// The providers ticket runs can use, by id. The one place a provider is added (`Providers::new`): Claude and Codex;
@@ -155,7 +160,7 @@ impl Providers {
     /// `codex`), Gemini (`CKANBAN_GEMINI_BIN`, else `agy`, over ACP) and Grok (`CKANBAN_GROK_BIN`, else `grok`, over ACP).
     pub fn new(claude_bin: impl Into<String>) -> Self {
         let mut list: Vec<std::sync::Arc<dyn Provider>> = vec![for_bin(claude_bin)];
-        list.extend(registry::ais().iter().map(|ai| (ai.provider)()));
+        list.extend(registry::ais().iter().map(|ai| in_use::guarded((ai.provider)())));
         Providers { list }
     }
 
@@ -190,6 +195,9 @@ impl Providers {
 
     /// The provider for a run of a ticket whose provider is `id`; Err: plain words for the card.
     pub fn for_run(&self, id: &str) -> Result<std::sync::Arc<dyn Provider>, String> {
+        if let Some(why) = in_use::refusal(id) {
+            return Err(why);
+        }
         self.get(id).ok_or_else(|| not_available(id))
     }
 }

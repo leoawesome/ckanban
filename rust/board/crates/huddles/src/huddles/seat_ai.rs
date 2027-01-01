@@ -158,8 +158,9 @@ pub fn decide(p: &Obj, c: &Ctx) -> Decision {
     let picked = on_saved && saved.picked;
     let alert = picked && !b(p, "aiAlerted");
     let reset = reset_ms(info(c.ais, cur));
-    // A hand-picked AI back within 30 minutes: wait for it, unless the huddle would stall.
+    // A hand-picked AI back within 30 minutes: wait for it, unless the huddle would stall or the user removed it.
     if picked
+        && !crate::provider::in_use::removed(cur)
         && let Some(r) = reset.filter(|r| *r - c.now <= WAIT_MAX_MS)
         && !c.stalled
     {

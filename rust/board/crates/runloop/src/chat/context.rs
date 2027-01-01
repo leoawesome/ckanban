@@ -560,6 +560,10 @@ impl ContextUsage {
         if let Some(r) = &spec.reported {
             return r.clone();
         }
+        // Counting starts Claude itself.
+        if let Some(why) = crate::provider::in_use::refusal(crate::provider::CLAUDE) {
+            return Err(why);
+        }
         let projects = crate::provider::claude::history::files::projects_dir(None);
         let sid = spec.session_id.clone();
         let p2 = projects.clone();

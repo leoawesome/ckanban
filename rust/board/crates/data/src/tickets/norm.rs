@@ -53,10 +53,10 @@ fn row_provider(row: &Value) -> Option<&str> {
     row.get("provider").and_then(Value::as_str).filter(|p| !p.is_empty())
 }
 
-/// The AI a kind's `taskModels` row picks, if it picks one.
+/// The AI a kind's `taskModels` row picks, if it picks one that is in use.
 pub fn kind_provider<'a>(kind: Option<&str>, task_models: Option<&'a Value>) -> Option<&'a str> {
     let kind = kind.filter(|k| !k.is_empty())?;
-    task_models.and_then(|v| v.get(kind)).and_then(row_provider)
+    task_models.and_then(|v| v.get(kind)).and_then(row_provider).filter(|ai| !crate::provider::in_use::removed(ai))
 }
 
 /// Every other AI than Claude, with its board settings for model and effort (`provider_setting_keys`).

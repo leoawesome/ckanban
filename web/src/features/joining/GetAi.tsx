@@ -33,7 +33,9 @@ export async function checkAis(): Promise<void> {
   if (Array.isArray(list)) setProviders(list);
 }
 
-export function GetAi({ id, installed, onChecked, onClose }: {
+export function GetAi({ id, installed, then, onChecked, onClose }: {
+  /** The last step, when coming back does more than going on ("Come back here. It is added once you are signed in."). */
+  then?: string;
   id: ProviderId;
   installed: boolean;
   onChecked: () => Promise<unknown>;
@@ -71,7 +73,7 @@ export function GetAi({ id, installed, onChecked, onClose }: {
       <ol>
         {!installed && <li>Install it from <a href={INSTALL[id].url} target="_blank" rel="noreferrer">{INSTALL[id].says}</a></li>}
         <li>{step.text}{step.command && <> and run <code>{step.command}</code></>}</li>
-        <li>Come back here</li>
+        <li>{then ?? "Come back here"}</li>
       </ol>
       {still && <p className="jn-still" role="status">{still}</p>}
       <div className="jn-get-acts">

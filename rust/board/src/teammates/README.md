@@ -15,6 +15,9 @@ the top crate because it needs runs, huddles, schedules and the helper together.
 - `now.rs`: places and counts, from memory only (`BoardList::seated`, the live runs, `Huddles::seats`,
   `activity::now`). Keep it so: `GET /teammates` asks it for every teammate.
 - `handover.rs`: everything that needs somebody before a teammate goes. Shown by one route, asked again by the other.
+- `ais.rs`: removing an AI for all boards, its Undo, taking a half-done one back at start, and adding one. Steps and order are
+  at its top; the list of removed AIs and the guard around every provider are `crates/base/src/provider/in_use.rs`, which
+  teammates run on an AI is `crates/prompts/src/team/on_ai.rs`. Tests: `test/contract/ais-*.test.ts`.
 - `delete.rs`: the deletion, Undo, finishing at start, the 30 days.
 
 Deleting writes its whole plan to `<data>/teammates-deleted/<id>.json` first, with each value before and after. Every

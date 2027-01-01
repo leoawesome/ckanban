@@ -290,6 +290,23 @@ impl Agents {
         self.runs.lock().get(&Huddles::key(slug, hid, handle)).cloned()
     }
 
+    /// The user removed `ai`: a seat's run on it that is kept open between turns ends at its next pause. What comes next
+    /// goes to another AI (`seat_ai::decide`).
+    pub fn ai_removed(&self, ai: &str) {
+        let runs: Vec<_> = self.runs.lock().iter().map(|(k, r)| (k.clone(), r.clone())).collect();
+        let Some(h) = self.huddles.upgrade() else { return };
+        for (key, run) in runs {
+            let mut parts = key.splitn(3, '/');
+            let (Some(slug), Some(hid), Some(handle)) = (parts.next(), parts.next(), parts.next()) else { continue };
+            let on = h.get(slug, hid).ok().and_then(|x| participant(&x, handle).map(|p| super::seat_ai::now_ai(p) == ai));
+            if on == Some(true)
+                && let Some(r) = run.st.lock().handle.clone()
+            {
+                r.end_when_idle();
+            }
+        }
+    }
+
     /// `browserLease`.
     pub fn lease(slug: &str, hid: &str, handle: &str) -> String {
         format!("huddle:{slug}/{hid}/{handle}")

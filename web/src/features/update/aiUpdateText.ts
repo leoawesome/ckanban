@@ -57,7 +57,7 @@ export function newModelsText(tools: AiTool[]): string {
 /** A card's version line in Settings and what stands beside it. */
 export interface VersionLine {
   text: string;
-  action: "update" | "retry" | "updating" | "waiting" | "open" | "upToDate" | null;
+  action: "update" | "retry" | "updating" | "waiting" | "open" | null;
   /** Why the last update failed. */
   error?: string;
 }
@@ -68,9 +68,9 @@ export function versionLine(t: AiTool | null | undefined): VersionLine | null {
   if (u?.state === "updating") return { text: `Updating to ${u.to}…`, action: "updating" };
   if (u?.state === "waiting") return { text: `${u.to} waits for ${waits(t)} to finish.`, action: "waiting" };
   const version = t.version ? `Version ${t.version}` : "Version unknown";
-  if (t.app) return { text: `${version} · updates with the ${t.app} app`, action: "open" };
-  const text = t.updateAvailable ? `${version} · ${t.latest} is out` : version;
+  if (t.app) return { text: `${version}, updates with the ${t.app} app`, action: "open" };
+  const text = t.updateAvailable ? `${version}, ${t.latest} is ready` : version;
   if (u?.state === "failed" && (t.updateAvailable || !t.version)) return { text, action: t.updateAvailable ? "retry" : null, error: u.error ?? "The update didn't install." };
   if (t.updateAvailable) return { text, action: "update" };
-  return { text, action: t.version && t.latest ? "upToDate" : null };
+  return { text: t.version && t.latest ? `${version}, up to date` : version, action: null };
 }

@@ -175,10 +175,10 @@ pub fn unhold_limit(limit: &Map<String, Value>) -> Option<Value> {
 // ---- who sits there ----
 
 /// The AI ticket `t` is on or picked: its conversation's, its own `provider`, its kind's "Who does tasks" row, else its main
-/// ticket's. None when it only follows the board, whose default teammate then sits at its desk.
+/// ticket's. An AI the user removed counts only for a conversation that is on it. None when it only follows the board, whose default teammate then sits at its desk.
 pub fn picked<'a>(list: &'a BoardList, t: &'a Tk, profile: Option<&'a Map<String, Value>>) -> Option<&'a str> {
-    use crate::provider::{conversation_provider, known_provider};
-    if let Some(p) = conversation_provider(&t.json).or_else(|| t.s("provider").filter(|p| known_provider(p))) {
+    use crate::provider::{conversation_provider, in_use, known_provider};
+    if let Some(p) = conversation_provider(&t.json).or_else(|| t.s("provider").filter(|p| known_provider(p) && !in_use::removed(p))) {
         return Some(p);
     }
     let row = if t.tool { crate::tickets::norm::kind_provider(t.s("kind"), profile.and_then(|p| p.get("taskModels"))) } else { None };
@@ -229,8 +229,10 @@ pub fn existing_agent(t: &Tk) -> Option<&str> {
 
 /// Project the same settings in the drawer and the first conversation write.
 /// Never carry a model name across products. Keep compatible effort overrides.
+/// A ticket nobody started that names an AI the user removed, and no teammate, gets the default teammate with its AI.
 pub fn agent_change(t: &Tk, who: &Who) -> Option<Map<String, Value>> {
-    let row = personal_agent(t, who)?;
+    let adrift = names_removed(t) && who.personal;
+    let row = if adrift { who.choice(who.starter()?)? } else { personal_agent(t, who)? };
     let ai = row.get("provider")?.as_str()?;
     if t.s("provider") == Some(ai) || existing_agent(t).is_some() {
         return None;
@@ -243,7 +245,15 @@ pub fn agent_change(t: &Tk, who: &Who) -> Option<Map<String, Value>> {
         patch.insert(key.into(), val.or_else(|| row.get(key).cloned()).unwrap_or(Value::Null));
     }
     patch.insert("ultracode".into(), Value::Null);
+    if adrift {
+        patch.insert("teammate".into(), row.get("name").cloned().unwrap_or(Value::Null));
+    }
     Some(patch)
+}
+
+/// Not started, for no teammate, and the AI it names was removed.
+pub fn names_removed(t: &Tk) -> bool {
+    !t.s("teammate").is_some_and(|n| !n.trim().is_empty()) && existing_agent(t).is_none() && t.s("provider").is_some_and(crate::provider::in_use::removed)
 }
 
 impl People {
@@ -332,6 +342,11 @@ pub fn at_desk<'w>(list: &BoardList, t: &Tk, profile: Option<&Map<String, Value>
         && seat.row.is_some_and(|r| on.is_none_or(|p| ai_for(r) == Some(p)))
     {
         return Some(seat);
+    }
+    // Not started, and the AI it names was removed: it goes to the default teammate like any new ticket.
+    if who.personal && on.is_none() && names_removed(t) {
+        let row = who.choice(who.starter()?)?;
+        return Some(Seat { name: who.starter()?.to_string(), row: Some(row) });
     }
     who.at_desk(&t.json, on)
 }

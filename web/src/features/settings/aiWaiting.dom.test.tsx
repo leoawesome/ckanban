@@ -32,7 +32,6 @@ beforeEach(() => {
 afterEach(() => { root.unmount(); document.body.innerHTML = ""; globalThis.fetch = original; });
 
 const all = (s: string) => [...document.querySelectorAll<HTMLElement>(s)];
-const badges = () => all(".ai-state").map((b) => b.textContent);
 const page = () => document.body.textContent!;
 const defaults = () => root.render(createElement(TeamDefaults, { slug: "shop", scope: "shop", onScope() {}, reload() {}, onDirty() {} }));
 const rows = () => all(".dk-opt small").map((r) => r.textContent);
@@ -49,14 +48,18 @@ async function meetings() {
 test("a refused list: Couldn't check, and Check again brings the answer", async () => {
   answer = "refused";
   defaults();
-  await until(() => badges().length > 1 && badges().every((b) => b === "Couldn't check"));
+  await until(() => page().includes("Couldn't check which AIs are here."));
+  expect(all(".bset-yai").length).toBe(0);
   expect(page()).not.toContain("Not installed");
   expect(page()).not.toContain("Install Codex");
   answer = "list";
   button("Check again").click();
-  await until(() => badges()[0] === "Signed in");
-  expect(badges().slice(1).every((b) => b === "Not installed")).toBe(true);
-  expect(page()).toContain("Install Codex");
+  // The one that is here is listed; the others wait behind "Add an AI".
+  await until(() => all(".bset-yai").length === 1);
+  expect(all(".bset-yai")[0].dataset.ai).toBe("claude");
+  button("Add an AI").click();
+  await until(() => all('[role="dialog"] .jn-ai').length === 3);
+  expect(all('[role="dialog"] .jn-ai small').every((s) => s.textContent === "Not installed yet")).toBe(true);
 });
 
 test("the sign-in sheet after a refusal, then with the list", async () => {
@@ -83,8 +86,8 @@ test("the AI for meetings after a refusal, then with the list", async () => {
 test("a list that is late: Checking… in all three places", async () => {
   answer = "late";
   defaults();
-  await until(() => badges().length > 1);
-  expect(new Set(badges())).toEqual(new Set(["Checking…"]));
+  await until(() => page().includes("Looking for your AIs…"));
+  expect(all(".bset-yai").length).toBe(0);
   expect(page()).not.toContain("Install ");
   root.render(createElement(SignInSheet, { onClose() {} }));
   await until(() => rows().length > 1);

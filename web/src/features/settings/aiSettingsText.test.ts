@@ -34,6 +34,12 @@ test("a window above 80% warns; a full one says its tickets wait", () => {
   expect(planName(u(10))).toBe("ChatGPT Pro");
 });
 
+test("a ChatGPT plan reads as its maker's site says it, never as the maker's id", () => {
+  const plan = (p: string) => planName(codex({ usage: { kind: "plan", plan: p, windows: [] } }));
+  expect(["self_serve_business_prolite", "team", "enterprise_cbp_usage_based", "prolite", "edu", "go", "free", "brand_new_tier"].map(plan)).toEqual(
+    ["ChatGPT Business", "ChatGPT Business", "ChatGPT Enterprise", "ChatGPT Pro", "ChatGPT Edu", "ChatGPT Go", "ChatGPT Free", "ChatGPT plan"]);
+});
+
 test("a window whose reset has passed shows 0%", () => {
   const u = codex({ usage: { kind: "plan", windows: [{ id: "primary", label: "5 hour", usedPercent: 99, resetsAt: inHours(-1) }] } });
   expect(aiWindows(u, now)[0]).toEqual({ label: "5 hour", percent: 0, resetsAt: null, warn: false });

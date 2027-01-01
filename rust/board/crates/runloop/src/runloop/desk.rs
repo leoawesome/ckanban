@@ -470,7 +470,7 @@ impl RunLoop {
         if who.is_some_and(|w| w.personal) {
             return out;
         }
-        for ai in PROVIDER_IDS {
+        for ai in PROVIDER_IDS.into_iter().filter(|ai| !crate::provider::in_use::removed(ai)) {
             if !rows.iter().any(|r| ai_of(r) == Some(ai)) && !out.iter().any(|s| s.who == ai) {
                 out.push(Seat::of_ai(ai));
             }

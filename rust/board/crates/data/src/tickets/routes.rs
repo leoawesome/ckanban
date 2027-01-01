@@ -2451,7 +2451,10 @@ fn provider_param(b: &Map<String, Value>) -> Result<Option<String>, Refusal> {
     match b.get("provider") {
         None | Some(Value::Null) => Ok(None),
         Some(Value::String(p)) if p.is_empty() => Ok(None),
-        Some(Value::String(p)) if known_provider(p) => Ok(Some(p.clone())),
+        Some(Value::String(p)) if known_provider(p) => match crate::provider::in_use::refusal(p) {
+            Some(why) => Err((409, why)),
+            None => Ok(Some(p.clone())),
+        },
         Some(v) => Err(bad(format!("\"{}\" is not an AI. Use {}.", js_string(Some(v), ""), provider_help()))),
     }
 }

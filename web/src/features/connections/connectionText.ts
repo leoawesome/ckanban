@@ -79,11 +79,11 @@ export function aiOffReason(state: Pick<ConnectionsState, "ais"> | null, id: AiI
   return `${ai.name || AI_NAMES[id]} isn't installed on this computer`;
 }
 
-/** The plain warning on a connection's page, naming the AIs turned on. */
-export function changeWarning(name: string, ais: Record<AiId, boolean>, readOnly: boolean): string {
-  const on = AI_IDS.filter((id) => ais[id]).map((id) => AI_NAMES[id]);
+/** The plain warning on a connection's page, naming the AIs turned on. `shown`: the AIs the user didn't remove. */
+export function changeWarning(name: string, ais: Record<AiId, boolean>, readOnly: boolean, shown: AiId[] = AI_IDS): string {
+  const on = shown.filter((id) => ais[id]).map((id) => AI_NAMES[id]);
   if (!on.length) return `No AI can use ${name} now.`;
-  const who = on.length === AI_IDS.length ? "Any AI turned on here" : listJoin(on);
+  const who = on.length > 1 && on.length === shown.length ? "Any AI turned on here" : listJoin(on);
   return readOnly
     ? `${who} can only read your ${name} data for now. Sign in again to let them change things too.`
     : `${who} can read and change your ${name} data in their runs.`;
@@ -98,9 +98,9 @@ export function removeText(c: Connection): string {
 }
 
 /** The row's chips in words: "On for Claude and Codex, and automations. Off for Gemini and Grok." */
-export function whoText(c: Pick<Connection, "ais" | "automations">): string {
-  const on = AI_IDS.filter((id) => c.ais[id]).map((id) => AI_NAMES[id]);
-  const off = AI_IDS.filter((id) => !c.ais[id]).map((id) => AI_NAMES[id]);
+export function whoText(c: Pick<Connection, "ais" | "automations">, shown: AiId[] = AI_IDS): string {
+  const on = shown.filter((id) => c.ais[id]).map((id) => AI_NAMES[id]);
+  const off = shown.filter((id) => !c.ais[id]).map((id) => AI_NAMES[id]);
   if (c.automations) on.push("automations");
   else off.push("automations");
   return [on.length ? `On for ${listJoin(on)}.` : "", off.length ? `Off for ${listJoin(off)}.` : ""].filter(Boolean).join(" ");

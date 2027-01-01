@@ -30,20 +30,20 @@ use crate::team::removal::Takers;
 
 pub const FOLDER: &str = "teammates-deleted";
 /// The desks' work goes on this long after the deletion: the screens' Undo is there for 8 seconds.
-const START_AFTER: Duration = Duration::from_secs(10);
+pub(super) const START_AFTER: Duration = Duration::from_secs(10);
 
 /// How far a deletion is (`state` in its file). One taken back leaves no file.
-const DOING: &str = "doing";
+pub(super) const DOING: &str = "doing";
 /// Tests only: names a teammate whose deletion fails at its very last write.
 const FAIL_DONE_ENV: &str = "CKANBAN_TEST_FAIL_DELETED_MARK";
-const DONE: &str = "done";
-const UNDOING: &str = "undoing";
+pub(super) const DONE: &str = "done";
+pub(super) const UNDOING: &str = "undoing";
 
-fn text<'a>(v: &'a Value, k: &str) -> &'a str {
+pub(super) fn text<'a>(v: &'a Value, k: &str) -> &'a str {
     v.get(k).and_then(Value::as_str).unwrap_or("")
 }
 
-fn each<'a>(v: &'a Value, k: &str) -> impl Iterator<Item = &'a Value> {
+pub(super) fn each<'a>(v: &'a Value, k: &str) -> impl Iterator<Item = &'a Value> {
     v.get(k).and_then(Value::as_array).into_iter().flatten()
 }
 
@@ -70,7 +70,7 @@ impl Teammates {
     }
 
     /// Every deletion kept, oldest first.
-    fn records(&self) -> Vec<Value> {
+    pub(super) fn records(&self) -> Vec<Value> {
         let files = std::fs::read_dir(self.core.root.join(FOLDER)).map(|d| d.flatten().map(|e| e.path()).collect::<Vec<_>>()).unwrap_or_default();
         let mut out: Vec<Value> = files
             .iter()
@@ -83,7 +83,7 @@ impl Teammates {
 
     /// `POST teammates/:name/delete` `{ takers: { "<key>": "<teammate>" }, default, scope }`.
     pub(super) fn delete(self: &Arc<Self>, slug: &str, name: &str, body: &Value) -> Result<Value, Refused> {
-        let deleted = self.delete_with(slug, name, body.get("scope").and_then(Value::as_str), false, body)?;
+        let deleted = self.delete_with(slug, name, body.get("scope").and_then(Value::as_str), false, body, None)?;
         let mut v = self.list(slug)?;
         v["deleted"] = deleted;
         Ok(v)
@@ -101,12 +101,12 @@ impl Teammates {
             return Ok(self.team.delete_preset(slug, name, scope)?);
         }
         let reset = target?.reset;
-        self.delete_with(slug, name, scope, true, &json!({}))?;
+        self.delete_with(slug, name, scope, true, &json!({}), None)?;
         Ok(json!({ "reset": reset, "presets": self.team.teammates(slug) }))
     }
 
     /// Who takes over, from the request: each key that needs somebody has one who may do it, else what is still open.
-    fn takers_from(&self, l: &Leaving, body: &Value) -> Result<(Takers, Vec<Option<String>>), Refused> {
+    pub(super) fn takers_from(&self, l: &Leaving, body: &Value) -> Result<(Takers, Vec<Option<String>>), Refused> {
         let (name, handle) = (&l.target.name, &l.target.handle);
         let team = self.team.who(&l.target.board);
         // By name, or a shared one by its handle.
@@ -163,8 +163,9 @@ impl Teammates {
         Ok((Takers { default: default.filter(|_| l.is_default()), alerts: of(ALERTS), small: of(SMALL), small_on, tasks: of("tasks"), tasks_on }, picks))
     }
 
-    /// The deletion itself; answers what the screens need for Undo: `{id, name, label, scope, at, moved}`.
-    fn delete_with(self: &Arc<Self>, slug: &str, name: &str, scope: Option<&str>, exact: bool, body: &Value) -> Result<Value, Refused> {
+    /// The deletion itself; answers what the screens need for Undo: `{id, name, label, scope, at, moved}`. `removal`: it is
+    /// part of removing an AI (`ais.rs`), which tells the screens and starts the desks' work itself.
+    pub(super) fn delete_with(self: &Arc<Self>, slug: &str, name: &str, scope: Option<&str>, exact: bool, body: &Value, removal: Option<&str>) -> Result<Value, Refused> {
         let _g = self.busy.lock();
         let target = self.team.delete_target(slug, name, scope, exact)?;
         // One of it that couldn't be finished or taken back: replayed after this one it would undo later changes.
@@ -196,6 +197,7 @@ impl Teammates {
         let soon: Vec<(String, String)> = self
             .records()
             .iter()
+            .chain(&self.ai_records())
             .filter(|r| text(r, "state") == DONE && r["started"] != true)
             .flat_map(|r| each(r, "desks").filter(|d| d["start"] == true && text(d, "to") == t.name).map(|d| (text(d, "board").to_string(), text(d, "id").to_string())).collect::<Vec<_>>())
             .collect();
@@ -217,6 +219,9 @@ impl Teammates {
             "id": id, "at": at, "state": DOING, "name": t.name, "handle": t.handle, "label": crate::team::people::label(&t.row), "level": if t.level == Level::Global { "global" } else { "board" }, "board": t.board,
             "desks": desks, "schedules": schedules, "plan": plan, "applied": false, "started": false,
         });
+        if let Some(x) = removal {
+            r["removal"] = x.into();
+        }
         // A permanent ID's face stays under it.
         if !t.by_id
             && let Some(look) = files::list_avatars(&self.core.root).map_err(|(s, e)| refused(s, e))?.get(&t.name)
@@ -239,10 +244,12 @@ impl Teammates {
                 Err(b) => refused(500, format!("{} Putting back what had changed already failed too ({}); the board tries again at its next start.", text(&e.body, "error"), text(&b.body, "error"))),
             });
         }
-        self.core.bus.emit_json(json!({ "type": "core-agent.updated" }));
-        self.look_at_alerts();
-        if each(&r, "desks").any(|d| d["start"] == true) {
-            self.start_later(&id);
+        if removal.is_none() {
+            self.core.bus.emit_json(json!({ "type": "core-agent.updated" }));
+            self.look_at_alerts();
+            if each(&r, "desks").any(|d| d["start"] == true) {
+                self.start_later(&id);
+            }
         }
         Ok(json!({ "id": id, "name": r["name"], "handle": r["handle"], "label": r["label"], "scope": r["level"], "at": at, "moved": { "desks": each(&r, "desks").count(), "jobs": picks.iter().flatten().count() - each(&r, "desks").count() } }))
     }
@@ -292,7 +299,7 @@ impl Teammates {
     }
 
     /// Takes a record back, as far as it came, and removes it. Answers the desks that stay with who has them now.
-    fn take_back(&self, r: &mut Value) -> Result<Vec<Value>, Refused> {
+    pub(super) fn take_back(&self, r: &mut Value) -> Result<Vec<Value>, Refused> {
         let fresh = r["state"] == DONE;
         r["state"] = UNDOING.into();
         self.write_record(r)?;
@@ -375,6 +382,10 @@ impl Teammates {
         if self.team.name_taken(&r["plan"]) {
             return Err(refused(409, format!("There is a new @{} now. Rename or delete that one first.", handle(&r))));
         }
+        // It would come back to an AI that can't work here.
+        if let Some(why) = r["plan"]["bot"]["row"]["bot"]["profile"]["agent"]["provider"].as_str().and_then(crate::provider::in_use::refusal) {
+            return Err(refused(409, format!("@{} ran on it: {why}", handle(&r))));
+        }
         let kept = self.take_back(&mut r)?;
         self.core.bus.emit_json(json!({ "type": "core-agent.updated" }));
         self.look_at_alerts();
@@ -383,22 +394,28 @@ impl Teammates {
         Ok(v)
     }
 
-    fn start_later(self: &Arc<Self>, id: &str) {
+    pub(super) fn start_later(self: &Arc<Self>, id: &str) {
         let (me, id) = (Arc::downgrade(self), id.to_string());
-        let Ok(rt) = tokio::runtime::Handle::try_current() else { return self.start_desks(&id) };
+        let Ok(rt) = tokio::runtime::Handle::try_current() else { return self.start_work(&id) };
         rt.spawn(async move {
             tokio::time::sleep(START_AFTER).await;
             let _ = tokio::task::spawn_blocking(move || {
                 if let Some(me) = me.upgrade() {
-                    me.start_desks(&id);
+                    me.start_work(&id);
                 }
             })
             .await;
         });
     }
 
+    /// `id`: a deletion's or an AI's removal's.
+    fn start_work(&self, id: &str) {
+        self.start_removed(id);
+        self.start_desks(id);
+    }
+
     /// The work at the desks of a finished deletion goes on with who has them now, once.
-    fn start_desks(&self, id: &str) {
+    pub(super) fn start_desks(&self, id: &str) {
         let _g = self.busy.lock();
         let Some(mut r) = self.records().into_iter().find(|r| text(r, "id") == id && text(r, "state") == DONE && r["started"] != true) else { return };
         for d in each(&r, "desks").filter(|d| d["start"] == true) {
@@ -438,9 +455,8 @@ impl Teammates {
     /// Finish interrupted changes before the first registry snapshot. Defer
     /// starting desks until the run loop has recovered and alerts are wired.
     pub fn recover_changes(&self) -> (bool, Vec<String>) {
-        let mut desks = Vec::new();
-        let mut ready = true;
         let _g = self.busy.lock();
+        let (mut ready, mut desks) = self.recover_ais();
         for mut r in self.records() {
             let name = handle(&r).to_string();
             match text(&r, "state") {
@@ -480,7 +496,7 @@ impl Teammates {
 
     pub fn resume_desks(&self, desks: Vec<String>) {
         for id in desks {
-            self.start_desks(&id);
+            self.start_work(&id);
         }
         self.look_at_alerts();
         // A carry on the stop cut off before the new one started.
@@ -493,8 +509,9 @@ impl Teammates {
         let _g = self.busy.lock();
         let old = |r: &Value| ckanban_core::time::parse_date(text(r, "at")).is_some_and(|at| now_ms - at > ASIDE_DAYS * 86_400_000.0);
         let mut n = 0;
-        for r in self.records().iter().filter(|r| text(r, "state") == DONE && old(r)) {
-            let file = self.record_file(text(r, "id"));
+        let files = self.records().into_iter().map(|r| (self.record_file(text(&r, "id")), r));
+        let ais = self.ai_records().into_iter().map(|r| (self.ai_file(text(&r, "id")), r));
+        for (file, _) in files.chain(ais).filter(|(_, r)| text(r, "state") == DONE && old(r)) {
             if !delete {
                 eprintln!("[teammates] would remove {}", file.display());
             } else if let Err(e) = std::fs::remove_file(&file) {

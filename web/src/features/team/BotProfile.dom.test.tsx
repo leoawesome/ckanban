@@ -2,6 +2,7 @@ import { GlobalRegistrator } from "@happy-dom/global-registrator";
 import { afterAll, expect, test } from "bun:test";
 import { until } from "../../lib/pageWait";
 GlobalRegistrator.register({ width: 390, height: 844 });
+Object.assign(globalThis, { EventSource: class { addEventListener() {} close() {} } });
 afterAll(() => GlobalRegistrator.unregister());
 const { createRoot } = await import("react-dom/client");
 const { flushSync } = await import("react-dom");

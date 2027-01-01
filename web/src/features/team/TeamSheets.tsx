@@ -28,7 +28,7 @@ const restsWords = (p: { canWork: boolean; restsTill: string | null; why: string
 
 type Person = Handover["people"][number];
 /** How a person of the hand-over is called: never by the permanent id. */
-const handleIn = (people: Person[], name: string | null | undefined): string => {
+export const handleIn = (people: Person[], name: string | null | undefined): string => {
   const p = people.find((x) => x.name === name);
   return p?.handle ?? p?.name ?? name ?? "";
 };
@@ -183,7 +183,7 @@ export function DeleteSheet({ slug, mate, mates, onDone, onClose }: {
 }
 
 /** Who takes one job or desk: a face and @handle, opening the list of those who may. */
-function TakerPick({ what, value, takers, people, saved, onPick }: { what: string; value: string | undefined; takers: string[]; people: Person[]; saved: SavedAvatars; onPick: (v: string) => void }) {
+export function TakerPick({ what, value, takers, people, saved, onPick }: { what: string; value: string | undefined; takers: string[]; people: Person[]; saved: SavedAvatars; onPick: (v: string) => void }) {
   if (!takers.length) return <span className="tp-muted">Nobody may take it: it stops</span>;
   return (
     <Select<string> ariaLabel={`Who takes “${what}”`} className="tp-to" value={value ?? takers[0]} onChange={onPick}

@@ -2,7 +2,7 @@
 // phone); the others sign in in their own app on the Mac, so their row says how, and "Check again" looks once more.
 import { useState } from "react";
 import { Modal } from "../../components/Modal";
-import { noListYet, reloadProviders, useProviders } from "../../hooks/useProviders";
+import { noListYet, offeredAis, reloadProviders, useProviders } from "../../hooks/useProviders";
 import { AI_NAMES, type ProviderId } from "../../lib/models";
 import { ClaudeSignInSheet } from "../claudeSignin/ClaudeSignInSheet";
 import { OptionRow } from "../desk/rows";
@@ -16,7 +16,7 @@ export function SignInSheet({ onClose }: { onClose: () => void }) {
   return overPage(
     <Modal title="Sign in to an AI first" subtitle="After signing in, choose a teammate to take this ticket." className="dk-sheet" focusDialog onClose={onClose}>
       <div className="dk-sheet-body">
-        {(Object.keys(AI_NAMES) as ProviderId[]).map((id) => {
+        {offeredAis(list).map((id) => {
           const info = list?.find((p) => p.id === id) ?? null;
 
           if (id === "claude") return <OptionRow key={id} title={AI_NAMES[id]} sub="Sign in here, in three steps" onPick={() => setClaude(true)} />;

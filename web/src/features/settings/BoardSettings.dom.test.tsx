@@ -64,7 +64,7 @@ test("the groups in order, both folds closed, and no second editor of Team's cho
   expect(all(".bset-grp-head h4, .bset-fold .bset-row-label").map((h) => h.textContent)).toEqual(["Board", "This computer", "Publishing", "Where tickets work", "Team", "Getting each copy ready", "Checks and limits", "Delete"]
     .map((t) => t === "This computer" ? all(".bset-grp-head h4")[1].textContent : t));
   expect([isOpen("Getting each copy ready"), isOpen("Checks and limits")]).toEqual([false, false]);
-  expect(all(".bset-tw-row, .bset-ai-card").length).toBe(0);
+  expect(all(".bset-tw-row, .bset-yai").length).toBe(0);
   expect(who()).toBe("@pip, same as all boards");
   expect(rowText()).not.toContain("for this board");
   all("button").find((b) => b.textContent === "Change in Team")!.click();

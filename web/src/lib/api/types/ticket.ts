@@ -708,7 +708,7 @@ export interface HandoffInfo {
 }
 
 interface HandoffRecord {
-  from: ProviderId; to: ProviderId; at: string; reason: "limit" | "choice";
+  from: ProviderId; to: ProviderId; at: string; reason: "limit" | "removed" | "choice";
   /** Absent for default AI seats and older handoffs. */
   fromTeammate?: string;
   toTeammate?: string;

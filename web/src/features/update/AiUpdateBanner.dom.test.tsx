@@ -3,6 +3,7 @@ import { afterAll, expect, test } from "bun:test";
 import type { AiTool } from "../../lib/api/types/aiTools";
 
 GlobalRegistrator.register({ url: "http://localhost:4000/" });
+Object.assign(globalThis, { EventSource: class { addEventListener() {} close() {} } });
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 afterAll(() => GlobalRegistrator.unregister());
 // happy-dom's own keeps the first answer after a resize.

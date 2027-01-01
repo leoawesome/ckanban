@@ -930,6 +930,11 @@ impl RunLoop {
         // The AI of the ticket's conversation, saved when its first conversation starts (a Planning chat counts): it
         // can't change afterwards, and the chat history is read with it.
         let t = if t.s("conversationProvider").is_none_or(str::is_empty) {
+            // Removed while this one was starting: a conversation with it could never go on.
+            if let Some(why) = crate::provider::in_use::refusal(prep.provider.id()) {
+                self.end_early(run, &why, obj(json!({ "outcome": "failed", "error": why, "lastActivity": null })));
+                return None;
+            }
             let mut mark = obj(json!({ "conversationProvider": prep.provider.id() }));
             // From the file as it is now: settings saved since this turn started stay.
             mark.extend(self.get(&slug, &id).map(|now| self.desk_mark(&slug, &now, prep.provider.id())).unwrap_or_default());

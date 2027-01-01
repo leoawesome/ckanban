@@ -7,7 +7,7 @@ import { useSetupVisit } from "./setupVisit";
 import { useSetupGallery } from "./useSetupGallery";
 import { FormError } from "../../components/formParts";
 import { Modal } from "../../components/Modal";
-import { useProviders } from "../../hooks/useProviders";
+import { offeredAis, useProviders } from "../../hooks/useProviders";
 import { usePhone } from "../../hooks/usePhone";
 import { api, subscribe, type Ticket } from "../../lib/api";
 import type { Teammate, Teammates, TeammateGallery } from "../../lib/api/types/huddle";
@@ -193,7 +193,7 @@ function EmptyDesk({ loading, error, gallery, onRetry, onLook, step, forChat }: 
                 <p className="muted">A teammate needs an AI to run on. Pick one you already pay for. One is enough.</p>
               </div>
               <ul className="jn-ais">
-                {PROVIDERS.map((id, i) => {
+                {offeredAis(providers).map((id, i) => {
                   const here = aiHere(providers, gallery?.ais, id), open = getting === id;
                   return (
                     <li key={id}>

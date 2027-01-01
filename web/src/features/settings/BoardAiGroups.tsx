@@ -3,7 +3,7 @@
 import { hostKind } from "../../lib/host";
 import { AI_NAMES } from "../../lib/aiModels";
 import { PROVIDERS, type ProviderId } from "../../lib/models";
-import { noListYet, providerInfo, reloadProviders, useProviders } from "../../hooks/useProviders";
+import { noListYet, offeredAis, providerInfo, reloadProviders, useProviders } from "../../hooks/useProviders";
 import { Select } from "../../components/Select";
 import { RefreshIcon } from "../../components/icons";
 import { aiUsable, type HelperKey } from "./AiSection";
@@ -26,7 +26,7 @@ export function BoardAiGroups({ f, mates }: { f: BoardForm; mates: BoardTeammate
   const list = useProviders();
   const noList = noListYet(list);
   // Claude, then every AI on this computer (and the board's own pick, even when it isn't).
-  const choices = PROVIDERS.filter((p) => p === "claude" || p === "codex" || !!providerInfo(list, p)?.installed || p === f.boardAi);
+  const choices = offeredAis(list).filter((p) => p === "claude" || p === "codex" || !!providerInfo(list, p)?.installed || p === f.boardAi);
   // A pick lists the same AIs (and its own pick); an AI that can't run now is shown but can't be picked.
   const options = (key: HelperKey) => PROVIDERS.filter((p) => choices.includes(p) || p === f.helperAis[key]).map((p) => {
     const info = providerInfo(list, p);

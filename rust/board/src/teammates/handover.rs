@@ -81,7 +81,7 @@ fn object(v: Value) -> Map<String, Value> {
 }
 
 impl Teammates {
-    fn board_name(&self, slug: &str) -> String {
+    pub(super) fn board_name(&self, slug: &str) -> String {
         self.runs.profile(slug).and_then(|p| p.get("name").and_then(Value::as_str).filter(|n| !n.is_empty()).map(str::to_string)).unwrap_or_else(|| slug.to_string())
     }
 

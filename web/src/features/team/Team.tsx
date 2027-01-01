@@ -20,7 +20,7 @@ import { useEdgeFade } from "../../hooks/useEdgeFade";
 import { useBackEntry } from "../../app/backEntry";
 import { KeyHint } from "../../components/KeyHint";
 import { usePhone } from "../../hooks/usePhone";
-import { useProviders } from "../../hooks/useProviders";
+import { offeredAis, useProviders } from "../../hooks/useProviders";
 import { useTeammates } from "../../hooks/useTeammates";
 import { toast } from "../../components/toast";
 import { CloseUpDesk } from "../desk/CloseUpDesk";
@@ -316,7 +316,7 @@ export function TeamPage({ onDirty, slug, boardName, request, onPlace, onStartHu
       {err && <p className="tp-alert tp-pad-s" role="alert">{err}</p>}
 
       {fromMate && <div className="bset-back"><button type="button" className="tp-back" onClick={backToMate}><ChevronLeftIcon size={16} /> @{mates.find((m) => m.name === fromMate)?.handle ?? fromMate}</button></div>}
-      {view === "defaults" && <TeamDefaults key={`${slug}/${fromMate ?? ""}`} openAccounts={!!fromMate} slug={slug} scope={scope} onScope={setScope} reload={reload} onDirty={setDefaultsDirty} />}
+      {view === "defaults" && <TeamDefaults key={`${slug}/${fromMate ?? ""}`} openAccounts={!!fromMate} slug={slug} scope={scope} onScope={setScope} reload={reload} onDirty={setDefaultsDirty} onAddTeammate={addTeammate} />}
       {view === "teammates" && (
         team === null ? <LoadState error={listError} onRetry={retryList} rows={4} className="tm-loading" />
         : nobody ? <NobodyCanWork count={team.teammates.length} gallery={gallery} onRetry={async () => { await reloadMates(); await loadGallery(); }} />
@@ -466,7 +466,7 @@ function NobodyCanWork({ count, gallery, onRetry }: { count: number; gallery: Te
         <h3 className="tp-title">Nobody can work yet</h3>
         <p className="tp-muted">Your {plural(count, "teammate")} {count === 1 ? "needs" : "need"} an AI to run on. Sign in to one you already pay for.</p>
         <ul className="tp-ais">
-          {PROVIDERS.map((id, i) => {
+          {offeredAis(providers).map((id, i) => {
             const here = aiHere(providers, gallery?.ais, id), open = getting === id;
             return (
               <li key={id}>

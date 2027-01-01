@@ -576,7 +576,7 @@ test("Team on this board saves the default for this board only, with Save", asyn
   await click(button("Default teammate"));
   await click([...document.querySelectorAll<HTMLElement>('[role="option"]')].find(el => el.textContent?.includes("@codex"))!);
   expect(sent).toEqual([]);
-  expect(document.querySelectorAll(".bset-ai-head .badge.plan").length).toBe(0);
+  expect(document.querySelectorAll(".bset-yai .badge.plan").length).toBe(0);
   await click(button("Save"));
   expect(sent).toEqual([{ method: "POST", path: path + "/default", body: { name: "codex", scope: "board", expected: { coreRevision: 0, default: "claude", boardOverride: null } } }]);
   expect(button("Default teammate").textContent).toContain("@codex");
@@ -796,6 +796,7 @@ test("Team Make default and Use core agent refresh the selected teammate after e
 
 test("Team reports saved groups and retries only the failed starter", async () => {
   await settings(true);
+  await click(document.querySelector<HTMLElement>('[data-ai="claude"] .bset-yai-head')!);
   await choose("Claude effort", "high");
   await choose("Small jobs", "@claude");
   await choose("Default teammate", "@claude");

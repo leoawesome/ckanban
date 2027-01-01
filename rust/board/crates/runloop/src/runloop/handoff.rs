@@ -25,7 +25,7 @@ use super::seat::Seat;
 use crate::index::desk;
 use crate::index::ticket::Tk;
 use crate::provider::choice::{self, AiInfo};
-use crate::provider::{CLAUDE, CODEX, PROVIDER_IDS, conversation_provider, known_provider, provider_name};
+use crate::provider::{CLAUDE, CODEX, PROVIDER_IDS, conversation_provider, in_use, known_provider, provider_name};
 
 /// The most words a hand-off summary has (the whole text, its sections capped first).
 pub const SUMMARY_WORDS: usize = 2000;
@@ -126,6 +126,9 @@ pub fn usage_limit(usage: &Value) -> (bool, Option<String>) {
 /// An AI's setup entry from `/api/providers` (None: not probed yet): (ready, why not).
 pub fn setup_state(id: &str, entry: Option<&Value>) -> (bool, Option<String>) {
     let name = provider_name(id);
+    if in_use::removed(id) {
+        return (false, Some(in_use::gone_words(id)));
+    }
     let Some(e) = entry else { return (true, None) };
     if e.get("installed") != Some(&Value::Bool(true)) {
         return (false, Some(format!("{name} isn't installed on this Mac.")));
@@ -145,6 +148,13 @@ impl RunLoop {
     /// Claude's sign-in as the board's check last saw it (None: no check in this process).
     pub fn claude_login(&self) -> Option<Arc<dyn crate::provider::catalog::ClaudeLogin>> {
         self.catalog.get()?.claude_login().cloned()
+    }
+
+    /// `ai`'s setup entry, asked from its program now. Blocking.
+    pub fn ai_setup_now(&self, ai: &str) -> Option<Value> {
+        let c = self.catalog.get()?;
+        let list = self.rt.block_on(c.probed())?;
+        list.iter().find(|e| e["id"] == ai).cloned()
     }
 
     /// Every AI's state for a hand-off, Codex first. Blocking (waits for the first probe if none is kept yet).
@@ -231,6 +241,9 @@ impl RunLoop {
         if !known_provider(to) {
             return Some((400, format!("\"{to}\" is not an AI. Use {}.", crate::provider::provider_help())));
         }
+        if let Some(why) = in_use::refusal(to) {
+            return Some((409, why));
+        }
         if from == to {
             return Some((400, format!("This ticket's chat is already with {}.", provider_name(to))));
         }
@@ -264,7 +277,7 @@ impl RunLoop {
         let ais: Vec<Value> = self
             .ai_states()
             .into_iter()
-            .filter(|_| self.who(slug).is_none_or(|w| !w.personal))
+            .filter(|s| !in_use::removed(s.id) && self.who(slug).is_none_or(|w| !w.personal))
             .map(|mut s| {
                 if let Some((ai, reset)) = &paused_on
                     && ai == s.id
@@ -358,7 +371,13 @@ impl RunLoop {
         let old = self.seat_of(slug, t0);
         let chat = conversation_provider(&t0.json).map(str::to_string);
         let (from, to) = (chat.clone().unwrap_or_else(|| old.ai.to_string()), seat.ai);
-        let reason = if t0.s("outcome") == Some("limit") || desk::waits_to_start(t0) { "limit" } else { "choice" };
+        let reason = if t0.s("outcome") == Some("limit") || desk::waits_to_start(t0) {
+            "limit"
+        } else if in_use::removed(&from) {
+            "removed"
+        } else {
+            "choice"
+        };
         let people = self.who(slug);
         let names = (if old.teammate.is_some() || old.ai == from { old.label(people.as_deref()) } else { provider_name(&from).to_string() }, seat.label(people.as_deref()));
         let summary = chat.is_some().then(|| self.handoff_summary_named(slug, t0, (&from, &names.0), (to, &names.1), reason));
@@ -484,10 +503,14 @@ impl RunLoop {
     }
 
     /// `handoff_summary` with the names to call both by (a teammate's handle and its AI).
-    fn handoff_summary_named(&self, slug: &str, t: &Tk, (_from, f): (&str, &str), (to, n): (&str, &str), reason: &str) -> String {
+    fn handoff_summary_named(&self, slug: &str, t: &Tk, (from, f): (&str, &str), (to, n): (&str, &str), reason: &str) -> String {
         let mut s = format!(
             "# Hand-off from {f}\nThis ticket was worked by {f} until now, when {}. You ({n}) take over in a new chat: you don't have {f}'s chat in mind, but can look things up in it with search_chat. This summary says where it stands. Look at the files before you change anything and continue from their current state; don't redo work that is already done.\n\n## Ticket\n{}\n",
-            if reason == "limit" { format!("{f} reached its usage limit") } else { "the user handed it to you".to_string() },
+            match reason {
+                "limit" => format!("{f} reached its usage limit"),
+                "removed" => format!("the user removed {} from the board's AIs", provider_name(from)),
+                _ => "the user handed it to you".to_string(),
+            },
             cap(&t.title, 60)
         );
         // Early: the summary is cut at its end.

@@ -3,7 +3,7 @@
 // sheet on a phone) with Who and an effort step (Lower / Teammate's / Higher). What a row means and saves: taskWho.ts.
 import { useCallback, useEffect, useId, useState } from "react";
 import { botNames } from "../../hooks/botNames";
-import { api, type Profile } from "../../lib/api";
+import { api, subscribe, type Profile } from "../../lib/api";
 import type { ProviderInfo } from "../../lib/api/types/providers";
 import type { BoardTeammate, BoardTeammates } from "../../lib/api/types/teammates";
 import { claudeDefaultEffort, pickerLabel, TASK_ROWS, type ProviderId } from "../../lib/models";
@@ -34,7 +34,11 @@ export function useBoardTeammates(slug: string) {
       setState({ list: null, failed: true });
     }
   }, [slug]);
-  useEffect(() => { void load(); }, [load]);
+  useEffect(() => {
+    void load();
+    // Removing an AI changes who is on the team, also from another device.
+    return subscribe((e) => { if (e.type === "ais.updated") void load(); });
+  }, [load]);
   const saveDefault = async (core: string | undefined, local: string | undefined) => {
     if (!state.list) throw new Error("Reload the teammates before saving.");
     const list = await api.setDefaultTeammate(slug, core ?? local ?? "", core ? "core" : local ? "board" : "inherit",

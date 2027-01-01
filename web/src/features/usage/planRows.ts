@@ -142,7 +142,7 @@ const BOTS: NamedBot[] = ["codex", "gemini", "grok"];
 /** The other AIs that report plan windows (signed in), in the server's order. */
 export function otherRows(list: ProviderInfo[] | null, now = Date.now()): PlanRow[] {
   return settleRows((list ?? []).flatMap((info) => {
-    if (info.id === "claude" || !BOTS.includes(info.id as NamedBot)) return [];
+    if (info.id === "claude" || info.removed || !BOTS.includes(info.id as NamedBot)) return [];
     // now=0: keep the saved reset times so settleRows marks a passed window "Reset, updating" (aiWindows drops them).
     const ws = aiWindows(info, 0);
     if (!ws.length) return [];

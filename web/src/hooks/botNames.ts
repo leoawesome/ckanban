@@ -1,5 +1,6 @@
 import { createContext, useContext } from "react";
 import type { BoardTeammates } from "../lib/api/types/teammates";
+import { AI_NAMES, type ProviderId } from "../lib/models";
 
 const ID = /^[a-f0-9]{32}$/;
 
@@ -13,10 +14,12 @@ export interface OwnerNames {
 }
 
 // Build once for the board. Archived owners are display-only and never enter a picker.
-export function botNames(list?: BoardTeammates | null): OwnerNames {
+// `removed`: the AIs the user removed; what such an AI wrote itself (no teammate) counts as deleted until it is added back.
+export function botNames(list?: BoardTeammates | null, removed: ProviderId[] = []): OwnerNames {
   const names = new Map(list?.legacyOwners?.map(m => [m.name, m.deleted ? m.handle ?? m.label : m.label]));
   const gone = new Map(list?.legacyOwners?.flatMap(m => m.deleted ? [[m.name, m.label]] : []));
   for (const m of list?.teammates ?? []) names.set(m.name, m.handle ?? m.name);
+  for (const ai of removed) if (!names.has(ai)) gone.set(ai, AI_NAMES[ai]);
   const name = (id: string, knownOnly = false) => {
     const name = names.get(id);
     // History can outlive the teammate. Never use a routing key as a display name there.

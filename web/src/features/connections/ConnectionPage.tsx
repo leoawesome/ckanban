@@ -7,6 +7,7 @@ import { useBackEntry } from "../../app/backEntry";
 import { useDiscardAsk } from "../../hooks/useDiscardAsk";
 import { useKeepFocusVisible } from "../../hooks/useKeepFocusVisible";
 import { usePhone } from "../../hooks/usePhone";
+import { offeredAis, useProviders } from "../../hooks/useProviders";
 import { timeAgo } from "../../lib/time";
 import { SAVED_SHOW_MS, unsavedText } from "../settings/boardSettingsText";
 import { AI_IDS, AI_NAMES, aiOffReason, changeWarning, connectionBadge, connectionHint, pageStatus, removeText, signInLabel } from "./connectionText";
@@ -35,6 +36,7 @@ export function ConnectionPage({ c, state, onBack, onChanged, onSignIn, signingI
 }) {
   const close = useModalClose();
   const ids = useId();
+  const theirs = offeredAis(useProviders());
   const [name, setName] = useState(c.name);
   const [renaming, setRenaming] = useState(false);
   const [ais, setAis] = useState(c.ais);
@@ -142,7 +144,7 @@ export function ConnectionPage({ c, state, onBack, onChanged, onSignIn, signingI
         <section className="cx-section" aria-labelledby={`${ids}-ai`}>
           <h4 id={`${ids}-ai`}>Which AIs can use it</h4>
           <p className="muted small">The board keeps the sign-in. An AI that is off here never sees {c.name}'s tools.</p>
-          {AI_IDS.map((id: AiId) => {
+          {theirs.map((id: AiId) => {
             const why = aiOffReason(state, id);
             return (
               <label key={id} className={`cx-switch${why ? " off" : ""}`}>
@@ -178,7 +180,7 @@ export function ConnectionPage({ c, state, onBack, onChanged, onSignIn, signingI
           {noBoards && !footShown && <span className="muted small">Pick at least one board.</span>}
         </section>
 
-        <div className="cx-warn" role="note"><WarnIcon size={14} aria-hidden /> <span>{changeWarning(name.trim() || c.name, ais, c.readOnly)}</span></div>
+        <div className="cx-warn" role="note"><WarnIcon size={14} aria-hidden /> <span>{changeWarning(name.trim() || c.name, ais, c.readOnly, theirs)}</span></div>
         {c.usedByNames.length > 0 && <span className="muted small">Used by the automation{c.usedByNames.length === 1 ? "" : "s"} {c.usedByNames.join(", ")}.</span>}
 
         <div className="cx-foot">

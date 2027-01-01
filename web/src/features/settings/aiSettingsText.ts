@@ -63,12 +63,22 @@ export function aiWindows(info: ProviderInfo | null, now = Date.now()): AiWindow
   });
 }
 
-/** "ChatGPT Plus" for Codex's "plus", "Max" for Claude's "max"; null when unknown. */
+/** ChatGPT's plans in the words its own site uses. The maker's ids are longer ("self_serve_business_prolite"), so the
+ *  first word found in one names it; the wider words come first. */
+const CHATGPT: [RegExp, string][] = [
+  [/enterprise/, "Enterprise"], [/business|team/, "Business"], [/edu|k12/, "Edu"], [/pro/, "Pro"], [/plus/, "Plus"], [/go\b/, "Go"], [/free/, "Free"],
+];
+
+/** "ChatGPT Plus" for Codex's "plus", "Max plan" for Claude's "max"; null when unknown. */
 export function planName(info: ProviderInfo | null): string | null {
   const raw = (info?.id === "codex" ? (info.usage as CodexUsage | null)?.plan : null) ?? info?.plan;
   if (!raw) return null;
-  const word = raw.replace(/[_-]+/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
-  return info?.id === "codex" && !/^chatgpt/i.test(raw) ? `ChatGPT ${word}` : `${word} plan`;
+  const id = raw.toLowerCase().replace(/[_-]+/g, " ");
+  if (info?.id === "codex") {
+    const known = CHATGPT.find(([is]) => is.test(id));
+    return known ? `ChatGPT ${known[1]}` : "ChatGPT plan";
+  }
+  return `${id.replace(/\b[a-z]/g, (c) => c.toUpperCase())} plan`;
 }
 
 /** Sign-in state and what to do. `mac`: say "Terminal"; elsewhere "a terminal". `noList`: why there is no list to find the

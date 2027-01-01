@@ -1153,7 +1153,7 @@ impl Tickets {
         {
             return ai.into();
         }
-        match t.s("provider").filter(|p| crate::provider::known_provider(p)) {
+        match t.s("provider").filter(|p| crate::provider::known_provider(p) && !crate::provider::in_use::removed(p)) {
             Some(own) => own.to_string(),
             None => {
                 if let Some(w) = self.team().map(|t| t.who(slug)).filter(|w| w.personal)

@@ -14,7 +14,7 @@ use serde_json::Value;
 use super::files::Obj;
 use super::js_str;
 use crate::provider::choice::{self, AiInfo};
-use crate::provider::{CLAUDE};
+use crate::provider::{CLAUDE, in_use};
 use crate::runs::js;
 use crate::team::who::Who;
 
@@ -62,7 +62,8 @@ pub fn check(input: &Obj, base: Option<&Obj>, model: Option<String>, ais: &[AiIn
     let provider = field(input, base, "provider").map(|p| p.to_lowercase());
     let ai = match provider.as_deref() {
         Some(p) => choice::ai_id(p).ok_or_else(|| choice::check_choice(None, p, None, None).err().unwrap_or_default())?,
-        None => CLAUDE,
+        // Nothing picked: what Claude stands for (`in_use::base`).
+        None => crate::provider::in_use::base(),
     };
     let info = ais.iter().find(|i| i.id == ai);
     let mut model = model;
@@ -134,7 +135,11 @@ pub fn worker(s: &Obj, who: &Who) -> Option<Worker> {
         return who.get(t).and_then(|p| who.owner_row(p)).map(|p| Worker { name: name(p), named: true });
     }
     match text("provider").and_then(choice::ai_id) {
-        Some(ai) if who.personal => who.original(ai).map(|p| Worker { name: name(p), named: true }),
+        // An AI the user removed, with no teammate of its own left: the default one does it.
+        Some(ai) if who.personal => {
+            let starter = || who.starter().filter(|_| in_use::removed(ai)).map(|n| Worker { name: n.to_string(), named: false });
+            who.original(ai).map(|p| Worker { name: name(p), named: true }).or_else(starter)
+        }
         Some(ai) => who.of_ai(ai).map(|p| Worker { name: name(p), named: true }),
         None if who.personal => who.default().map(name).map(|name| Worker { name, named: false }),
         None => who.starter().map(str::to_owned).or_else(|| who.default().map(name)).map(|name| Worker { name, named: false }),

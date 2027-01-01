@@ -65,9 +65,11 @@ test("other AIs: Week or Month from the window, plan name, signed-out or empty o
   ];
   const rows = otherRows(list, NOW);
   expect(rows.map((r) => [r.name, r.short?.label ?? null, r.long?.label, r.plan])).toEqual([
-    ["Codex", "5h", "Week", "ChatGPT Team"], ["Gemini", null, "Week", null], ["Grok", null, "Month", null],
+    ["Codex", "5h", "Week", "ChatGPT Business"], ["Gemini", null, "Week", null], ["Grok", null, "Month", null],
   ]);
   expect(meterText(rows[1])).toBe("36%");
+  // One the user removed shows no usage.
+  expect(otherRows(list.map((p) => p.id === "gemini" ? { ...p, removed: true } : p), NOW).map((r) => r.name)).toEqual(["Codex", "Grok"]);
 });
 
 test("tooltip names Claude and each window", () => {

@@ -6,7 +6,8 @@ import { Modal } from "../../components/Modal";
 import type { TeamAi } from "../../lib/api/types/huddle";
 import type { ProviderInfo } from "../../lib/api/types/providers";
 import { machine } from "../../lib/host";
-import { PROVIDERS, type ProviderId } from "../../lib/models";
+import { offeredAis } from "../../hooks/useProviders";
+import type { ProviderId } from "../../lib/models";
 import { OptionRow } from "../desk/rows";
 import { aiOf, defaultModel, modelName } from "../team/runsOn";
 import { GetAi, aiHere } from "./GetAi";
@@ -35,7 +36,7 @@ export function AiSheet({ name, kept, ais, providers, value, onPick, onChecked, 
     <Modal title={`What does ${name} run on?`} onClose={onClose} className="jn-sheet">
       <div className="jn-sheet-in">
         {kept && <p className="muted">The {kept} you picked will stay.</p>}
-        {PROVIDERS.map((id) => {
+        {offeredAis(providers).map((id) => {
           const ready = !!aiOf(ais, id)?.ready, here = aiHere(providers, ais, id);
           const model = startModel(ais, id);
           return (

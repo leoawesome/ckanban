@@ -41,10 +41,10 @@ test("the busy line says tickets keep running, and what a waiting update waits f
 });
 
 test("a card never says up to date when the newest version isn't known", () => {
-  expect(versionLine(tool("grok"))).toEqual({ text: "Version 2.0.15 · 2.0.25 is out", action: "update" });
-  expect(versionLine(tool("grok", { latest: "2.0.15", updateAvailable: false }))).toEqual({ text: "Version 2.0.15", action: "upToDate" });
+  expect(versionLine(tool("grok"))).toEqual({ text: "Version 2.0.15, 2.0.25 is ready", action: "update" });
+  expect(versionLine(tool("grok", { latest: "2.0.15", updateAvailable: false }))).toEqual({ text: "Version 2.0.15, up to date", action: null });
   expect(versionLine(tool("gemini", { latest: null, updateAvailable: false }))).toEqual({ text: "Version 2.0.15", action: null });
-  expect(versionLine(tool("codex", { app: "ChatGPT", latest: null, updateAvailable: false }))).toEqual({ text: "Version 2.0.15 · updates with the ChatGPT app", action: "open" });
-  expect(versionLine(tool("grok", { update: update("failed", { error: "The disk is full." }) }))).toEqual({ text: "Version 2.0.15 · 2.0.25 is out", action: "retry", error: "The disk is full." });
+  expect(versionLine(tool("codex", { app: "ChatGPT", latest: null, updateAvailable: false }))).toEqual({ text: "Version 2.0.15, updates with the ChatGPT app", action: "open" });
+  expect(versionLine(tool("grok", { update: update("failed", { error: "The disk is full." }) }))).toEqual({ text: "Version 2.0.15, 2.0.25 is ready", action: "retry", error: "The disk is full." });
   expect(versionLine(tool("grok", { installed: false }))).toBeNull();
 });

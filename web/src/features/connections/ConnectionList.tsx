@@ -5,7 +5,8 @@ import { useFormDirty } from "../../components/Modal";
 import { WarnIcon } from "../../components/icons";
 import { timeAgo } from "../../lib/time";
 import { openSignIn } from "./passConnect";
-import { AI_IDS, AI_NAMES, connectionBadge, connectionHint, connectionSub, signInLabel, whoText } from "./connectionText";
+import { offeredAis, useProviders } from "../../hooks/useProviders";
+import { AI_NAMES, connectionBadge, connectionHint, connectionSub, signInLabel, whoText } from "./connectionText";
 
 /** One connection in the list (mockup a): name, status, boards, which AIs, and Sign in or Who can use it. */
 export function ConnectionRow({ c, onOpen, onSignIn, signingIn }: {
@@ -17,6 +18,7 @@ export function ConnectionRow({ c, onOpen, onSignIn, signingIn }: {
   const [badge, tone] = connectionBadge(c);
   const hint = connectionHint(c);
   const sign = signInLabel(c);
+  const theirs = offeredAis(useProviders());
   // The main action: sign in when it can't be used yet; a read-only one keeps "Sign in again" on its page.
   const signFirst = !!sign && c.status !== "connected";
   return (
@@ -29,8 +31,8 @@ export function ConnectionRow({ c, onOpen, onSignIn, signingIn }: {
           </div>
           <span className="muted small">{connectionSub(c, timeAgo)}</span>
           {/* The chips read as one line to a screen reader: which AIs and whether automations may use it. */}
-          <div className="cx-ais" role="img" aria-label={whoText(c)} title={whoText(c)}>
-            {AI_IDS.map((id) => <span key={id} className={`cx-ai${c.ais[id] ? "" : " off"}`}>{AI_NAMES[id]}</span>)}
+          <div className="cx-ais" role="img" aria-label={whoText(c, theirs)} title={whoText(c, theirs)}>
+            {theirs.map((id) => <span key={id} className={`cx-ai${c.ais[id] ? "" : " off"}`}>{AI_NAMES[id]}</span>)}
             <span className={`cx-ai${c.automations ? "" : " off"}`}>Automations</span>
           </div>
           {hint && <div className="cx-hint small"><WarnIcon size={12} aria-hidden /> <span>{hint}</span></div>}

@@ -124,6 +124,10 @@ impl RunLoop {
         if js::trim(question).is_empty() {
             return Err("the question is empty".into());
         }
+        // Claude answers every one of these, whichever AI works the ticket asked.
+        if let Some(why) = crate::provider::in_use::refusal(CLAUDE) {
+            return Err(format!("{why} Until then read the ticket's chat with search_chat and read_chat."));
+        }
         let label = format!("{} \"{}\"", target.id, target.title);
         let sid = ts(&target, "sessionId").unwrap_or("").to_string();
         // The chat is looked for with its own AI's history: a Codex, Gemini or Grok conversation isn't in Claude's.

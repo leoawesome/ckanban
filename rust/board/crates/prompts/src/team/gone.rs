@@ -45,7 +45,7 @@ fn each(list: &Value) -> impl Iterator<Item = (Option<&str>, &Value)> {
 
 impl Store {
     /// `change` on the list as it is, again when somebody else saved in between. `f` may run more than once.
-    fn change_now(&self, f: impl Fn(&mut Index) -> io::Result<()>) -> io::Result<()> {
+    pub(super) fn change_now(&self, f: impl Fn(&mut Index) -> io::Result<()>) -> io::Result<()> {
         let mut last = Ok(());
         for _ in 0..5 {
             let i = self.current()?;

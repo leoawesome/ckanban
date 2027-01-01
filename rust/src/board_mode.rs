@@ -768,6 +768,8 @@ pub async fn prepare(root: &Path, public_port: u16, remote_port: u16) -> Result<
     let hc = helper.core.clone();
     runs.set_user_typed(Arc::new(move || hc.user_typed()));
     let h = helper.clone();
+    let a = agents.clone();
+    mates.on_ai_removed(Arc::new(move |ai| a.ai_removed(ai)));
     mates.on_alerts_job(Arc::new(move |by, off| h.set_alerts_job(by, off)));
     start_teammates(&core, &mates, desks);
     let dreaming = ckanban_board::dreaming::Dreaming::new(ckanban_board::dreaming::Deps {
@@ -2683,6 +2685,9 @@ impl BoardMode {
         }));
         let (team, catalog) = (self.team.clone(), self.catalog.clone());
         claude.set_needed(Arc::new(move || {
+            if ckanban_board::provider::in_use::removed(ckanban_board::provider::CLAUDE) {
+                return Some(false);
+            }
             let list = catalog.kept();
             // Asked only when there is something to tell.
             crate::outside::claude_signin::needed(list.as_ref().map(|l| l.as_slice()), || team.claude_in_use())
@@ -3112,6 +3117,9 @@ fn team_words(method: &str, parts: &[String], body: &[u8], answer: &Value) -> St
     let text = |k: &str| b.get(k).and_then(Value::as_str).unwrap_or("").trim().to_string();
     let named = |i: usize| if p(i).is_empty() { text("name") } else { p(i).to_string() };
     let what = match (p(2), method, p(3), p(4)) {
+        ("ais", "GET", ..) => String::new(),
+        ("ais", _, "undo-remove", _) => format!("Put {} back among the AIs", answer["restored"]["name"].as_str().unwrap_or("an AI")),
+        ("ais", ..) => format!("Removed {} from the AIs of all boards", answer["removed"]["name"].as_str().unwrap_or("an AI")),
         ("memory", "DELETE", ..) => format!("Took {} out of the memory", p(3)),
         ("memory", "PUT", ..) => format!("Changed {} in the memory: {}", p(3), text("text")),
         ("memory", ..) => format!("Saved to the memory: {}", text("text")),

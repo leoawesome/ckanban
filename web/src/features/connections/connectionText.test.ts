@@ -78,6 +78,9 @@ test("no technical words on screen", () => {
 
 test("the chips in words", () => {
   expect(whoText(conn({ ais: { claude: true, codex: true, gemini: false, grok: false } }))).toBe("On for Claude, Codex and automations. Off for Gemini and Grok.");
+  // An AI the user removed isn't named at all.
+  expect(whoText(conn({ automations: false }), ["claude", "codex"])).toBe("On for Claude and Codex. Off for automations.");
+  expect(changeWarning("X", { claude: true, codex: true, gemini: true, grok: true }, false, ["claude"])).toBe("Claude can read and change your X data in their runs.");
   expect(whoText(conn({ automations: false }))).toBe("On for Claude, Codex, Gemini and Grok. Off for automations.");
 });
 

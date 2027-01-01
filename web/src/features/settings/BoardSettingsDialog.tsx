@@ -40,10 +40,11 @@ export function BoardSettingsDialog(props: BoardProps) {
 }
 
 /** `scope`: the board whose own choices show; "" is all boards. */
-export function TeamDefaults({ slug, scope, onScope: setScope, reload, onDirty, openAccounts }: {
+export function TeamDefaults({ slug, scope, onScope: setScope, reload, onDirty, openAccounts, onAddTeammate }: {
   slug: string; scope: string; onScope: (scope: string) => void; reload: () => void; onDirty: (v: boolean) => void;
-  /** Starts at the Claude card with its accounts open. */
+  /** Starts at Claude's row with its accounts open. */
   openAccounts?: boolean;
+  onAddTeammate?: () => void;
 }) {
   const [boards, setBoards] = useState<Profile[]>([]);
   const [dirty, setDirty] = useState(false);
@@ -52,18 +53,20 @@ export function TeamDefaults({ slug, scope, onScope: setScope, reload, onDirty, 
   useEffect(() => { api.profiles().then(setBoards).catch(e => setBoardError(e.message)); }, []);
   useEffect(() => { onDirty(dirty); return () => onDirty(false); }, [dirty, onDirty]);
   return <>
-    <div className="bset-scope"><b>Settings for</b>
+    <div className="bset-scope">
+      <span className="bset-row-text"><b>Settings for</b>
+        <small className="bset-row-help">{scope ? "A choice that says Same as all boards follows changes made for all boards." : "Every board uses these unless it has its own."}</small></span>
       <Select ariaLabel="Settings for" value={scope} onChange={v => ask.leave(() => { setDirty(false); setScope(v); })}
         options={[{ value: slug, label: "This board" }, { value: "", label: "All boards" },
           ...boards.filter(p => p.slug !== slug).map(p => ({ value: p.slug, label: p.name }))]} />
     </div>
     {boardError && <p role="alert">{boardError}</p>}
-    <SettingsPage key={scope} slug={scope || slug} shared={!scope} onDirty={setDirty} reload={reload} openAccounts={openAccounts} />
+    <SettingsPage key={scope} slug={scope || slug} shared={!scope} onDirty={setDirty} reload={reload} openAccounts={openAccounts} onAddTeammate={onAddTeammate} />
     {ask.dialog}
   </>;
 }
 
-type TeamProps = { slug: string; shared: boolean; openAccounts?: boolean; onDirty: (v: boolean) => void; reload: () => void };
+type TeamProps = { slug: string; shared: boolean; openAccounts?: boolean; onAddTeammate?: () => void; onDirty: (v: boolean) => void; reload: () => void };
 
 function SettingsPage(props: BoardProps | TeamProps) {
   const slug = "slug" in props ? props.slug : props.profile.slug;
@@ -231,10 +234,8 @@ function Editor({ data, page }: { data: Defaults; page: BoardProps | TeamProps }
                 api.chatPage().then((c) => setChatsHere(c?.on === true && c.home === profile.slug), () => {}); }} />
             </> : <>
             <h3 className="sr-only">{shared ? "Settings for all boards" : `Settings for ${board.name}`}</h3>
-            <p className="bset-sec-intro">{shared ? "Every board uses these unless it has its own."
-              : "A choice that says Same as all boards follows changes made for all boards."}</p>
             <AiSection shared={shared} defaults={data.shared} small={small} setSmall={setSmall} sharedSmall={data.small}
-              core={core} local={local} onCore={setCorePick} starter={starter} onStarter={setPick} f={f} team={scopedTeam} openAccounts={embedded && page.openAccounts} />
+              core={core} local={local} onCore={setCorePick} starter={starter} onStarter={setPick} f={f} team={scopedTeam} mates={team.list?.teammates ?? null} slug={profile.slug} openAccounts={embedded && page.openAccounts} onAddTeammate={embedded ? page.onAddTeammate : undefined} />
             <TasksGroup f={f} team={scopedTeam} list={list} inUse={inUse} defaults={shared ? undefined : data.shared} />
             {shared && <ChatPageGroup />}
             </>}

@@ -136,6 +136,8 @@ const SHUTDOWN_LIMIT: Duration = Duration::from_secs(25);
 /// board stops for good or restarts.
 async fn dev(parent: Option<i32>, helper: Option<&cli::start_again::Helper>) -> u8 {
     let root = settings::data_root();
+    // Which AIs the user removed, before anything can start one.
+    ckanban_board::provider::in_use::load(&root);
     let config = std::fs::read_to_string(root.join("config.json")).ok();
     let env_port = std::env::var("CKANBAN_PORT").ok();
     let public_port = settings::board_port(env_port.as_deref(), config.as_deref());

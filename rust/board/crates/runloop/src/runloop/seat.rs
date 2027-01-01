@@ -142,8 +142,8 @@ impl RunLoop {
     /// Who sits at this desk now, including the saved name of a deleted teammate.
     pub fn seat_of(&self, slug: &str, t: &Tk) -> Seat {
         let ai = choice::ai_id(&self.tickets.provider_of(slug, t, self.profile(slug).as_ref())).unwrap_or(CLAUDE);
-        let change = t.s("teammate").filter(|id| crate::team::memory::personal_id(id))
-            .and_then(|_| self.who(slug)).and_then(|w| crate::index::desk::agent_change(t, &w));
+        let change = (t.s("teammate").is_some_and(crate::team::memory::personal_id) || crate::index::desk::names_removed(t)).then(|| self.who(slug)).flatten()
+            .and_then(|w| crate::index::desk::agent_change(t, &w));
         let s = |k: &str| change.as_ref().and_then(|m| m.get(k)).or_else(|| t.get(k))
             .and_then(Value::as_str).filter(|s| !s.is_empty()).map(str::to_string);
         let seat = self.at_desk(slug, t);

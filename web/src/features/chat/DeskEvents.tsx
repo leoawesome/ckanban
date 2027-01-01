@@ -8,6 +8,7 @@ import { toast } from "../../components/toast";
 import { fullTime } from "../../lib/time";
 import { DeletedMark } from "../../components/DeletedMark";
 import { authorName, useOwnerName } from "../../hooks/botNames";
+import { AI_NAMES } from "../../lib/models";
 import { seatsIn } from "../huddle/meetingPeople";
 import { at } from "../ticket/deskView";
 import { EarlierChat } from "./EarlierChat";
@@ -32,7 +33,8 @@ export function CarriedOn({ slug, ticket, entry, old, tries, onError }: {
   const said = (id?: string | null) => id && name(id, true) && authorName(name, id);
   const from = said(h.fromTeammate), to = said(h.toTeammate);
   const title = from ? `Earlier chat with ${from}` : "Earlier chat";
-  const canUndo = !old && ticket.desk?.undo?.at === h.at;
+  // What an AI left behind comes back with the AI, not ticket by ticket.
+  const canUndo = !old && h.reason !== "removed" && ticket.desk?.undo?.at === h.at;
   const undo = async () => {
     setBusy(true);
     try {
@@ -49,10 +51,11 @@ export function CarriedOn({ slug, ticket, entry, old, tries, onError }: {
     <>
       {h.reason === "limit" && <DeskEvent time={h.at} old={old}>{from ? <>{from}<DeletedMark who={h.fromTeammate} /></> : "The teammate"} ran out of credit</DeskEvent>}
       <DeskEvent time={h.at} old={old}>
-        <span>{to ? <>Handed to {to}<DeletedMark who={h.toTeammate} /></> : "Ticket handed over"}</span>
+        {h.reason === "removed" ? <span>{AI_NAMES[h.from]} was removed. {to ? <>{to}<DeletedMark who={h.toTeammate} /> carries on here</> : "Its work goes on here"}</span> :
+        <span>{to ? <>Handed to {to}<DeletedMark who={h.toTeammate} /></> : "Ticket handed over"}</span>}
         {canUndo && <button type="button" className="link-btn" disabled={busy || deskLocked(ticket)} onClick={() => void undo()}>Undo</button>}
         <button type="button" className="link-btn quiet" aria-haspopup="dialog" onClick={() => setOpen(true)}>{title}</button>
-        <DeletedMark who={h.fromTeammate} />
+        {h.reason !== "removed" && <DeletedMark who={h.fromTeammate} />}
       </DeskEvent>
       {open && <EarlierChat slug={slug} ticketId={ticket.id} earlier={h.earlier} title={title} summary={h.summary} author={from} by={h.fromTeammate} tries={tries} onClose={() => setOpen(false)} />}
     </>

@@ -8,7 +8,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use ckanban_board::provider::catalog::Catalog;
-use ckanban_board::provider::{CLAUDE, provider_name};
+use ckanban_board::provider::{CLAUDE, in_use, provider_name};
 use ckanban_board::team::people::{does, label};
 use ckanban_board::team::presets::{MAIN_PRESET, ai_of};
 use ckanban_board::team::who::Who;
@@ -52,7 +52,7 @@ fn faces(team: &Team, slug: Option<&str>, kept: &[Value], login: Option<bool>) -
             "why": work.why,
         })
     };
-    let ais = std::iter::once(CLAUDE).chain(OTHER_AIS).filter(|ai| installed(ai));
+    let ais = std::iter::once(CLAUDE).chain(OTHER_AIS).filter(|ai| installed(ai) && !in_use::removed(ai));
     let mut list: Vec<Value> = ais.filter(|_| !personal).map(|ai| one(ai.to_string(), ai, who.as_ref().and_then(|w| w.of_ai(ai)))).collect();
     if let Some(w) = &who {
         let infos = team.ais();

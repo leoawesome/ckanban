@@ -1,0 +1,23 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://ckanban.dev/contracts/schemas/ais.schema.json",
+  "title": "Removed AIs",
+  "description": "ais.json in the data folder root: the AIs the user removed from \"Your AIs\", for all boards. Missing, or an AI that isn't in it: in use. A file that can't be read counts as nothing removed and is never written over. Pretty JSON, final newline, atomic.",
+  "type": "object",
+  "additionalProperties": true,
+  "required": ["removed"],
+  "properties": {
+    "removed": {
+      "type": "object",
+      "description": "AI id (claude, codex, gemini, grok) to its removal.",
+      "additionalProperties": {
+        "type": "object",
+        "required": ["at", "instead"],
+        "properties": {
+          "at": { "type": "string", "description": "ISO time." },
+          "instead": { "type": "string", "description": "The AI that took over: where a setting means Claude without saying so and Claude is removed, this one is meant." }
+        }
+      }
+    }
+  }
+}
