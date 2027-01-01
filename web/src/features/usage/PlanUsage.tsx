@@ -77,7 +77,7 @@ function Line({ cell, now, onUse, useLink }: { cell: PlanCell; now: number; onUs
       <span className="plan-reset" title={cell.resetsAt ? fullTime(cell.resetsAt) : undefined}>{reset}</span>
     </>
   );
-  const cls = `plan-line${pct >= 100 ? " full" : ""}`;
+  const cls = `usage-plan-line${pct >= 100 ? " full" : ""}`;
   if (!onUse) return <span className={cls}>{body}</span>;
   return (
     <button ref={useLink} type="button" className={`${cls} plan-use-link`} title="What used the 5 hours" onClick={onUse}>

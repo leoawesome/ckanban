@@ -26,7 +26,19 @@ afterEach(async () => {
   await act(async () => root?.unmount());
   document.body.innerHTML = "";
 });
-const lines = () => [...document.querySelectorAll(".plan-row")].map((r) => [...r.querySelectorAll(".plan-line")].map((l) => `${l.querySelector(".plan-label")!.textContent} ${l.querySelector("b")!.textContent}`));
+const lines = () => [...document.querySelectorAll(".plan-row")].map((r) => [...r.querySelectorAll(".usage-plan-line")].map((l) => `${l.querySelector(".plan-label")!.textContent} ${l.querySelector("b")!.textContent}`));
+
+test("the usage grid leaves task progress in a flex row", async () => {
+  const style = document.createElement("style");
+  style.textContent = await Bun.file(new URL("../../app/styles.css", import.meta.url)).text();
+  document.body.append(style);
+  const progress = document.createElement("span");
+  progress.className = "plan-line";
+  document.body.append(progress);
+  await show([claude]);
+  expect(getComputedStyle(progress).display).toBe("flex");
+  expect(getComputedStyle(document.querySelector(".plan-label")!.parentElement!).display).toBe("grid");
+});
 
 test("each AI gets a line per limit it has", async () => {
   await show([claude, grok]);

@@ -4196,12 +4196,12 @@ button.pill:hover { color: var(--text); }
 .plan-row + .plan-row { border-top: 1px solid var(--border); }
 .plan-name { font-size: var(--fs-md); font-weight: 600; line-height: 28px; }
 .plan-lines { display: grid; min-width: 0; }
-.plan-line { display: grid; grid-template-columns: 48px minmax(0, 1fr) 48px var(--usage-reset-w); column-gap: var(--sp-3); align-items: center; min-height: 28px; font-size: var(--fs-sm); }
+.usage-plan-line { display: grid; grid-template-columns: 48px minmax(0, 1fr) 48px var(--usage-reset-w); column-gap: var(--sp-3); align-items: center; min-height: 28px; font-size: var(--fs-sm); }
 .plan-label { display: inline-flex; align-items: center; gap: var(--sp-1); color: var(--muted); }
-.plan-line .usage-bar { margin: 0; }
-.plan-line b { font-size: var(--fs-lg); font-weight: 600; text-align: right; font-variant-numeric: tabular-nums; }
+.usage-plan-line .usage-bar { margin: 0; }
+.usage-plan-line b { font-size: var(--fs-lg); font-weight: 600; text-align: right; font-variant-numeric: tabular-nums; }
 .plan-reset { font-size: var(--fs-xs); color: var(--muted); text-align: right; font-variant-numeric: tabular-nums; }
-.plan-line.full :is(b, .plan-reset) { color: var(--err); }
+.usage-plan-line.full :is(b, .plan-reset) { color: var(--err); }
 .plan-plan { font-size: var(--fs-xs); color: var(--muted); }
 .plan-chips { display: flex; flex-wrap: wrap; gap: var(--sp-2); margin-top: var(--sp-1); }
 .plan-chip { padding: 0 var(--sp-2h); border-radius: var(--r-pill); background: var(--surface-2); color: var(--muted); font-size: var(--fs-2xs); font-weight: 600; white-space: nowrap; }
@@ -5965,7 +5965,7 @@ a.btn.pa-link { align-self: flex-start; color: var(--text); text-decoration: non
   .usage-box-list > .plan-note, .usage-box-list > p { margin-block: var(--sp-3); }
   .usage-box-list > .plan-resets { margin-block: var(--sp-2) 0; }
   .usage-box .plan-row { grid-template-columns: 52px minmax(0, 1fr); }
-  .usage-box .plan-line { grid-template-columns: 42px minmax(0, 1fr) 46px 104px; column-gap: var(--sp-2h); }
+  .usage-box .usage-plan-line { grid-template-columns: 42px minmax(0, 1fr) 46px 104px; column-gap: var(--sp-2h); }
   .usage-box .plan-plan { display: none; }
   .usage-box .plan-foot { padding-block: var(--sp-3); }
   .usage-box .plan-use-link { min-height: var(--tap); }
