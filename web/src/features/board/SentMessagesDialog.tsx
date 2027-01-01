@@ -15,7 +15,7 @@ const words = (e: unknown) => (e instanceof Error ? e.message : String(e));
  * Menu > Sent messages: what goes out without asking (each with Remove), and the messages teammates sent on every
  * board, newest first, a page at a time.
  */
-export function SentMessagesDialog({ onClose, onOpenTicket }: { onClose: () => void; onOpenTicket: (board: string, id: string) => void }) {
+export function SentMessagesDialog({ onClose, onOpenTicket, onOpenChat }: { onClose: () => void; onOpenTicket: (board: string, id: string) => void; onOpenChat: (bot: string) => void }) {
   const [rules, setRules] = useState<AlwaysOk[] | null>(null);
   const [rows, setRows] = useState<SentMessage[] | null>(null);
   const [before, setBefore] = useState<number | null>(null);
@@ -104,7 +104,7 @@ export function SentMessagesDialog({ onClose, onOpenTicket }: { onClose: () => v
             <EmptyState icon={<SendIcon size={20} />} title="No messages yet">When a teammate sends a message you approved, it shows here with who got it and when.</EmptyState>
           ) : (
             <ul className="sent-list" aria-labelledby="sent-rows">
-              {rows.map((m) => <Row key={`${m.id}-${m.at}`} m={m} onOpenTicket={onOpenTicket} />)}
+              {rows.map((m) => <Row key={`${m.id}-${m.at}`} m={m} onOpenTicket={onOpenTicket} onOpenChat={onOpenChat} />)}
             </ul>
           )}
           {before !== null && <button type="button" className="btn ghost sent-more" disabled={busy === "more"} onClick={() => void more()}>{busy === "more" ? "Loading…" : "Show more"}</button>}
@@ -114,7 +114,7 @@ export function SentMessagesDialog({ onClose, onOpenTicket }: { onClose: () => v
   );
 }
 
-function Row({ m, onOpenTicket }: { m: SentMessage; onOpenTicket: (board: string, id: string) => void }) {
+function Row({ m, onOpenTicket, onOpenChat }: { m: SentMessage; onOpenTicket: (board: string, id: string) => void; onOpenChat: (bot: string) => void }) {
   const [open, setOpen] = useState(false);
   const at = sentTime(m.at);
   // Folded at 3 lines (.sent-text); a rough measure is enough to offer the rest.
@@ -129,7 +129,8 @@ function Row({ m, onOpenTicket }: { m: SentMessage; onOpenTicket: (board: string
         <div className="sent-foot">
           {long && <button type="button" className="link-btn" aria-expanded={open} onClick={() => setOpen(!open)}>{open ? "Show less" : "Show all"}</button>}
           {safeHref(m.link) && <a className="send-link" href={safeHref(m.link)} target="_blank" rel="noreferrer">Open the chat</a>}
-          <button type="button" className="link-btn" title={m.title} onClick={() => onOpenTicket(m.board, m.ticketId)}>Open the ticket</button>
+          {m.ticketId ? <button type="button" className="link-btn" title={m.title} onClick={() => onOpenTicket(m.board, m.ticketId!)}>Open the ticket</button>
+            : m.bot && <button type="button" className="link-btn" onClick={() => onOpenChat(m.bot!)}>Open {m.title}</button>}
         </div>
       </div>
     </li>

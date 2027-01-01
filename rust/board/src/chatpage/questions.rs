@@ -9,6 +9,8 @@
 //!   whether the message is in the chat.
 //! - One of a hidden or deleted teammate, or of an earlier home of the chats, isn't listed and counts nowhere. It is there
 //!   again when its chat is.
+//! - A form (`ask_questions`) is one of them too, with `form: {uuid, count}`: its questions stand on its card in the chat
+//!   (`cards.rs`), and how it ended is written there as well (`form_ended`). One form at a time in a chat.
 
 use std::io::Write;
 
@@ -17,6 +19,7 @@ use serde_json::{Value, json};
 
 use super::news::quote;
 use super::{ChatPage, Fail, Place, chats};
+use crate::quickchat::service::cards::finish;
 
 const FILE: &str = "questions.json";
 const CLOSED_FILE: &str = "closed-questions.ndjson";
@@ -117,6 +120,7 @@ fn shown(q: &Value, now: f64) -> Value {
     json!({
         "id": q["id"], "bot": q["bot"], "rev": q["rev"], "at": q["at"], "title": q["title"], "question": q["question"],
         "choices": q["choices"], "background": q["background"], "reply": reply_of(q), "snoozedUntil": put_off(q, now),
+        "form": if q["form"].is_object() { json!({ "card": format!("{}.{}", q["row"].as_u64().unwrap_or(0), text(&q["form"], "uuid")), "count": q["form"]["count"] }) } else { Value::Null },
     })
 }
 
@@ -125,6 +129,8 @@ fn ended(q: &Value) -> &'static str {
     match text(q, "how") {
         "answered" => "answered",
         "dismissed" => "dismissed by the user",
+        "replied" => "the user wrote a message instead",
+        "replaced" => "a newer form took its place",
         _ => "closed by you",
     }
 }
@@ -140,7 +146,11 @@ fn open_text(open: &[&Value], now: f64) -> String {
         .take(TOLD)
         .map(|q| {
             let off = put_off(q, now).map(|u| if u == FOREVER { ", put off by the user".to_string() } else { format!(", put off by the user until {u}") }).unwrap_or_default();
-            format!("- {} {}: {} (saved {}{off})", text(q, "id"), quote(text(q, "title")), quote(text(q, "question")), day(&q["at"]))
+            let what = match q["form"]["count"].as_u64() {
+                Some(n) => format!("your form with {n} question{}", if n == 1 { "" } else { "s" }),
+                None => quote(text(q, "question")),
+            };
+            format!("- {} {}: {what} (saved {}{off})", text(q, "id"), quote(text(q, "title")), day(&q["at"]))
         })
         .collect();
     if open.len() > TOLD {
@@ -192,16 +202,21 @@ impl ChatPage {
         if let Some(q) = list(v, "open").iter_mut().find(|q| q["id"] == id).and_then(Value::as_object_mut) {
             q.shift_remove("sending");
             q.shift_remove("request");
+            q.shift_remove("said");
         }
         self.save_questions(v)
     }
 
-    /// Takes an open one out, `how`: `answered`, `dismissed` or `closed` (by the teammate). The caller holds `lock`.
+    /// Takes an open one out, `how`: `answered`, `dismissed`, `closed` (by the teammate), for a form also
+    /// `replied` (the user wrote a message instead) or `replaced` (by a newer one). The caller holds `lock`.
     fn end(&self, v: &mut Value, id: &str, how: &str, note: Option<&str>) -> Result<Value, Fail> {
         let open = list(v, "open");
         let i = open.iter().position(|q| q["id"] == id).ok_or((404, "This question isn't open any more.".to_string()))?;
         let mut q = open.remove(i);
-        q.as_object_mut().map(|o| o.shift_remove("sending"));
+        let said = q.as_object_mut().and_then(|o| {
+            o.shift_remove("sending");
+            o.shift_remove("said")
+        });
         q["closedAt"] = time::iso(time::now_ms()).into();
         q["how"] = how.into();
         if let Some(n) = note {
@@ -222,7 +237,84 @@ impl ChatPage {
         if let Err(e) = added {
             eprintln!("[board] chat page: the record of closed questions: {e}");
         }
+        self.form_ended(&q, said.as_ref().and_then(Value::as_str));
         Ok(q)
+    }
+
+    /// Writes on a form's card how it ended, as a ticket's chat says it. `said`: the answers.
+    fn form_ended(&self, q: &Value, said: Option<&str>) {
+        let Some(uuid) = q["form"]["uuid"].as_str() else { return };
+        let mut done = json!({ "state": q["how"], "at": q["closedAt"] });
+        if let Some(t) = said {
+            done["text"] = t.into();
+        }
+        if q["note"].is_string() {
+            done["why"] = q["note"].clone();
+        }
+        if let Err((_, e)) = self.d.chats.page_card(text(q, "home"), text(q, "bot"), q["row"].as_u64().unwrap_or(0), uuid, |c| finish(c, done)) {
+            eprintln!("[board] chat page: the form of question {}: {e}", text(q, "id"));
+        }
+    }
+
+    /// A form stands in the chat with its reply `row`: it waits under Needs you from now on. The same card again does
+    /// nothing, but for one whose end wasn't written on it.
+    pub(super) fn ask_form(&self, at: &Place, row: u64, card: &Value) -> Result<(), Fail> {
+        let (uuid, count) = (text(card, "uuid"), card["questions"].as_array().map_or(0, Vec::len));
+        let _l = self.lock.lock();
+        let mut v = self.questions_file()?;
+        let same = |q: &Value| q["form"]["uuid"] == uuid;
+        if list(&mut v, "open").iter().any(same) {
+            return Ok(());
+        }
+        if let Some(q) = list(&mut v, "closed").iter().rfind(|q| same(q)).cloned() {
+            self.form_ended(&q, None);
+            return Ok(());
+        }
+        let older: Vec<String> = list(&mut v, "open").iter().filter(|q| is_at(q, at) && q["form"].is_object() && !q["sending"].is_u64()).map(|q| text(q, "id").to_string()).collect();
+        for id in older {
+            self.end(&mut v, &id, "replaced", None)?;
+        }
+        let first = one_line(text(&card["questions"][0], "question"));
+        let title = Some(one_line(text(card, "title"))).filter(|t| !t.is_empty()).unwrap_or_else(|| first.clone());
+        let id = format!("q_{}", uuid.replace('-', "").get(..10).unwrap_or_default());
+        list(&mut v, "open").push(json!({
+            "id": id, "home": at.home, "bot": at.bot, "at": time::iso(time::now_ms()), "rev": 1, "row": row, "title": title.chars().take(TITLE_MAX).collect::<String>(),
+            "question": first.chars().take(QUESTION_MAX).collect::<String>(), "choices": [], "background": "", "form": { "uuid": uuid, "count": count },
+        }));
+        self.save_questions(&v)
+    }
+
+    /// The user wrote a message instead of answering: the chat's open form is settled by it, as in a ticket.
+    pub(super) fn form_replied(&self, at: &Place) -> Result<(), Fail> {
+        let _l = self.lock.lock();
+        let mut v = self.questions_file()?;
+        let open: Vec<String> = list(&mut v, "open").iter().filter(|q| is_at(q, at) && q["form"].is_object() && !q["sending"].is_u64()).map(|q| text(q, "id").to_string()).collect();
+        for id in open {
+            self.end(&mut v, &id, "replied", None)?;
+        }
+        Ok(())
+    }
+
+    /// Gives the forms among these entries the question to answer (`ask: {id, rev}`), or to open again (`reopen`).
+    pub(super) fn mark_forms(&self, at: &Place, entries: &mut [Value]) {
+        let forms = |e: &Value| e["cards"].as_array().is_some_and(|l| l.iter().any(|c| c["questions"].is_array()));
+        if !entries.iter().any(forms) {
+            return;
+        }
+        let v = {
+            let _l = self.lock.lock();
+            self.questions_file()
+        };
+        let Ok(v) = v else { return };
+        let of = |k: &str, uuid: &str| v[k].as_array().into_iter().flatten().rfind(|q| is_at(q, at) && uuid.ends_with(q["form"]["uuid"].as_str().unwrap_or("-"))).cloned();
+        for c in entries.iter_mut().flat_map(|e| e["cards"].as_array_mut().into_iter().flatten()).filter(|c| c["questions"].is_array()) {
+            let uuid = text(c, "uuid").to_string();
+            if let Some(q) = of("open", &uuid) {
+                c["ask"] = json!({ "id": q["id"], "rev": q["rev"], "sending": q["sending"].is_u64() });
+            } else if let Some(q) = of("closed", &uuid).filter(|q| q["how"] == "dismissed") {
+                c["reopen"] = q["id"].clone();
+            }
+        }
     }
 
     /// `GET /api/chat-page/questions`: `{questions}`, newest first: those whose chat is on the page now.
@@ -268,6 +360,9 @@ impl ChatPage {
                     }
                     if self.answering.lock().contains(id) {
                         return Err((409, "The user has just answered it. Their answer comes as their next message.".into()));
+                    }
+                    if body["close"] != true && list(&mut v, "open").iter().any(|q| q["id"] == id && q["form"].is_object()) {
+                        return Err((400, "This one is a form: it can't be changed. Close it, or ask a new form with ask_questions, which takes its place.".into()));
                     }
                     if body["close"] == true {
                         self.end(&mut v, id, "closed", note.as_deref())?
@@ -343,7 +438,8 @@ impl ChatPage {
 
     /// Marks a question as being answered, so nothing else changes it until `went` or `stayed`. `rev`: what the user saw;
     /// `request`: the message's id, kept with the question, so a repeat after a stop is known.
-    fn take(&self, id: &str, rev: u64, request: Option<&str>) -> Result<Taken, Fail> {
+    /// `said`: the answers, kept beside a form until they are on its card.
+    fn take(&self, id: &str, rev: u64, request: Option<&str>, said: &str) -> Result<Taken, Fail> {
         let _l = self.lock.lock();
         let mut v = self.questions_file()?;
         let q = list(&mut v, "open").iter_mut().find(|q| q["id"] == id).ok_or((409, GONE.to_string()))?;
@@ -357,7 +453,11 @@ impl ChatPage {
             q["request"] = r.into();
         }
         q["sending"] = self.d.chats.page_rows(text(q, "home"), text(q, "bot")).max(1).into();
-        let shown = json!({ "id": id, "title": q["title"], "question": q["question"], "background": q["background"] });
+        let mut shown = json!({ "id": id, "title": q["title"], "question": q["question"], "background": q["background"] });
+        if q["form"].is_object() {
+            shown["form"] = true.into();
+            q["said"] = said.into();
+        }
         self.save_questions(&v)?;
         self.answering.lock().insert(id.to_string());
         Ok(Taken { id: id.to_string(), shown })
@@ -388,7 +488,7 @@ impl ChatPage {
                 _ => return Ok(None),
             }
         };
-        let mut t = self.take(&found.0, found.1, None).map_err(|e| if e.0 == 409 { (409, crate::quickchat::service::page::CHANGED.into()) } else { e })?;
+        let mut t = self.take(&found.0, found.1, None, said).map_err(|e| if e.0 == 409 { (409, crate::quickchat::service::page::CHANGED.into()) } else { e })?;
         t.shown["tapped"] = true.into();
         Ok(Some(t))
     }
@@ -464,12 +564,13 @@ impl ChatPage {
         Some(Place { home: text(q, "home").into(), bot: text(q, "bot").into() })
     }
 
-    pub(super) fn take_question(&self, id: &str, rev: u64, request: Option<&str>) -> Result<Taken, Fail> {
-        self.take(id, rev, request)
+    pub(super) fn take_question(&self, id: &str, rev: u64, request: Option<&str>, said: &str) -> Result<Taken, Fail> {
+        self.take(id, rev, request, said)
     }
 
     /// `POST .../questions/:id/dismiss`, `.../reopen` (its Undo), `.../snooze` `{hours?, forever?}` and `.../unsnooze`.
     pub fn press_question(&self, id: &str, what: &str, body: &Value) -> Result<Value, Fail> {
+        let mut skipped = None;
         {
             let _l = self.lock.lock();
             let mut v = self.questions_file()?;
@@ -477,11 +578,25 @@ impl ChatPage {
                 return Err((409, NOW_ANSWERED.into()));
             }
             match what {
-                "dismiss" => drop(self.end(&mut v, id, "dismissed", None)?),
+                "dismiss" => {
+                    let q = self.end(&mut v, id, "dismissed", None)?;
+                    skipped = Some(q).filter(|q| q["form"].is_object());
+                }
                 "reopen" => {
                     let closed = list(&mut v, "closed");
                     let i = closed.iter().rposition(|q| q["id"] == id && q["how"] == "dismissed").ok_or((409, "This can't be undone any more.".to_string()))?;
-                    let mut q = closed.remove(i);
+                    let mut q = closed[i].clone();
+                    if let Some(uuid) = q["form"]["uuid"].as_str() {
+                        // One that asked since took its place.
+                        if list(&mut v, "open").iter().any(|o| o["form"].is_object() && o["home"] == q["home"] && o["bot"] == q["bot"]) {
+                            return Err((409, "A newer form took its place, so this can't be undone any more.".into()));
+                        }
+                        self.d.chats.page_card(text(&q, "home"), text(&q, "bot"), q["row"].as_u64().unwrap_or(0), uuid, |c| {
+                            c.as_object_mut().map(|o| o.shift_remove("done"));
+                            Ok(())
+                        })?;
+                    }
+                    list(&mut v, "closed").remove(i);
                     for k in ["closedAt", "how", "note"] {
                         q.as_object_mut().map(|o| o.shift_remove(k));
                     }
@@ -507,6 +622,9 @@ impl ChatPage {
                     self.save_questions(&v)?;
                 }
             }
+        }
+        if let Some(q) = skipped {
+            self.d.chats.page_tell(text(&q, "home"), text(&q, "bot"), &format!("They closed your form {} without answering it.", quote(text(&q, "title"))), false);
         }
         self.emit(None);
         self.questions()

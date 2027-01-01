@@ -11,6 +11,7 @@
 
 pub mod answers;
 pub mod asked;
+pub mod cards;
 pub mod chats;
 pub mod decide;
 pub mod desk;

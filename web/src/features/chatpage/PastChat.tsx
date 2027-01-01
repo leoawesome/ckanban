@@ -43,7 +43,7 @@ export function PastChat({ chat, home, hit, newer, current, onOpenTicket, onAsks
     el.focus({ preventScroll: true });
   }, [found]);
   return (
-    <div className="chat qc-thread">
+    <div className="chat ticket-chat">
       <div className="chat-log" ref={scroller} role="log" aria-live="off" aria-label={`Older messages with ${chat.label}`} tabIndex={0}
         onScroll={(e) => {
           const el = e.currentTarget;
@@ -54,7 +54,7 @@ export function PastChat({ chat, home, hit, newer, current, onOpenTicket, onAsks
         {!view && !failed && <div className="muted" role="status"><span className="spinner" /> Loading the message…</div>}
         {failed && <p role="alert">Couldn't load the message. <button type="button" className="btn small" onClick={() => void reload()}>Retry</button></p>}
         {older === "failed" && <div className="load-earlier" role="status"><span className="small">Couldn't load older messages. </span><button type="button" className="btn ghost small" onClick={loadOlder}>Retry</button></div>}
-        <ChatEntries rows={rows} tickets={view?.tickets ?? {}} current={current} later={later} hit={hit.uuid} who={chat} onOpenTicket={onOpenTicket} onAsks={onAsks} onChange={onChange} />
+        <ChatEntries rows={rows} home={home} onPressed={() => void reload()} tickets={view?.tickets ?? {}} current={current} later={later} hit={hit.uuid} who={chat} onOpenTicket={onOpenTicket} onAsks={onAsks} onChange={onChange} />
       </div>
       <div className="chatp-past">
         <span>You're looking at older messages.</span>

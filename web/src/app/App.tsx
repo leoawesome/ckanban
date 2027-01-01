@@ -1893,7 +1893,13 @@ export function App() {
   /** One page for every board, so no key. */
   const chatShownPage = () => (
     <ChatPage page={chatPage} phone={phone} tools={chatTools} onMates={setMatesShown} web={webOpen} onWeb={setWebOpen} onDirty={setSettingsDirty} covered={!!openId} place={chatPlace} onPlace={setChatPlace} onOpenTicket={(board, id, asked) => { openTicket(id, board, true, true); if (asked) setWriteIn(id); }}
-      onOpenTeammate={(name) => openTeam(name ? { action: "open", name } : undefined)} />
+      onOpenTeammate={(name) => openTeam(name ? { action: "open", name } : undefined)}
+      onOpenPage={(board, to) => {
+        // The card can be for another board than the one the app is on.
+        if (board !== slugRef.current && !switchBoard(board)) return;
+        if ("loopId" in to) openAutomations(to.loopId);
+        else openTeam(to);
+      }} />
   );
   const teamPage = (board: string, name: string) => (
     <TeamPage key={board} slug={board} boardName={name} onDirty={setSettingsDirty} request={teamRequest} onPlace={onTeamPlace}
@@ -2272,7 +2278,7 @@ export function App() {
           }} />
       )}
       {sentOpen && (
-        <SentMessagesDialog onClose={() => setSentOpen(false)}
+        <SentMessagesDialog onClose={() => setSentOpen(false)} onOpenChat={(bot) => { setSentOpen(false); void openMateChat(bot); }}
           onOpenTicket={openFromDialog(() => setSentOpen(false))} />
       )}
       {snippetsOpen && profile && <SnippetsDialog profile={profile} onClose={() => setSnippetsOpen(false)} />}

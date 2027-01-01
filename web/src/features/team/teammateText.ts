@@ -28,7 +28,7 @@ export interface TeammateEditRequest {
   draft: TeammateDraft;
   isNew: boolean;
   scope: Level;
-  card?: { ticketId: string; uuid: string };
+  card?: { ticketId: string; uuid: string } | { chat: string; id: string };
 }
 
 /** A Claude model name: one of Claude's aliases or a full `claude-…` id (the server's `is_claude_model`). */

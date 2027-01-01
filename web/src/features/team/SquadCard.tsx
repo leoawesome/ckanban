@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { api, type HuddlePreset, type HuddleTemplate, type Level, type SquadCardRef, type SquadCardState, type SquadDraft, type SquadProposal } from "../../lib/api";
+import { pressPageCard } from "../../lib/pageCard";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { usePlanRate } from "../../hooks/usePlanTotals";
 import { isNameTaken, personChips, personHandle, squadSavedText, squadSummary } from "./squadText";
@@ -16,7 +17,9 @@ export function useSquadSave(slug: string, card: SquadCardRef | undefined, onSav
   const save = async (squad: SquadDraft, scope: Level, replace = false) => {
     setBusy(true);
     try {
-      const out = await api.saveSquad(slug, squad, scope, card, replace);
+      const out = card && "chat" in card
+        ? await pressPageCard(card, () => api.saveSquad(slug, squad, scope, undefined, replace), (o) => ({ state: "saved", name: o.squad.label || o.squad.name, scope, board: slug }))
+        : await api.saveSquad(slug, squad, scope, card, replace);
       setTaken(null);
       onSaved(out, scope);
     } catch (e) {

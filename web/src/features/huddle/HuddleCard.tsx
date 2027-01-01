@@ -10,6 +10,7 @@ import { ProposalTeam } from "./ProposalTeam";
 import { TOPIC_MAX, ticketTopicText } from "../team/squadText";
 import { usePersistentState } from "../../hooks/usePersistentState";
 import { CloseIcon, HuddleIcon } from "../../components/icons";
+import { plainPress, type Press } from "../../lib/pageCard";
 import { TapTip } from "../../components/TapTip";
 
 /**
@@ -17,7 +18,7 @@ import { TapTip } from "../../components/TapTip";
  * The roster editor opens only after Edit…; nothing runs before Start. Once started it is one line again.
  * `huddle`: the ticket's current huddle, to tell whether this proposal was started.
  */
-export function HuddleCard({ owner, slug, ticket, tickets, uuid, at, roster, reason, template, maxCostUsd, topic, huddle, old, onOpen, onError }: {
+export function HuddleCard({ owner, slug, ticket, tickets, uuid, at, roster, reason, template, maxCostUsd, topic, huddle, old, press = plainPress, onOpen, onError }: {
   owner: string;
   slug: string;
   ticket: Ticket;
@@ -35,6 +36,8 @@ export function HuddleCard({ owner, slug, ticket, tickets, uuid, at, roster, rea
   huddle: Huddle | null;
   /** Copied history of a branched ticket: read-only. */
   old?: boolean;
+  /** In a teammate's chat: how its card is pressed and marked. */
+  press?: Press;
   onOpen: () => void;
   onError: (m: string) => void;
 }) {
@@ -63,11 +66,12 @@ export function HuddleCard({ owner, slug, ticket, tickets, uuid, at, roster, rea
   const budget = started ? huddle!.maxCostUsd : maxCostUsd;
   const rate = usePlanRate();
 
+  const begin = () => press(() => startFromDraft(slug, ticket.id, draft, sendTopic), (h) => ({ state: "started", huddleId: h.id, ticketId: ticket.id, board: slug }));
   const start = async () => {
     if (busy || err || started || otherOpen) return;
     setBusy(true);
     try {
-      await startFromDraft(slug, ticket.id, draft, sendTopic);
+      await begin();
       onOpen();
     } catch (e) {
       onError((e as Error).message);
@@ -82,7 +86,7 @@ export function HuddleCard({ owner, slug, ticket, tickets, uuid, at, roster, rea
     setBusy(true);
     try {
       if (huddle.status !== "closed") await api.huddleAction(slug, huddle.id, "close");
-      await startFromDraft(slug, ticket.id, draft, sendTopic);
+      await begin();
       setConfirmSwap(false);
       onOpen();
     } finally {

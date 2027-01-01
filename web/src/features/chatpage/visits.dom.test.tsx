@@ -30,6 +30,8 @@ const original = globalThis.fetch;
 beforeEach(() => {
   calls = [];
   globalThis.fetch = (async (path: string, init: RequestInit = {}) => {
+    // The plainer versions of replies, which every chat asks for.
+    if (path.endsWith("/simplified")) return Response.json({});
     calls.push(`${init.method ?? "GET"} ${new URL(path, location.href).pathname}${init.method === "POST" && init.body !== "{}" ? ` ${init.body}` : ""}`);
     if (path.includes("/conversation")) return Response.json({ entries: [{ uuid: "a", role: "user", kind: "text", at: at(2), text: "Look up the sales\n\n<ckanban-context note=\"x\">secret</ckanban-context>" }, { uuid: "b", role: "assistant", kind: "text", at: at(3), text: "52 euro." }], start: 0, total: 2 });
     if (path.includes("/talks/")) return Response.json(path.includes("before=") ? { ...talk, entries: [said(1, "Pip", "Mira", "The tags print too small.")], older: null } : talk);
@@ -41,14 +43,15 @@ afterEach(() => { root.unmount(); document.body.innerHTML = ""; globalThis.fetch
 
 let pressed = 0;
 async function show(entries: object[], live: object[] | null) {
-  root.render(createElement(ChatEntries, { rows: chatRows(entries as any), tickets: {}, current: null, who: { bot: "pip", label: "Pip" }, onOpenTicket() {}, onChange() {}, ...(live ? { visits: { bot: "pip", label: "Pip", live: live as any, onPressed: () => { pressed++; } } } : {}) }));
+  root.render(createElement(ChatEntries, { rows: chatRows(entries as any), home: "shop", onAsks() {}, onPressed() {}, tickets: {}, current: null, who: { bot: "pip", label: "Pip" }, onOpenTicket() {}, onChange() {}, ...(live ? { visits: { bot: "pip", label: "Pip", live: live as any, onPressed: () => { pressed++; } } } : {}) }));
   await settled();
 }
 const rows = () => [...document.querySelectorAll(".visit")].map((r) => [...r.querySelectorAll(".visit-words > span")].map((s) => s.textContent));
 const buttons = () => [...document.querySelectorAll<HTMLButtonElement>(".visit button")];
 const press = async (text: string) => { buttons().find((b) => b.textContent === text)!.click(); await settled(); };
-/** The entry a visit's line stands in. */
-const under = () => [...document.querySelectorAll(".visit")].map((v) => v.closest("[data-entry]")?.getAttribute("data-entry") ?? "end");
+/** The entry a visit's line stands under: its turn comes right after the one with that reply's words. */
+const entryOf = (v: Element) => { const turn = v.closest(".turn"); return (turn?.matches("[data-entry]") ? turn : turn?.classList.contains("chatp-rows") ? turn.previousElementSibling : null)?.getAttribute("data-entry") ?? "end"; };
+const under = () => [...document.querySelectorAll(".visit")].map(entryOf);
 
 test("a line for each board under the reply that sent them, with Stop; one that is back says so", async () => {
   await show(asked, [visit("flowers"), visit("bakery", { state: "back", since: at(1), ended: at(2) })]);

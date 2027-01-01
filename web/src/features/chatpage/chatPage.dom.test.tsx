@@ -813,7 +813,7 @@ test("Retry stays when the board's news and a reminder come after a reply that w
   entries = [...cut, { uuid: "n1", at, kind: "news", what: "asks", ...named("Roses"), text: "Which red?" }, { uuid: "m1", at, kind: "reminder", what: "reminder", text: "Call the printer" }];
   await open();
   await until(() => page().includes("Call the printer"));
-  expect(document.querySelector('[data-entry="r1"]')!.textContent).toContain("Hours");
+  expect(document.querySelector('[data-entry="r1"]')!.nextElementSibling!.textContent).toContain("Hours");
   expect(button("Retry")).toBeDefined();
   button("Retry").click();
   await until(() => sent("/messages").length);
@@ -1579,7 +1579,7 @@ test("search goes further back by itself while a part has no hit, then on reques
   entries = [said("h2", "Older rose")];
   [...document.querySelectorAll<HTMLElement>(".qc-row")][1].click();
   await until(() => document.querySelector(".chatp-hit"));
-  expect(calls.at(-1)!.path).toContain("before=b-h2");
+  expect(calls.filter((c) => !c.path.endsWith("/simplified")).at(-1)!.path).toContain("before=b-h2");
   button("Back to the newest").click();
   await until(() => box());
 });

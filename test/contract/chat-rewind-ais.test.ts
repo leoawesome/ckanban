@@ -200,9 +200,13 @@ describe("Gemini and Grok: no Rewind or Fork from here, Branch copies the whole 
     const logs = join(userHome(), ".gemini", "antigravity-cli", "brain", src.sessionId, ".system_generated", "logs");
     mkdirSync(logs, { recursive: true });
     copyFileSync(join(REPO, "rust", "board", "crates", "ais", "src", "provider", "gemini", "fixtures", "transcript_full.jsonl"), join(logs, "transcript_full.jsonl"));
-    const b = await d.api("POST", tp(src.id, "/branch"), {});
+    const requestId = crypto.randomUUID(), ui = { "x-ckanban-source": "ui" };
+    const b = await d.api("POST", tp(src.id, "/branch"), { requestId }, ui);
     expect(b.status).toBe(201);
     const nt = b.data.ticket;
+    // Repeated after an answer that never came: the copy it made, no second one.
+    const again = await d.api("POST", tp(src.id, "/branch"), { requestId }, ui);
+    expect([again.status, again.data.ticket.id]).toEqual([200, nt.id]);
     expect(nt).toMatchObject({ title: `Branch: ${src.title}`, provider: "gemini", conversationProvider: "gemini", branchedFrom: src.id });
     const fork = agyLog().filter((l) => l.method === "session/fork").at(-1)!;
     expect(fork.params.sessionId).toBe(src.sessionId);

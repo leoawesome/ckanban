@@ -769,7 +769,7 @@ Automation check scripts get a clean env: only `HOME, USER, LOGNAME, LANG, LC_AL
 - Runs: every tool is offered and works everywhere the user's own Claude has it: in a run of any kind, a chat, Planning, a huddle seat, a visiting teammate and a quick chat. The daemon checks the live pass sent with each call; the server refuses nothing by itself, except for an ask_ticket answer (`CKANBAN_ASK`: only `get_ticket`, `get_family`, `search_chat` and `read_chat`) and a remote agent (its own list). Tools about "your own ticket" (`{own}`) need a run or chat of a ticket.
 - Board: `profile` argument, else the run's profile, else the cwd lookup; this costs one `GET /api/profiles` per call. Paths below start at `/api/profiles/{slug}` as `{p}`; `{t}` = `{p}/tickets`; `{h}` = `{p}/huddles/{hid}` where `hid` is the `huddle` argument or `current` inside a run (outside a run without `huddle`: error `huddle is required outside a board run`). `{own}` is the run's own ticket id from `CKANBAN_TICKET`.
 - Checked from the outside by `test/contract/mcp.test.ts` (it starts `ckanban mcp` as a program; `CKANBAN_CONTRACT_MCP` points it at another MCP server).
-- "Card" tools only validate and return text; the board draws the form or card by reading the tool call from the session transcript, so they make no change over HTTP. In a teammate's chat on the Chat page, which draws neither, `ask_questions`, `propose_ticket`, `propose_branch`, `propose_delete`, `propose_teammate`, `propose_squad`, `propose_huddle`, `propose_automation` and `propose_snippet` check and copy nothing and answer that nothing was shown and to ask in words. There, while the Chat page is on, `ask_keys` and `ask_connection` answer with an error in place of "Shown to the user as ...": no box was shown, and a ticket is to ask for the key or sign-in.
+- "Card" tools only validate and return text; the board draws the form or card by reading the tool call from the session transcript, so they make no change over HTTP. In a teammate's chat on the Chat page (while that page is on) `ask_questions`, `propose_ticket`, `propose_branch`, `propose_delete`, `propose_teammate`, `propose_squad`, `propose_huddle`, `propose_automation`, `propose_snippet`, `ask_keys` and `ask_connection` check the call the same way and then POST `/api/chat-page/chats/{bot}/cards`, which keeps the card with the reply; a refusal there is the tool's error, and nothing was shown. `offer_message` is POST `.../sends` there. With the Chat page off, the card tools check and copy nothing in such a chat and answer that nothing was shown and to ask in words.
 
 | Tool | HTTP route(s) | Purpose |
 |---|---|---|
@@ -923,21 +923,21 @@ Each tool's `inputSchema` is `{"type": "object", "properties": {...}, "required"
 | `comment_ticket` | `profile` string, `id`* string, `text`* string |  |
 | `delete_ticket` | `profile` string, `id`* string, `force` boolean, `cancelJobs` boolean\|array |  |
 | `report_bug` | `title`* string, `description`* string, `ticketId` string, `attach` string[], `preview` boolean, `includeLogs` boolean, `profile` string |  |
-| `ask_questions` | `questions`* object[], `urgent` boolean, `why` string, `about` string[] | yes |
+| `ask_questions` | `questions`* object[], `urgent` boolean, `why` string, `about` string[], `title` string | yes |
 | `close_question` | `why`* string |  |
-| `ask_keys` | `keys`* object[], `reason`* string, `replace` boolean | yes |
+| `ask_keys` | `keys`* object[], `reason`* string, `replace` boolean, `profile` string | yes |
 | `ask_connection` | `service`* string, `reason`* string | yes |
 | `backup_file` | `path`* string, `profile` string |  |
-| `propose_ticket` | `title`* string, `description`* string, `partOf` string, `oneSession` boolean, `teammate` string | yes |
-| `propose_branch` | `reason` string | yes |
-| `propose_delete` | `ids`* string[], `reason`* string, `cancelJobs` boolean\|array | yes |
-| `propose_teammate` | `name`* string, `prompt`* string, `provider` string (claude\|codex\|gemini\|grok), `model` string, `effort` string, `mode` string (tagged\|monitor), `lead` boolean, `canEdit` boolean, `workspace` string (shared\|own), `why`* string | yes |
-| `propose_squad` | `name`* string, `label` string, `description` string, `hostRules` string, `roster`* object[], `rounds` integer\|null, `maxCostUsd` number\|null, `report` string, `why`* string | yes |
+| `propose_ticket` | `title`* string, `description`* string, `partOf` string, `oneSession` boolean, `teammate` string, `profile` string | yes |
+| `propose_branch` | `reason` string, `ticket` string, `profile` string | yes |
+| `propose_delete` | `ids`* string[], `reason`* string, `cancelJobs` boolean\|array, `profile` string | yes |
+| `propose_teammate` | `name`* string, `prompt`* string, `provider` string (claude\|codex\|gemini\|grok), `model` string, `effort` string, `mode` string (tagged\|monitor), `lead` boolean, `canEdit` boolean, `workspace` string (shared\|own), `why`* string, `profile` string | yes |
+| `propose_squad` | `name`* string, `label` string, `description` string, `hostRules` string, `roster`* object[], `rounds` integer\|null, `maxCostUsd` number\|null, `report` string, `why`* string, `profile` string | yes |
 | `propose_snippet` | `steps`* string, `name` string, `earlierTicket` string, `checked` string, `profile` string |  |
 | `list_connections` | `profile` string | yes |
 | `connection_tools` | `name`* string, `profile` string | yes |
 | `test_automation_script` | `script`* string, `passes` string[], `profile` string | yes |
-| `propose_automation` | `name`* string, `summary`* string, `service` string, `passes` object[], `script`* string, `everyMinutes` number, `instructions` string, `askClaude` object, `partOf` string, `autoStart` boolean | yes |
+| `propose_automation` | `name`* string, `summary`* string, `service` string, `passes` object[], `script`* string, `everyMinutes` number, `instructions` string, `askClaude` object, `partOf` string, `autoStart` boolean, `profile` string | yes |
 | `huddle_post` | `text`* string, `kind` string (message\|finding), `status` string (done\|blocked), `reason` string, `lessons` object[], `huddle` string, `profile` string |  |
 | `huddle_status` | `status`* string (done\|blocked\|active), `reason` string, `lessons` object[], `huddle` string, `profile` string |  |
 | `huddle_close` | `reason` string, `huddle` string, `profile` string, `action` string (ask\|close\|stop\|resume\|keep_open) |  |
@@ -949,7 +949,7 @@ Each tool's `inputSchema` is `{"type": "object", "properties": {...}, "required"
 | `huddle_hand_in` | `summary`* string, `huddle` string, `profile` string |  |
 | `huddle_review_changes` | `id`* string, `accept`* boolean, `reason` string, `huddle` string, `profile` string |  |
 | `huddle_allow_changes` | `handle`* string, `huddle` string, `profile` string |  |
-| `propose_huddle` | `roster` object[], `squad` string, `template` string, `topic` string, `reason` string, `maxCostUsd` number | yes |
+| `propose_huddle` | `roster` object[], `squad` string, `template` string, `topic` string, `reason` string, `maxCostUsd` number, `ticket` string, `profile` string | yes |
 | `start_huddle` | `trigger` string (user), `reason`* string, `squad` string, `template` string, `topic` string, `roster` object[], `maxCostUsd` number, `profile` string, `ticket` string |  |
 | `bot_routines` | `profile` string, `id`* string, `action` string (view\|check\|activity\|set\|run\|dismiss\|draft), `job` string (look), `before` integer, `key` string, `revision` integer, `settings` object |  |
 | `list_bots` | `profile` string |  |

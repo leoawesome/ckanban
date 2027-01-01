@@ -161,7 +161,8 @@ export interface GenericSquadResult {
 }
 
 /** Where a saved squad card goes: a ticket chat's card, or a huddle agent's proposal under Learnings. */
-export type SquadCardRef = { ticketId: string; uuid: string } | { huddleId: string; learningId: string };
+/** `chat`: a card in a teammate's own chat, which the page marks itself (lib/pageCard.ts). */
+export type SquadCardRef = { ticketId: string; uuid: string } | { huddleId: string; learningId: string } | { chat: string; id: string };
 
 /** One line of a huddle roster (src/huddle/huddle-roster.ts): `count` participants from a preset or a free-form role. */
 export interface RosterEntry {

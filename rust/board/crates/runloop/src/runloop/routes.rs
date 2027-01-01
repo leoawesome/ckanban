@@ -4,7 +4,7 @@
 
 use std::sync::Arc;
 
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 
 use super::board::{RunError, RunLoop, obj, ts};
 use super::followups::FollowSet;
@@ -193,7 +193,18 @@ fn route(runs: &Arc<RunLoop>, w: &Writes, req: &Req, slug: &str, id: &str, rest:
         }
         ["branch"] => {
             req.no_strangers("Branching a ticket")?;
+            // A card's press that is repeated after a lost answer gets the copy it made.
+            let b = if req.source.as_deref() == Some("ui") && !req.not_user() { body_obj(req).unwrap_or_default() } else { Map::new() };
+            let claim = match w.new_ticket_claim(slug, b.get("requestId").and_then(Value::as_str)) {
+                Sent::New(claim) => claim,
+                Sent::Before(before) => {
+                    let t = runs.tickets.get(slug, before.ticket()).ok_or((410, "The copy was made, but it isn't on this board any more: it was deleted or moved.".to_string()))?;
+                    return Ok(Reply::Json(200, json!({ "ticket": w.view_pub(slug, &t), "warning": null })));
+                }
+                Sent::Busy => return Err((503, "The copy is still being made. Try again in a moment.".into())),
+            };
             let (t, warning) = block(runs.branch_ticket(slug, id)).map_err(or(400))?;
+            claim.accepted(Some(("ticket", &t.id)));
             credit(runs, req, slug, &t.id, "Created");
             runs.tickets.handed_out(req.live.as_ref(), slug, &t.id);
             Ok(Reply::Json(201, json!({ "ticket": w.view_pub(slug, &t), "warning": warning })))

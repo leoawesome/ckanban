@@ -10,9 +10,11 @@ type CardSchedule = Awaited<ReturnType<typeof api.scheduleCard>>;
  * the user's Delete click does it (through the ticket's schedule-delete-cards route, which notes the answer on the
  * ticket). Keep leaves the schedule as it is. A schedule that is already gone shows as such, with nothing to click.
  */
-export function ScheduleDeleteCard({ slug, ticketId, uuid, scheduleId, reason, answered, deletedName, onError }: {
+export function ScheduleDeleteCard({ slug, ticketId, uuid, scheduleId, reason, answered, deletedName, onAnswer, onError }: {
   slug: string;
-  ticketId: string;
+  ticketId?: string;
+  /** In a teammate's chat: deletes or keeps it. `name`: the schedule's, for the card once it is gone. */
+  onAnswer?: (state: "deleted" | "kept", name: string) => Promise<unknown>;
   uuid: string;
   scheduleId: string;
   reason: string;
@@ -54,7 +56,8 @@ export function ScheduleDeleteCard({ slug, ticketId, uuid, scheduleId, reason, a
   const answer = async (state: "deleted" | "kept") => {
     setBusy(state);
     try {
-      await api.answerScheduleDeleteCard(slug, ticketId, uuid, state === "deleted" ? { state, scheduleId } : { state });
+      if (onAnswer) await onAnswer(state, schedule?.name ?? lastName ?? "");
+      else await api.answerScheduleDeleteCard(slug, ticketId!, uuid, state === "deleted" ? { state, scheduleId } : { state });
     } catch (e) {
       onError((e as Error).message);
       // Gone meanwhile (deleted in Schedules, say): show it as gone instead of a button that can't work.

@@ -363,6 +363,7 @@ mod tests {
             open: Arc::new(|_, _| String::new()),
             asked: Arc::new(|_, _| String::new()),
             questions: Arc::new(|_, _, _| String::new()),
+            shown: Arc::new(|_, _, _| {}),
         });
         let told: Arc<Mutex<Vec<Asked>>> = Arc::default();
         let t2 = told.clone();
@@ -394,7 +395,7 @@ mod tests {
             let patch = match run.wake {
                 Some(w) => {
                     run.state.lock().wake_done = true;
-                    self.c.record_wake(SLUG, &cid, w, text).unwrap()
+                    self.c.record_wake(SLUG, &cid, w, text, Value::Null).unwrap()
                 }
                 None => {
                     let mut p = Map::new();
@@ -781,6 +782,25 @@ mod tests {
             assert!(t.run(&m).is_none() && t.prompt(&t.cid()).contains("\"Blue.\""), "stop: {stop}");
             assert_eq!(t.talk(&m).last().unwrap(), "Mira to Pip: Blue.");
         }
+    }
+
+    #[tokio::test]
+    async fn cards_shown_while_the_talk_goes_on_get_their_row_and_the_answer_still_comes() {
+        let t = setup();
+        t.say("Ask Mira");
+        let m = t.ask(&t.cid(), "mira", "A or B?", None).unwrap();
+        t.reply("Asking.");
+        t.answers(&m, Ok("B."));
+        t.ask(&t.cid(), "mira", "Sure?", Some(&m)).unwrap();
+        let run = t.run(&t.cid()).unwrap();
+        run.state.lock().wake_done = true;
+        let patch = t.c.record_wake(SLUG, &t.cid(), run.wake.unwrap(), "NO_MESSAGE", json!({ "cards": [{ "uuid": "2.c" }] })).unwrap();
+        t.c.patch(SLUG, &t.cid(), patch).unwrap();
+        t.c.finished(&run);
+        assert!(t.row(2)["cards"].is_array() && t.row(2)["assistant"] == "", "{}", t.row(2));
+        t.answers(&m, Ok("Yes, B."));
+        t.reply("Mira says B.");
+        assert_eq!(t.row(3)["assistant"], "Mira says B.");
     }
 
     #[tokio::test]

@@ -577,7 +577,9 @@ export interface SentMessage {
   id: string;
   at: string;
   board: string;
-  ticketId: string;
+  /** Null: it was sent from a teammate's own chat on the Chat page, `bot`'s. */
+  ticketId: string | null;
+  bot?: string;
   title: string;
   to: string;
   where: string;

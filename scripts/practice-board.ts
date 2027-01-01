@@ -29,6 +29,7 @@ const SCENES: Record<string, { about: string; tickets: (b: Board) => void; after
   mixed: { about: "tickets in every column: planned, at work, asking, stuck, tracked and done", tickets: mixed, after: planning },
   feature: { about: "a running feature: two tasks done, two at work, two still to come", tickets: feature },
   chat: { about: "the Chat page: a main teammate that handed out tickets on three boards, with their news, and one on Pip's own hidden board; a ticket Mira works on asks in her chat; tell Pip to ask Mira something", tickets: chatPage, after: mira },
+  cards: { about: "the Chat page with every card a teammate can show, a form to answer, and a ticket with the same form", tickets: cardTickets, after: cards },
   new: { about: "a new install: no board and no teammate yet, the Chat page is there", tickets: () => {} },
   usage: { about: "Plan usage: what used the 5-hour limit now and in earlier sessions, on three boards", tickets: usage },
   ais: { about: "Your AIs (Team, Defaults): Codex has two teammates, a ticket at work, one that waits and a weekly job, on two boards", tickets: (b) => moreBoards(b.home), after: ais },
@@ -459,6 +460,56 @@ async function mira(d: Daemon): Promise<void> {
   await asUser(d.url, "POST", `/api/chat-page/chats/${PIP}/messages`, { text: "Make size labels for the cake boxes", typed: true });
 }
 
+const GIFTS = "I looked at the box prices and last spring's orders. Three things decide how I set the **spring gift boxes** up:\n\n- The small box costs 1.20 euro, the large one 2.10 euro.\n- Last spring 62 people bought a box, most of them as a present.";
+const GIFT_FORM = [
+  { question: "Which boxes should we sell?", options: [{ label: "Small and large", description: "A present for one, or for a family", recommended: true }, { label: "Only small" }, { label: "Only large" }], multiSelect: false },
+  { question: "What goes into a box?", options: [{ label: "Lemon tart" }, { label: "Butter biscuits" }, { label: "A jar of jam" }], multiSelect: true },
+  { question: "When do they go on sale?", options: [{ label: "1 March", recommended: true }, { label: "15 March" }], multiSelect: false },
+];
+const boxes: SampleTicket = { key: "gbox", board: SLUG, title: "Spring gift boxes" };
+
+function cardTickets(b: Board): void {
+  moreBoards(b.home);
+  b.ticket(boxes.key, boxes.title, "review", { hoursAgo: 1, chat: ["Plan the spring gift boxes", GIFTS], form: GIFT_FORM, fields: { teammate: PIP, outcome: "needs_input", lastActivity: "Three questions about the gift boxes." } });
+  b.ticket("page", "Cake page with larger photos", "review", { hoursAgo: 4, chat: ["Show the cakes larger.", "The cake page shows three large photos in a row now."], fields: { teammate: PIP, outcome: "done", lastActivity: "Three large photos in a row." } });
+  for (const [key, title] of [["old1", "Old prices on the cake page"], ["old2", "Poster for last summer"]]) b.ticket(key!, title!, "backlog", { board: "flowers", hoursAgo: 900 });
+  sampleChats(b.home, SLUG, id, [{ bot: PIP, seenAgo: 30, said: [{ ago: 90, user: "What is open at the shop?", reply: "Only the cake page waits for your look.", took: 9 }], news: [] }]);
+}
+
+/** Pip's replies, each with one of the cards, made through the real calls of its tools. */
+async function cards(d: Daemon): Promise<void> {
+  const { asUser } = await import("../test/contract/user-browser");
+  const { until } = await import("../test/contract/daemon");
+  const at = `/api/chat-page/chats/${PIP}`;
+  const card = (tool: string, input: object) => [{ method: "POST", path: `${at}/cards`, body: { tool, input } }];
+  const replies: { asked: string; text: string; calls: object[]; tools?: object[] }[] = [
+    { asked: "Any idea for the shop?", text: "One idea from the last orders: many people ask for a pickup time.", tools: [{ name: "Read", input: { file_path: "/shop/orders.csv" } }, { name: "Grep", input: { pattern: "pickup" } }],
+      calls: card("propose_ticket", { profile: SLUG, title: "Let customers pick a pickup time", description: "Customers choose a 15 minute slot between 8:00 and 17:00 on the order page." }) },
+    { asked: "Can we try the cake page another way, without losing this one?", text: "Yes, on a copy. Press the button and the first one stays as it is.", calls: card("propose_branch", { profile: SLUG, ticket: id("page"), reason: "Two photos in a row instead of three, with the price under each." }) },
+    { asked: "We need somebody for the photos", text: "This is who I would add.", calls: card("propose_teammate", { name: "lumi", prompt: "You take care of the shop's photos.\nCheck that each one is sharp, bright and smaller than 300 KB.", why: "Photos came back in four tickets this month." }) },
+    { asked: "And a group that looks at new pages together", text: "Two people are enough for that.", calls: card("propose_squad", { name: "page-check", label: "Page check", description: "Two people look at a new page before it goes live.", hostRules: "1. Each one reads the page alone.\n2. They compare notes.", roster: [{ role: "reader", focus: "Read it like a customer." }, { role: "tester", focus: "Try it on a phone." }], why: "You asked for a second look twice." }) },
+    { asked: "Tell me when the flour price changes", text: "A small check can watch it.", calls: card("propose_automation", { name: "Flour price", summary: "Makes a ticket when the mill changes its price.", service: "The mill", passes: [], script: "export default async () => [];", everyMinutes: 60 }) },
+    { asked: "Let a few people check the cake page", text: "I would ask two of them.", calls: card("propose_huddle", { profile: SLUG, ticket: id("page"), roster: [{ role: "reader", focus: "Is it clear what a cake costs?" }, { role: "tester", focus: "Does it work on a phone?" }], reason: "The page is new, and customers see it first." }) },
+    { asked: "What can go on the flower shop's board?", text: "These two are long over.", calls: card("propose_delete", { profile: "flowers", ids: [id("old1"), id("old2")], reason: "Both are about last year." }) },
+    { asked: "Keep how we write to customers", text: "I wrote it down as a text you can use in any ticket.", calls: card("propose_snippet", { name: "customer-mail", steps: "Write in short sentences.\nSay the price and the pickup time.\nEnd with the shop's name." }) },
+    { asked: "Book the new card reader", text: "For that I need the key of the payment provider.", calls: card("ask_keys", { profile: SLUG, keys: [{ envName: "CARD_READER_KEY", label: "Card reader key", help: "needs read access" }], reason: "to book the card reader" }) },
+    { asked: "Put the market days into my calendar", text: "The calendar isn't connected yet.", calls: card("ask_connection", { service: "calendar", reason: "I need it to add the market days." }) },
+    { asked: "Answer Nora about the tarts", text: "This is what I would send her.", calls: [{ method: "POST", path: `${at}/sends`, body: { to: "Nora", where: "Gmail", about: "answers her question about Saturday", text: TARTS } }] },
+    { asked: "Plan the spring gift boxes", text: GIFTS, tools: [{ name: "Read", input: { file_path: "/shop/box-prices.csv" } }, { name: "Read", input: { file_path: "/shop/orders.csv" } }], calls: card("ask_questions", { title: boxes.title, questions: GIFT_FORM }) },
+  ];
+  writeFileSync(join(ROOT, "plan.json"), JSON.stringify([
+    { match: "My answers", text: "Good, then I set the boxes up with exactly that. The first ones can be packed on Monday." },
+    ...replies.map(({ asked, ...r }) => ({ match: asked, results: true, ...r })),
+  ]));
+  for (const [n, r] of replies.entries()) {
+    await asUser(d.url, "POST", `${at}/messages`, { text: r.asked, typed: true });
+    await until(async () => {
+      const v = (await asUser(d.url, "GET", at)).data;
+      return !v.chat.running && v.entries.filter((e: any) => e.kind === "reply").length >= n + 2;
+    }, 30_000, r.asked);
+  }
+}
+
 /** Work for Codex to hand over when it is removed: Gemini has none. */
 async function ais(d: Daemon): Promise<void> {
   const { fixtureBot } = await import("../test/contract/huddle-bots");
@@ -545,7 +596,7 @@ try {
   if (stopping) await new Promise(() => {});
   writeFileSync(join(ROOT, "server.pid"), String(board.pid));
   await scene.after?.(board);
-  const page = ["chat", "new", "ais"].includes(name) ? await asUserSees(board.url) : board.url;
+  const page = ["chat", "cards", "new", "ais"].includes(name) ? await asUserSees(board.url) : board.url;
   if (!stopping) console.log(`Practice board: ${page}/\nScene: ${name}. Stop it with: kill ${process.pid}`);
   await board.exited();
   if (!stopping) {

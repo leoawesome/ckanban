@@ -1,5 +1,5 @@
-// The chat as it goes on: what was said, the reply being written, and the message box. It is the floating chat's look and
-// parts (features/quickchat/QuickChat.tsx) over the Chat page's own address, which also carries the board's lines.
+// The chat as it goes on: what was said, the reply being written, and the message box. It is the ticket chat's look and
+// parts (features/chat) over the Chat page's own address, which also carries the board's lines.
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { CloseIcon } from "../../components/icons";
 import { KeyHint } from "../../components/KeyHint";
@@ -32,10 +32,11 @@ import { ChatEntries, Queued, Words } from "./ChatEntries";
 import { chatRows, firstNews, isNews, newReply, sinceFresh, splitReplies } from "./chatRows";
 import { COMMAND, FreshWaits, UndoFresh, useClearPicker, WhatsNext } from "./FreshStart";
 import { Marks } from "./Marks";
+import { useChatSends } from "./useChatSends";
+import { useAtPicker } from "./useAtPicker";
 import { useHeldWords, useRefusal } from "./heldWords";
 import { MateFace } from "./TicketRows";
 import { useAside } from "./useAside";
-import { useCovered } from "./useCovered";
 import type { PageChatData } from "./usePageChat";
 import type { ChatPlace, TicketToOpen } from "./place";
 import { useAsks } from "./useAsks";
@@ -95,7 +96,7 @@ export function LiveChat({ chat, home, data, newFrom, phone, covered, current, o
   /** "Start fresh" in the ⋯ menu: called from there. */
   freshen: { current: () => void };
   /** The message to show and mark for a moment: a teammate's saved question was pressed in the list. */
-  spot?: { uuid: string } | null;
+  spot?: { uuid: string; form?: boolean } | null;
   onSpotEnd?: () => void;
 }) {
   const { bot, label } = chat;
@@ -213,35 +214,35 @@ export function LiveChat({ chat, home, data, newFrom, phone, covered, current, o
   const scroller = useRef<HTMLDivElement>(null);
   /** Under the last row stands nothing that is newer than its question. */
   const askLast = useRef(false);
+  /** An open form with nothing of the user's under it: the chat follows its end no further than the form's top, as a ticket's. */
+  const formLast = useRef(false);
+  const openForm = () => [...(scroller.current?.querySelectorAll<HTMLElement>(".qcard:not(.answered)") ?? [])].filter((f) => !f.closest(".tk")).at(-1);
   /** The question he works in (its row): what comes in below it doesn't move it away. */
   const inForm = useRef<{ row: HTMLElement; at: number } | null>(null);
   const touch = (e: { target: EventTarget }) => {
-    const row = (e.target as Element).closest<HTMLElement>(".tk.asking");
+    const row = (e.target as Element).closest<HTMLElement>(".tk.asking, .qcard:not(.answered)");
     if (row) inForm.current = { row, at: Date.now() };
   };
-  /** How much of the log's bottom lies behind the message box and what stands over it. */
-  const under = useRef(0);
-  const { stickToBottom, lastGap, pressing, noteScroll, endOf, resized } = useChatFollow(scroller, () => {}, () => {
+  const { stickToBottom, lastGap, pressing, noteScroll, endOf } = useChatFollow(scroller, () => {}, () => {
     const el = scroller.current;
     const mine = inForm.current;
-    if (mine && el?.contains(mine.row) && mine.row.matches(".asking") && (mine.row.contains(document.activeElement) || Date.now() - mine.at < IN_FORM_MS)) return mine.row;
+    if (mine && el?.contains(mine.row) && mine.row.matches(".asking, .qcard:not(.answered)") && (mine.row.contains(document.activeElement) || Date.now() - mine.at < IN_FORM_MS)) return mine.row;
+    const form = formLast.current ? openForm() : undefined;
+    if (form) return form;
     return askLast.current ? [...el?.querySelectorAll(".turn") ?? []].at(-1)?.querySelector<HTMLElement>(".tk.asking") ?? undefined : undefined;
-  }, under);
-  const clear = useRef<HTMLDivElement>(null);
-  const covers = useCovered(clear, under, resized);
+  });
   const [jump, setJump] = useState<{ fresh: boolean } | null>(null);
   const [atEnd, setAtEnd] = useState(true);
   /** Where the log stood, to keep the same line in place when older messages come in above it. */
   const stood = useRef({ first: "", last: "", height: 0, top: 0 });
   // A teammate's question to this one is no news, nor is a ticket that asks in another's chat: they say nothing at the arrow.
   const last = entries.findLast((e) => e.kind !== "asked" && (e.kind !== "news" || isNews(e)));
-  const tall = (el: HTMLElement) => el.scrollHeight - under.current;
   useLayoutEffect(() => {
     const el = scroller.current;
     if (!el) return;
     const first = onPage[0]?.uuid ?? "";
     const { first: before, last: end, height, top } = stood.current;
-    if (before && first !== before && onPage.some((e) => e.uuid === before)) el.scrollTop = tall(el) - height + top;
+    if (before && first !== before && onPage.some((e) => e.uuid === before)) el.scrollTop = el.scrollHeight - height + top;
     else if (stickToBottom.current && !pressing.current) {
       el.scrollTop = endOf(el);
       // Held at a question, the new lines are below the window.
@@ -249,7 +250,7 @@ export function LiveChat({ chat, home, data, newFrom, phone, covered, current, o
     }
     else if (end && last && (last.uuid !== end || stream)) setJump({ fresh: true });
     lastGap.current = Math.max(0, endOf(el) - el.scrollTop);
-    stood.current = { first, last: last?.uuid ?? "", height: tall(el), top: el.scrollTop };
+    stood.current = { first, last: last?.uuid ?? "", height: el.scrollHeight, top: el.scrollTop };
   }, [onPage, shown, running, stream, waiting]);
   // A first page that doesn't fill the log has nothing to scroll: the messages above come at once.
   useEffect(() => {
@@ -273,7 +274,8 @@ export function LiveChat({ chat, home, data, newFrom, phone, covered, current, o
   useAsks({ asks, behind: hidden, reveal: () => { stickToBottom.current = false; setOpened(line!.id); }, scroller, view, older, loadOlder, stick: stickToBottom, onThere: onAsked, onMissing: (t) => { onAsked(); onOpenTicket({ ...t, asked: true }); } });
   useLayoutEffect(() => {
     if (!spot) return;
-    const el = scroller.current?.querySelector<HTMLElement>(`[data-entry="${CSS.escape(spot.uuid)}"]`);
+    const entry = scroller.current?.querySelector<HTMLElement>(`[data-entry="${CSS.escape(spot.uuid)}"]`);
+    const el = (spot.form && openForm()) || entry;
     if (el) {
       stickToBottom.current = false;
       // A long reply shows from its top.
@@ -340,6 +342,7 @@ export function LiveChat({ chat, home, data, newFrom, phone, covered, current, o
     }
   };
   const picker = useClearPicker(draft, () => void startFresh());
+  const at = useAtPicker({ home, bot, box: composer, draft, setDraft });
   freshen.current = () => void startFresh();
   /** Sends the box, `given` (a tapped answer, Retry) without touching it, or a cut-off reply's question again (`token`). */
   const send = async (o: { given?: string; retry?: Failure; token?: string; tapped?: boolean; answers?: string } = {}) => {
@@ -420,7 +423,7 @@ export function LiveChat({ chat, home, data, newFrom, phone, covered, current, o
     const shownNow = onPage.filter((e) => !((e.kind === "user" || e.kind === "fresh") && e.queued));
     const end = shownNow.findLast((e) => e.kind === "user" || e.kind === "reply");
     // A reply that only waits and did nothing yet has no row.
-    const empty = goesOn && end?.kind === "reply" && end.incomplete && !end.tickets.length && !end.saved ? end : null;
+    const empty = goesOn && end?.kind === "reply" && end.incomplete && !end.tickets.length && !end.saved && !end.steps?.length && !end.cards?.length ? end : null;
     return { rows: chatRows(shownNow.filter((e) => e !== empty), undefined, firstNews(entries, newFrom, !view?.older)), dropped: !!empty };
   }, [onPage, entries, goesOn, newFrom, view?.older]);
   const lastRow = rows.at(-1);
@@ -431,7 +434,8 @@ export function LiveChat({ chat, home, data, newFrom, phone, covered, current, o
   const streaming = !!stream || waiting.length > 0;
   const busy = running || stopping || sending || streaming || shown.length > 0 || !!recovery.failure;
   // They belong to the teammate's newest reply: news and reminders below it don't take them away, his message does.
-  const asked = lastSaid?.kind === "reply" && lastSaid.e.text ? lastSaid : null;
+  const openCard = lastSaid?.kind === "reply" && !!lastSaid.e.cards?.some((c) => c.ask);
+  const asked = lastSaid?.kind === "reply" && lastSaid.e.text && !openCard ? lastSaid : null;
   const open = useOpenReplies(asked?.e.text ? splitReplies(asked.e.text).replies : [], asked?.at ?? "", rows.flatMap((r) => r.tickets),
     new Set(asked ? rows.slice(rows.indexOf(asked) + 1).flatMap((r) => r.tickets.map((t) => t.key)) : []), view?.tickets ?? {});
   // Its question is open in the list: it stands on the page once, also when a later reply offers its choices again.
@@ -450,20 +454,31 @@ export function LiveChat({ chat, home, data, newFrom, phone, covered, current, o
   const activity = live?.activity && live.activity !== "Starting…" && !repeats(live.activity, [...waiting.map((h) => h.text), said.at(-1)?.text ?? ""]) ? live.activity : null;
   // A reply after the board's news gets its name line too, as it has once it is saved.
   const afterUser = lastRow?.kind !== "reply" || shown.some((p) => !p.queued);
+  formLast.current = openCard && !shown.length && !queued.length;
   askLast.current = !shown.length && !queued.length && !running && !streaming;
   /** The fresh start that can still be taken back. */
   const undoable = view?.line?.undo && !queued.length && !shown.length ? view.line.id : null;
-  const aside = useAside(scroller, jump && (jump.fresh ? "new" : "arrow"), rows, covers);
+  const sends = useChatSends({ home, chat, cards: view?.sends, rows, whole: !view?.older && (!line || earlier), ready: !!view, running });
+  /** An answer to a saved question stays as it was given. */
+  const changing = (e: ChatSaid) => {
+    if (e.answered || e.form) return {};
+    const id = e.uuid.slice(bot.length + 1);
+    return {
+      change: (text: string) => api.changeWaiting(bot, id, text).then(() => void reload()),
+      back: () => api.takeBackWaiting(bot, id).then((r) => { setDraft((now) => (now.trim() ? now : r.text)); void reload(); }),
+    };
+  };
+  const aside = useAside(scroller, jump && (jump.fresh ? "new" : "arrow"), rows);
   useWorkingRing(scroller, running || !!stream);
 
   return (
-    <div className="chat qc-thread floats" {...images.zone}>
-      <div className="chat-log" ref={scroller} role="log" aria-live="off" aria-label={`Chat with ${label}`} tabIndex={0} onPointerDownCapture={touch} onKeyDownCapture={touch}
+    <div className="chat ticket-chat" {...images.zone}>
+      <div className="chat-log" ref={scroller} data-conversation={rows.length ? "" : undefined} role="log" aria-live="off" aria-label={`Chat with ${label}`} tabIndex={0} onPointerDownCapture={touch} onKeyDownCapture={touch}
         onScroll={(e) => {
           const el = e.currentTarget;
           noteScroll(el);
           const gap = gapOf(el);
-          stood.current.height = tall(el);
+          stood.current.height = el.scrollHeight;
           stood.current.top = el.scrollTop;
           setAtEnd(gap < AT_END);
           if (gap < AT_END) setJump(null);
@@ -484,7 +499,7 @@ export function LiveChat({ chat, home, data, newFrom, phone, covered, current, o
             <p>{chat.does ? "It hands the work" : "It keeps that in mind, gives the work"} to tickets on any board, and tells you here when one needs you.</p>
           </div>
         )}
-        <ChatEntries rows={rows} tickets={view?.tickets ?? {}} current={current} round={round} hit={spot?.uuid} who={chat} onOpenTicket={onOpenTicket} onAsks={onAsks} onChange={onChange}
+        <ChatEntries rows={rows} home={home} onPressed={() => void reload()} before={sends} tickets={view?.tickets ?? {}} current={current} round={round} hit={spot?.uuid} who={chat} onOpenTicket={onOpenTicket} onAsks={onAsks} onChange={onChange}
           cut={goesOn && !dropped ? null : live?.error && !kept && !running ? cutWords(live.error, chat.runsOn.ai === "claude") : undefined}
           retry={token && !again ? { run: (t) => void send({ token: t }), off: busy } : undefined}
           line={line ? { id: line.id, label, earlier, onEarlier: showEarlier } : undefined}
@@ -493,6 +508,7 @@ export function LiveChat({ chat, home, data, newFrom, phone, covered, current, o
           under={replies.length > 0 && <Turn start={false} avatar={null} className="no-av">
             <QuickReplies replies={replies} onTap={(t) => void send({ given: t, tapped: true, answers: asked?.e.uuid })} onEdit={edit} />
           </Turn>} />
+        {sends(rows.length)}
         {line && !earlier && !below.length && !shown.length && !running && !streaming && <WhatsNext bot={bot} />}
         {shown.filter((p) => !p.queued).map((p) => (
           <UserMessage key={p.id} text={p.text} sending={!(p.sent && running)} seen={p.sent && running ? label : undefined} off={null} onError={() => {}}><Markdown text={p.text} /></UserMessage>
@@ -501,12 +517,11 @@ export function LiveChat({ chat, home, data, newFrom, phone, covered, current, o
         {stream && <Turn start={afterUser && !waiting.length} className="live"><div aria-busy="true">{liveView(stream).text && <Words text={liveView(stream).text} writing />}</div></Turn>}
         <ReplyAnnouncer live={!!stream} />
         {running && !stream && <WorkingRow start={afterUser && !waiting.length} startedAt={startedAt} activity={stopping ? "Stopping…" : activity} />}
-        {queued.map((e) => e.kind === "fresh" ? <FreshWaits key={e.uuid} waitsFor={waitsFor} /> : <Queued key={e.uuid} text={e.text} entry={e.uuid} answered={e.answered} waitsFor={waitsFor} />)}
+        {queued.map((e) => e.kind === "fresh" ? <FreshWaits key={e.uuid} waitsFor={waitsFor} /> : <Queued key={e.uuid} text={e.text} entry={e.uuid} answered={e.answered} waitsFor={waitsFor} {...changing(e)} />)}
         {shown.filter((p) => p.queued).map((p) => <Queued key={p.id} text={p.text} waitsFor={waitsFor} />)}
         {live?.error && !live.accountBlock && !running && !token && <ErrorTurn error={live.error} />}
       </div>
-      <div className="chatp-clear" ref={clear} aria-hidden />
-      {!phone && <Marks log={scroller} rows={rows} covers={covers} onJump={() => { stickToBottom.current = false; }} />}
+      {!phone && <Marks log={scroller} rows={rows} onJump={() => { stickToBottom.current = false; }} />}
       <div className={`chat-jump${aside ? " aside" : ""}`}>{jump && <JumpLatest fresh={jump.fresh} onClick={toBottom} />}<AskAbout log={scroller} box={composer} setDraft={setDraft} /></div>
       {failed && (
         <div className="banner warn inline recovery qc-read-error" role="status">
@@ -527,15 +542,16 @@ export function LiveChat({ chat, home, data, newFrom, phone, covered, current, o
       <SendRecovery failure={recovery.failure} others={recovery.others} retry={() => void send({ given: recovery.failure?.text, retry: recovery.failure })}
         dismiss={recovery.dismiss} focus={() => { if (!isTouch()) composer.current?.focus(); }} disabled={sending || stopping || images.uploading || images.interrupted} />
       {undoable && <UndoFresh key={undoable} bot={bot} id={undoable} onDone={reload} />}
-      <ChatComposer pickers={picker.list(label)} phone={phone} target={composer} images={images} draft={draft} setDraft={setDraft}
+      <ChatComposer pickers={<>{picker.list(label)}{at.popup}</>} extra={at.extra} phone={phone} target={composer} images={images} draft={draft} setDraft={setDraft}
         running={running} stopping={stopping} onStop={stop} onSend={() => { if (isTouch()) composer.current?.blur(); void send(); }} sendOff={sending} context={null}
         hint={<KeyHint keys="C" inset className="qc-compose-hint" />}
         field={{
           placeholder: `Message ${label}`,
           "aria-label": `Message to ${label}`,
-          ...picker.aria,
+          ...(picker.aria ?? at.aria ?? {}),
+          ...at.handlers,
           onKeyDown: (e) => {
-            if (picker.onKeyDown(e)) return;
+            if (picker.onKeyDown(e) || at.onKeyDown(e)) return;
             if (!enterSends(e)) return;
             e.preventDefault();
             void send();

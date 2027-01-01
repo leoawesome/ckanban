@@ -19,10 +19,12 @@ let typing: { id: string; from: number; to: number } | null = null;
  * go, exactly as the card shows it; for 10 seconds Undo takes it back. The AI then sends it and says how it went.
  * Once sent, the card is one line.
  */
-export function SendCard({ slug, ticket, card: c, running, outputs, onShow, onOpenFile, onError }: {
+export function SendCard({ slug, ticket, card: c, running, outputs, chat: inChat, onShow, onOpenFile, onError }: {
   slug: string;
   ticket: Pick<Ticket, "id" | "outputDir">;
   card: Card;
+  /** The teammate whose own chat it is in (the Chat page): its presses go there, and `ticket` only names that chat. */
+  chat?: string;
   running: boolean;
   /** This ticket's Outputs, to show the files that go out (SendAttachments.tsx). */
   outputs: Listing;
@@ -89,13 +91,14 @@ export function SendCard({ slug, ticket, card: c, running, outputs, onShow, onOp
   const moves = editing && draft.placedAt !== undefined && draft.placedAt !== placeTime(c);
   const follow = () => { if (moves) askCard({ board: slug, ticket: ticket.id, card: c.id, edit: false, focus: true }); };
 
-  const act = async (what: () => Promise<{ ticket: Ticket }>) => {
+  const act = async (what: () => Promise<{ ticket: Ticket } | Card>) => {
     // A ref too: a double tap comes before the buttons are drawn as disabled.
     if (acting.current) return;
     acting.current = true;
     setBusy(true);
     try {
-      showTicket(slug, (await what()).ticket);
+      const r = await what();
+      if ("ticket" in r) showTicket(slug, r.ticket);
       setCardDraft(c.id, null);
       follow();
     } catch (e) {
@@ -105,10 +108,11 @@ export function SendCard({ slug, ticket, card: c, running, outputs, onShow, onOp
       setBusy(false);
     }
   };
-  const send = () => act(() => api.sendMessage(slug, ticket.id, c.id, {
-    version: c.version, via: phone ? "phone" : "ticket", ...(editing ? { text: draft.text } : {}), ...(draft.always && canAlways(c) ? { always: true } : {}),
-  }));
-  const answer = (what: "undo" | "dismiss" | "restore") => () => void act(() => api.answerMessage(slug, ticket.id, c.id, what));
+  const send = () => act(() => {
+    const body = { version: c.version, via: phone ? "phone" as const : "ticket" as const, ...(editing ? { text: draft.text } : {}), ...(draft.always && canAlways(c) ? { always: true } : {}) };
+    return inChat ? api.sendPageMessage(inChat, c.id, body) : api.sendMessage(slug, ticket.id, c.id, body);
+  });
+  const answer = (what: "undo" | "dismiss" | "restore") => () => void act(() => (inChat ? api.answerPageMessage(inChat, c.id, what) : api.answerMessage(slug, ticket.id, c.id, what)));
   const startEdit = () => {
     setCardDraft(c.id, { text: c.text, version: c.version, placedAt: placeTime(c) });
     requestAnimationFrame(() => field.current?.focus());
@@ -200,7 +204,7 @@ export function SendCard({ slug, ticket, card: c, running, outputs, onShow, onOp
 }
 
 /** Under the last waiting card when there are more: one tap sends each as its card shows it. Not while one is being edited. */
-export function SendAll({ slug, ticketId, cards, onError }: { slug: string; ticketId: string; cards: readonly Card[]; onError: (msg: string) => void }) {
+export function SendAll({ slug, ticketId, chat, cards, onError }: { slug: string; ticketId: string; chat?: string; cards: readonly Card[]; onError: (msg: string) => void }) {
   const phone = usePhone();
   const drafts = useCardDrafts();
   const [busy, setBusy] = useState(false);
@@ -216,7 +220,9 @@ export function SendAll({ slug, ticketId, cards, onError }: { slug: string; tick
     // One after the other: each is its own yes, and one that changed meanwhile doesn't stop the rest.
     for (const c of waiting) {
       try {
-        ticket = (await api.sendMessage(slug, ticketId, c.id, { version: c.version, via: phone ? "phone" : "ticket", ...(drafts[c.id]?.always && canAlways(c) ? { always: true } : {}) })).ticket;
+        const body = { version: c.version, via: phone ? "phone" as const : "ticket" as const, ...(drafts[c.id]?.always && canAlways(c) ? { always: true } : {}) };
+        if (chat) await api.sendPageMessage(chat, c.id, body);
+        else ticket = (await api.sendMessage(slug, ticketId, c.id, body)).ticket;
         setCardDraft(c.id, null);
       } catch (e) {
         failed.push(`${c.to}: ${reason(e)}`);

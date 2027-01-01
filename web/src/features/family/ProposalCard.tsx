@@ -139,6 +139,39 @@ export function ProposalCard({ proposal, state, earlier, folded, onUpdate, onSta
   );
 }
 
+/** A ticket proposed in a teammate's own chat, where there is no ticket yet: it says on which board it would be made. */
+export function NewTicketCard({ proposal, teammate, boardName, made, onCreate, onOpen }: {
+  proposal: Pick<Proposal, "title" | "description">;
+  /** Who will do it, as "@pip"; none: the board's own choice. */
+  teammate?: string;
+  boardName: string;
+  /** The ticket it became, and whether it was started. */
+  made?: { title: string; started: boolean };
+  onCreate: (start: boolean) => Promise<void>;
+  onOpen: () => void;
+}) {
+  const [busy, setBusy] = useState<Busy>(null);
+  const run = (start: boolean) => async () => {
+    setBusy(start ? "start" : "apply");
+    try { await onCreate(start); } finally { setBusy(null); }
+  };
+  return (
+    <div className={`proposal ticket-proposal${made ? " applied" : ""}`}>
+      <div className="proposal-head">{made ? <span className="badge ok">{made.started ? "Ticket created and started" : "Ticket in Backlog"}</span> : <span className="proposal-tag">Proposed ticket</span>}</div>
+      <div className="proposal-title">{made?.title ?? proposal.title}</div>
+      {proposal.description && <ProposalBody text={proposal.description} />}
+      <div className="proposal-family muted small">Board: {boardName}{teammate && `. ${teammate} does it.`}</div>
+      <div className="proposal-actions">
+        {made ? <button type="button" className="btn small" onClick={onOpen}>Open ticket</button>
+          : <>
+            <button type="button" className="btn primary small" disabled={!!busy} onClick={run(true)}>{busy === "start" ? "Creating…" : "Create and start"}</button>
+            <button type="button" className="btn small" disabled={!!busy} onClick={run(false)}>{busy === "apply" ? "Creating…" : "Put in Backlog"}</button>
+          </>}
+      </div>
+    </div>
+  );
+}
+
 /** What the card says follow-up work does, by where it goes. */
 function followUpWords(f: FollowUp): { tag: string; note: string; start: string; done: string } {
   const was = f.state ? `This ticket is ${f.state}.` : "This ticket already ran.";

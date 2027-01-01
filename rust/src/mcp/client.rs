@@ -299,6 +299,14 @@ impl Client {
     pub async fn ask_teammate(&self, body: &Value) -> R<Value> {
         self.req("POST", "/api/chat-page/ask", Some(body), vec![]).await
     }
+    /// A form, card or box of this reply on the Chat page (`chatpage/cards.rs`): the tool's call and what it found.
+    pub async fn show_card(&self, bot: &str, tool: &str, input: &Value, result: &str) -> R<Value> {
+        self.req("POST", &format!("/api/chat-page/chats/{}/cards", super::js::enc(bot)), Some(&json!({ "tool": tool, "input": input, "result": result })), vec![]).await
+    }
+    /// The message cards of a teammate's chat there: `what` is "" (a new one), "/check" or "/<card>/report".
+    pub async fn chat_send_card(&self, bot: &str, what: &str, input: &Value) -> R<Value> {
+        self.req("POST", &format!("/api/chat-page/chats/{}/sends{what}", super::js::enc(bot)), Some(input), vec![]).await
+    }
     /// send_file from a teammate's reply on the Chat page (`chatpage/files.rs`).
     pub async fn send_chat_file(&self, bot: &str, path: &str) -> R<Value> {
         self.req("POST", &format!("/api/chat-page/chats/{}/send-file", super::js::enc(bot)), Some(&json!({ "path": path })), vec![]).await

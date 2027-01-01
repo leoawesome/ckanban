@@ -27,10 +27,10 @@ afterEach(async () => {
 
 test("lists what is always OK and what went out, a page at a time; Remove takes one away", async () => {
   spyOn(api, "alwaysOk").mockImplementation(() => Promise.resolve([rule]));
-  const page = spyOn(api, "sentMessages").mockImplementation((before) => Promise.resolve(before ? { rows: [row(1, { via: "always" })], before: null } : { rows: [row(3), row(2, { edited: true })], before: 99 }));
+  const page = spyOn(api, "sentMessages").mockImplementation((before) => Promise.resolve(before ? { rows: [row(1, { via: "always" }), row(0, { ticketId: null, bot: "pip1", title: "Pip's chat" })], before: null } : { rows: [row(3), row(2, { edited: true })], before: 99 }));
   const remove = spyOn(api, "removeAlwaysOk").mockImplementation(() => Promise.resolve(rule));
   const opened: string[] = [];
-  await act(async () => root.render(<SentMessagesDialog onClose={() => {}} onOpenTicket={(b, id) => opened.push(`${b}/${id}`)} />));
+  await act(async () => root.render(<SentMessagesDialog onClose={() => {}} onOpenTicket={(b, id) => opened.push(`${b}/${id}`)} onOpenChat={(bot) => opened.push(bot)} />));
   const text = () => document.querySelector(".sent-body")!.textContent!;
   expect(text()).toContain('Slack, #mobile-core, thread "Login fix" · used 3 times');
   expect(text()).toContain("you tapped Send on your phone");
@@ -44,5 +44,6 @@ test("lists what is always OK and what went out, a page at a time; Remove takes 
   expect(remove.mock.calls).toEqual([["ok_1"]]);
   expect(text()).toContain("Nothing goes out without asking you.");
   await click("Open the ticket");
-  expect(opened).toEqual(["b/t_1"]);
+  await click("Open Pip's chat");
+  expect(opened).toEqual(["b/t_1", "pip1"]);
 });

@@ -1,8 +1,8 @@
 // The Chat page: one ongoing chat per teammate, for all boards (contracts/api.md, "Chat page").
 import type { Status } from "../../../features/board/columns";
-import type { QuickChat } from "./chat";
+import type { QuickChat, SessionEntry } from "./chat";
 import type { BoardTeammate } from "./teammates";
-import type { Question, SignInPause, Ticket } from "./ticket";
+import type { Question, SendCard, SignInPause, Ticket } from "./ticket";
 
 /** What a teammate or a ticket runs on, in the Team list's shape. */
 export type RunsOn = BoardTeammate["runsOn"];
@@ -55,6 +55,8 @@ export interface PageChatView {
   trips?: PageVisit[];
   /** The newest fresh start (`/clear`), also when its line stands in older entries; null: none. */
   line?: { id: string; at: string; undo: boolean } | null;
+  /** The messages to someone else it offered (offer_message), oldest first. */
+  sends?: SendCard[];
 }
 
 /** A teammate's visit to another board (the server's word is trip). `chat`: its own chat there. */
@@ -90,6 +92,8 @@ export interface ChatSaid {
   queued?: true;
   /** The title of the saved question it answers. */
   answered?: string;
+  /** These are a form's answers; the form above shows them too. */
+  form?: true;
 }
 /** A teammate's own question that waits for the user, without a ticket (contracts/api.md, "Saved questions"). */
 export interface PageQuestion {
@@ -105,6 +109,8 @@ export interface PageQuestion {
   background: string;
   /** The uuid of the reply that asked it. */
   reply: string;
+  /** Several questions in one form: they stand on its card in the chat, and only there can it be answered. */
+  form?: { card: string; count: number } | null;
   /** Null: it waits for the user now. */
   snoozedUntil: string | null;
 }
@@ -121,7 +127,53 @@ export interface ChatReply {
   /** The turn it answered, and the visits it is the answer to. */
   asked?: number | null;
   visited?: VisitDone[];
+  /** What it did, the newest ones; `stepsLeft`: how many came before them. */
+  steps?: { id: string; text: string; error?: true }[];
+  stepsLeft?: number;
+  /** The form and cards it showed. */
+  cards?: PageCard[];
 }
+/** Where a card's work goes: each names its board, the chat is for all of them. */
+interface OnBoard { board: string; boardName: string }
+type Shown<K extends keyof SessionEntry> = NonNullable<SessionEntry[K]>;
+/** A card as a ticket's chat shows it, one of these fields filled. `uuid` is its address for the user's press. */
+export interface PageCard {
+  uuid: string;
+  questions?: Question[];
+  /** The form's own title. */
+  title?: string;
+  /** `teammateName`: who will do it, as "@pip". */
+  proposal?: Shown<"proposal"> & OnBoard & { teammateName?: string };
+  /** Of the ticket it copies. */
+  branch?: Shown<"branch"> & OnBoard & { ticketId: string; title: string };
+  teammate?: Shown<"teammate"> & OnBoard;
+  squad?: Shown<"squad"> & OnBoard;
+  huddle?: Shown<"huddle"> & OnBoard & { ticketId: string; title: string };
+  automation?: Shown<"automation"> & OnBoard;
+  deletion?: Shown<"deletion"> & OnBoard;
+  scheduleDeletion?: Shown<"scheduleDeletion"> & OnBoard;
+  snippet?: OnBoard & { name: string; text: string };
+  keys?: Shown<"keys"> & OnBoard;
+  connect?: Shown<"connect"> & OnBoard;
+  /** The saved question of an open form: an answer names it. `sending`: one is on its way. */
+  ask?: { id: string; rev: number; sending: boolean };
+  /** The user skipped the form: this brings it back. */
+  reopen?: string;
+  done?: PageCardDone;
+}
+/** How a card ended, once. */
+export interface PageCardDone {
+  state: "answered" | "dismissed" | "closed" | "replied" | "replaced" | "created" | "backlog" | "copied" | "deleted" | "started" | "saved" | "connected" | "skipped" | "carried";
+  at?: string;
+  /** A form's answers, as the message that carried them; why the teammate closed it. */
+  text?: string; why?: string;
+  /** What was saved or made. */
+  name?: string; scope?: "global" | "board"; board?: string; ticketId?: string; title?: string; huddleId?: string; loopId?: string; ids?: string[];
+  /** A key box: the names saved, never a value; `self`: the user does it. */
+  saved?: string[]; self?: boolean;
+}
+/** A card's address: whose chat, and which card. */
+export interface ChatCardRef { chat: string; id: string }
 /** The board's own line about a ticket this chat handed out, or asked by the teammate who works on it; how the ticket is now is in
  *  `tickets`. `asking`: the question stands in another teammate's chat (`PageTicket.asksIn`), so this line is no news and counts nowhere. */
 export interface ChatNews { uuid: string; at: string; kind: "news"; what: "asks" | "asking" | "ready" | "stuck" | "done"; board: string; ticketId: string; title: string; text: string }

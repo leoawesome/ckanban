@@ -94,6 +94,14 @@ impl ChatPage {
     /// the reply (once, however often the reply wrote to it). `trip`: a trip did it, and this is where that came from
     /// (`QuickChats::trip_from`); what the chat itself does now has nothing to do with it.
     pub fn hand_out(&self, at: &Place, board: &str, id: &str, title: &str, trip: Option<(u64, u64)>) -> Result<(), String> {
+        let wake = self.take_on(at, board, id, trip)?;
+        let turn = trip.map(|t| t.0).or_else(|| self.d.chats.page_turn(&at.home, &at.bot).map(|t| t.ms)).or(wake);
+        self.under_reply(at, &(board.to_string(), id.to_string()), title, turn)
+    }
+
+    /// The ticket reports to this chat from now on. Also for one the user made with a card of this chat (`cards.rs`): the
+    /// card says which ticket it became. When the wake began that did it, if one did.
+    pub(super) fn take_on(&self, at: &Place, board: &str, id: &str, trip: Option<(u64, u64)>) -> Result<Option<u64>, String> {
         let key = (board.to_string(), id.to_string());
         let name = format!("{board}/{id}");
         // How it is now is no news to a chat that takes it up now.
@@ -152,8 +160,7 @@ impl ChatPage {
                 eprintln!("[board] chat page: {name}: {e}");
             }
         }
-        let turn = trip.map(|t| t.0).or_else(|| self.d.chats.page_turn(&at.home, &at.bot).map(|t| t.ms)).or(wake.map(|w| w.ms));
-        self.under_reply(at, &key, title, turn)
+        Ok(wake.map(|w| w.ms))
     }
 
     /// The chat whose reply this pass belongs to, while the page is on; None for every other caller.

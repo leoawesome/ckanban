@@ -1,5 +1,5 @@
 import { useId, useRef, useState } from "react";
-import { api, type SnippetOffer } from "../../lib/api";
+import { api, type SnippetOffer as Offer } from "../../lib/api";
 
 const day = (iso: string) => new Date(iso).toLocaleDateString(undefined, { day: "numeric", month: "short" });
 
@@ -8,10 +8,13 @@ const day = (iso: string) => new Date(iso).toLocaleDateString(undefined, { day: 
  * (propose_snippet; the ticket's `snippetOffer`). Only Save snippet saves it, for all boards. A refused name (taken, or
  * not allowed) opens a field here to change it. Not now hides the card for good.
  */
-export function SnippetOfferCard({ slug, ticketId, offer, onError }: {
-  slug: string;
-  ticketId: string;
-  offer: SnippetOffer;
+export function SnippetOfferCard({ slug, ticketId, offer, onAnswer, onError }: {
+  slug?: string;
+  ticketId?: string;
+  /** Without `earlierTitle` in a teammate's chat, which offers it for its own reasons. */
+  offer: Pick<Offer, "state" | "name" | "text"> & Partial<Offer>;
+  /** In a teammate's chat: saves it, or puts it away. */
+  onAnswer?: (state: "saved" | "dismissed", name: string) => Promise<unknown>;
   onError: (msg: string) => void;
 }) {
   const [open, setOpen] = useState(false);
@@ -32,7 +35,8 @@ export function SnippetOfferCard({ slug, ticketId, offer, onError }: {
     setBusy(state);
     setProblem("");
     try {
-      await api.answerSnippetOffer(slug, ticketId, state === "saved" ? { state, name: name ?? offer.name } : { state });
+      if (onAnswer) await onAnswer(state, (name ?? offer.name).trim().replace(/^@/, ""));
+      else await api.answerSnippetOffer(slug!, ticketId!, state === "saved" ? { state, name: name ?? offer.name } : { state });
     } catch (e) {
       const m = (e as Error).message;
       if (state === "saved" && /^(@\S+ already exists|name )/.test(m)) {
@@ -52,7 +56,7 @@ export function SnippetOfferCard({ slug, ticketId, offer, onError }: {
       <div className="snippet-offer-head" role="status">
         <span className="proposal-tag" id={`${id}-t`}>{saved ? "Saved" : "Save these steps?"}</span>
         <div className="proposal-title">@{offer.name}</div>
-        <p>{saved ? `Type @${offer.name} in any new ticket to use it.` : `You asked for the same steps in "${offer.earlierTitle}"${offer.earlierAt ? ` on ${day(offer.earlierAt)}` : ""}.`}</p>
+        <p>{saved ? `Type @${offer.name} in any new ticket to use it.` : !offer.earlierTitle ? `Then @${offer.name} puts them into any new ticket.` : `You asked for the same steps in "${offer.earlierTitle}"${offer.earlierAt ? ` on ${day(offer.earlierAt)}` : ""}.`}</p>
       </div>
       {!saved && (
         <>

@@ -559,7 +559,8 @@ impl Writes {
         }))
     }
 
-    fn new_ticket_claim(&self, slug: &str, id: Option<&str>) -> Sent {
+    /// Also a copy of a ticket, and a new automation (`requestId` there).
+    pub fn new_ticket_claim(&self, slug: &str, id: Option<&str>) -> Sent {
         sent_ids::claim(self.root().join("profiles").join(slug).join(sent_ids::NEW_TICKETS), id)
     }
 

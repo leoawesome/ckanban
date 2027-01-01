@@ -110,6 +110,11 @@ impl Simplifier {
         Arc::new(Simplifier { side, running: Mutex::new(HashMap::new()) })
     }
 
+    /// The messages with a saved rewrite in this file. Blocking.
+    pub fn saved_for(file: &Path) -> Vec<String> {
+        read_saved(file).keys().cloned().collect()
+    }
+
     /// `savedIn`: the saved rewrites in one file by message uuid (only ones still matching their reply). Blocking.
     pub fn saved_in(&self, file: &Path, entries: &[Value], with_by: bool) -> Value {
         let saved = read_saved(file);

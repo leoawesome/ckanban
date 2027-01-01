@@ -36,6 +36,8 @@ use crate::runs::js as rjs;
 use crate::sessions::js;
 
 mod ticket_draft;
+pub mod cards;
+pub mod sends;
 mod title;
 mod home;
 pub mod fresh;
@@ -143,6 +145,8 @@ struct RunState {
     stop_next: Option<bool>,
     /// The `reply` of the wake that made way for this one: a Stop that names it means this reply too.
     after: Option<String>,
+    /// The forms and cards the reply made so far (`cards.rs`).
+    cards: Vec<Value>,
 }
 
 struct ActiveChat {
@@ -158,6 +162,8 @@ struct ActiveChat {
     /// The message this run started with, until Claude has it (a restart before then sends it again).
     prompt: String,
     writer: Writer,
+    /// When it began (ms).
+    began: f64,
     /// The board started this reply by itself on the Chat page.
     wake: Option<wake::Wake>,
     /// The token of the home chat's question this run answers, None for anything else.
@@ -206,7 +212,7 @@ pub struct QuickChats {
     look_rounds: std::sync::OnceLock<Arc<dyn routines::LookRounds>>,
     pub extras: std::sync::OnceLock<Weak<crate::chat::extras::ChatExtras>>,
     /// The board's saved keys as a run's environment (board mode sets it; none by default).
-    key_env: std::sync::OnceLock<crate::runloop::board::KeyEnv>,
+    pub(crate) key_env: std::sync::OnceLock<crate::runloop::board::KeyEnv>,
     /// The ckanban connection list for runs (board mode sets it): a chat's run gets the connections on for its AI and
     /// board.
     connections: std::sync::OnceLock<Arc<crate::runs::connections::Connections>>,
@@ -225,6 +231,8 @@ pub struct QuickChats {
     mask_json: std::sync::OnceLock<crate::tickets::writer::TextMask>,
     /// Key and Connect boxes being answered right now (`slug/id/box`).
     pub(crate) answering: Mutex<HashSet<String>>,
+    /// One yes to a teammate's message at a time (`sends.rs`). Taken before `writes`.
+    sending: Mutex<()>,
 }
 
 fn limit_resume() -> String {
@@ -349,6 +357,7 @@ impl QuickChats {
                 mask_text: std::sync::OnceLock::new(),
                 mask_json: std::sync::OnceLock::new(),
                 answering: Mutex::new(HashSet::new()),
+                sending: Mutex::new(()),
             }
         })
     }
@@ -647,7 +656,7 @@ impl QuickChats {
         let run = self.runs.lock().get(&key(slug, id)).cloned();
         let mut out = Map::new();
         for (k, v) in c {
-            if !["homeBot","homeStamp","homeSourceMs","homePending","pending", "held", "interrupted", "titleState", "title", "accountSwaps", "claudeAccount", "sideRun","homeQueue","homeSize","homePageTurns","homeWoke","homeWakeAfter","homeRetryNext","homeFresh","homeMissed","homeTrips","homeAsked","tripBack","tripTurn","tripAnswers","tripOver","tripUnsent","halted","homeHalted"].contains(&k.as_str()) {
+            if !["homeBot","homeStamp","homeSourceMs","homePending","pending", "held", "interrupted", "titleState", "title", "accountSwaps", "claudeAccount", "sideRun","homeQueue","homeSize","homePageTurns","homeWoke","homeWakeAfter","homeRetryNext","homeFresh","homeMissed","homeTrips","homeAsked","tripBack","tripTurn","tripAnswers","tripOver","tripUnsent","halted","homeHalted","homeTell","sendCards"].contains(&k.as_str()) {
                 out.insert(k.clone(), v.clone());
             }
         }
@@ -1094,6 +1103,7 @@ impl QuickChats {
             writer,
             question: page::question_of(&c, &prompt).filter(|_| wake.is_none()),
             prompt,
+            began: now_ms(),
             wake,
             state: Mutex::new(RunState {
                 sent: Sent::default(),
@@ -1114,6 +1124,7 @@ impl QuickChats {
                 made_way: false,
                 stop_next: None,
                 after: None,
+                cards: Vec::new(),
             }),
             done,
         });
@@ -1537,17 +1548,26 @@ impl QuickChats {
                         patch.insert("error".into(), Value::String(text::error_line(&error)));
                     }
                 }
+                let (mut replied, mut recorded) = (false, false);
                 if c2.contains_key("botId") {
                     let result = out2.events.iter().rev().find(|e| e["type"]=="result");
                     let reply = result.and_then(|e| e["result"].as_str()).unwrap_or(&draft);
+                    let shown = if on_page { std::mem::take(&mut run2.state.lock().cards) } else { Vec::new() };
+                    let has_cards = !shown.is_empty();
                     if out2.code == 0 && !handle2.stopped() && !run2.state.lock().stop_requested
                         && result.is_some_and(|e| !js::truthy(e.get("is_error")) && e["subtype"]=="success")
-                        && !reply.trim().is_empty()
+                        && (!reply.trim().is_empty() || has_cards)
                     {
+                        let beside = if on_page {
+                            let session = me.get(&run2.slug, &run2.id).and_then(|c| s(&c, "sessionId").map(str::to_string)).unwrap_or_default();
+                            cards::beside(&out2.events, shown, &session)
+                        } else {
+                            Value::Null
+                        };
                         if let Some(w) = run2.wake {
                             let mut done = true;
-                            if wake::to_say(reply) || w.trips.is_some() {
-                                match me.record_wake(&run2.slug, &run2.id, w, reply) {
+                            if wake::to_say(reply) || has_cards || w.trips.is_some() {
+                                match me.record_wake(&run2.slug, &run2.id, w, reply, beside) {
                                     Ok(p) => patch.extend(p),
                                     Err(e) => {
                                         done = w.trips.is_none();
@@ -1556,12 +1576,18 @@ impl QuickChats {
                                 }
                             }
                             run2.state.lock().wake_done = done;
-                        } else if let Err(e) = me.record_turn(&run2.slug, &run2.id, &c2, reply, &mut patch) {
-                            patch.insert("error".into(),json!(e.to_string()));
-                        } else if on_page {
-                            patch.insert("homePageTurns".into(), json!(home::page_turns(&c2) + 1));
-                            patch.insert("homeTripsTold".into(), c2.get("homeSourceMs").cloned().unwrap_or_default());
+                        } else {
+                            let mut row = (*c2).clone();
+                            row.insert("homeRowBeside".into(), beside);
+                            if let Err(e) = me.record_turn(&run2.slug, &run2.id, &Arc::new(row), reply, &mut patch) {
+                                patch.insert("error".into(),json!(e.to_string()));
+                            } else if on_page {
+                                patch.insert("homePageTurns".into(), json!(home::page_turns(&c2) + 1));
+                                patch.insert("homeTripsTold".into(), c2.get("homeSourceMs").cloned().unwrap_or_default());
+                            }
                         }
+                        replied = on_page;
+                        recorded = on_page && has_cards;
                     }
                     if on_page {
                         patch.insert("homeSize".into(), page::size_after(&c2, &out2.events));
@@ -1576,7 +1602,16 @@ impl QuickChats {
                         trip::heard(&c2, &mut patch);
                     }
                 }
-                me.patch(&run2.slug, &run2.id, patch)?;
+                let after = me.patch(&run2.slug, &run2.id, patch)?;
+                if let Some(bot) = run2.id.strip_prefix("home") {
+                    if replied {
+                        me.told(&run2.slug, bot, run2.began);
+                    }
+                    // Its forms get their row under Needs you.
+                    if recorded && let Some(h) = me.page.get() {
+                        (h.shown)(&run2.slug, bot, home::rows(&after));
+                    }
+                }
                 None
             })
             .await
@@ -1853,6 +1888,10 @@ impl QuickChats {
         (gate.work_changed)();
         if self.shutting_down.load(Ordering::SeqCst) { return; }
         self.trips_over(&run.slug, &run.id);
+        if let Some(bot) = run.id.strip_prefix("home") {
+            self.sends_after(&run.slug, bot);
+            self.tell_now(&run.slug, bot);
+        }
         let hooks: Vec<_> = self.run_ended.lock().clone();
         for f in hooks {
             let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| f(&run.slug, &run.id)));

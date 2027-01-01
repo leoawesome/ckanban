@@ -49,17 +49,19 @@ export function QuestionRow({ q, leaving, onShow, onSnooze, onDismiss, onAnswere
           <button type="button" className="chatp-go" data-ticket={key} onClick={() => onShow(q)}>
             <span className="chatp-words">
               <span className="chatp-title">{q.title}</span>
-              <span className="chatp-ask">{q.question}</span>
-              <span className="chatp-meta">Question in {who}'s chat</span>
+              <span className="chatp-ask">{q.form ? `${q.form.count} question${q.form.count === 1 ? "" : "s"}` : q.question}</span>
+              <span className="chatp-meta">{q.form ? `${who}'s chat` : `Question in ${who}'s chat`}</span>
             </span>
           </button>
           <div className="chatp-acts">
             <RowMore snooze label={q.title} actions={() => allSnoozes().map((s) => ({ label: s.label, title: s.title.replace(UNLESS_URGENT, ""), run: () => { onSnooze(q, s.len); } }))} />
-            <button type="button" className="btn chatp-act" aria-expanded={open} aria-label={`${open ? "Close" : "Answer"}: ${q.title}`} onClick={() => setListed(open ? null : key)}>{open ? "Close" : "Answer"}</button>
+            {/* A form stands in the chat, and only there: it opens at it. */}
+            {q.form ? <button type="button" className="btn chatp-act" aria-label={`Answer: ${q.title}`} onClick={() => onShow(q)}>Answer</button>
+            : <button type="button" className="btn chatp-act" aria-expanded={open} aria-label={`${open ? "Close" : "Answer"}: ${q.title}`} onClick={() => setListed(open ? null : key)}>{open ? "Close" : "Answer"}</button>}
           </div>
         </div>
       </SwipeRow>
-      {open && <div className="chatp-row-answer"><QuestionAnswer {...{ q, who, onShow, onDismiss, onAnswered }} /></div>}
+      {open && !q.form && <div className="chatp-row-answer"><QuestionAnswer {...{ q, who, onShow, onDismiss, onAnswered }} /></div>}
     </li>
   );
 }

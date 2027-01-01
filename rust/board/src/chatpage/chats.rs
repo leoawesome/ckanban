@@ -166,6 +166,20 @@ fn back(lines: &Reading, starts: &[Value], bot: &str, rows: u64, row_at: impl Fn
                 if r["trips"].is_array() {
                     e["visited"] = r["trips"].clone();
                 }
+                for k in ["steps", "stepsLeft"] {
+                    if !r[k].is_null() {
+                        e[k] = r[k].clone();
+                    }
+                }
+                if let Some(l) = r["cards"].as_array().filter(|l| !l.is_empty()) {
+                    // A card's address is its row and its own id (`cards.rs`).
+                    let named = |c: &Value| {
+                        let mut c = c.clone();
+                        c["uuid"] = format!("{row}.{}", c["uuid"].as_str().unwrap_or("")).into();
+                        c
+                    };
+                    e["cards"] = l.iter().map(named).collect();
+                }
                 if answered {
                     add_marks(lines, asked, done, |ms| ms <= done, &mut e);
                 } else {
@@ -215,8 +229,12 @@ fn back(lines: &Reading, starts: &[Value], bot: &str, rows: u64, row_at: impl Fn
     Ok(Found { entries: found, top, older: cut })
 }
 
-/// A message that answers a saved question says which one.
+/// A message that answers a saved question says which one. A form's answers name their questions themselves.
 fn mark_answered(e: &mut Value, from: &Value) {
+    if from["answered"]["form"] == true {
+        e["form"] = true.into();
+        return;
+    }
     if let Some(t) = from["answered"]["title"].as_str() {
         e["answered"] = t.into();
     }
@@ -346,7 +364,14 @@ impl ChatPage {
         let row = (n > 0).then(|| self.d.chats.page_row(&at.home, &at.bot, n).ok()).flatten();
         let said = row.map(|r| {
             let from = if r["assistant"].is_string() { "teammate" } else { "you" };
-            json!({ "at": r["at"], "from": from, "text": short(if from == "you" { &r["user"] } else { &r["assistant"] }) })
+            let mut text = short(if from == "you" { &r["user"] } else { &r["assistant"] });
+            // A reply of cards alone.
+            if let Some(c) = r["cards"].as_array().and_then(|l| l.last()).filter(|_| text.is_empty()) {
+                let mut named = super::cards::named(c);
+                named[..1].make_ascii_uppercase();
+                text = named;
+            }
+            json!({ "at": r["at"], "from": from, "text": text })
         });
         let line = self.lines.newest(at, 1, lines::news_still_here()).pop();
         match (said, line) {
@@ -438,9 +463,13 @@ impl ChatPage {
             }
         }
         self.mark_asked(&mut entries);
+        if before.is_none_or(str::is_empty) {
+            self.forms_waiting(at);
+        }
+        self.mark_forms(at, &mut entries);
         let tickets = self.named_in(&entries);
         let line = self.d.chats.page_starts(&at.home, &at.bot).pop().map(|s| json!({ "id": s["id"], "at": time::iso(s["ms"].as_f64().unwrap_or(0.0)), "undo": s["undo"] }));
-        Ok(json!({ "bot": at.bot, "home": at.home, "chat": chat, "entries": entries, "older": found.older, "tickets": tickets, "trips": self.trips(at), "line": line }))
+        Ok(json!({ "bot": at.bot, "home": at.home, "chat": chat, "entries": entries, "older": found.older, "tickets": tickets, "trips": self.trips(at), "line": line, "sends": self.d.chats.page_sends(&at.home, &at.bot) }))
     }
 
     /// Reads back from `before` (none: the newest) until it has `limit` entries. `running`: the last question has a
@@ -529,7 +558,7 @@ impl ChatPage {
             Sent::Busy => return Err((503, sent_ids::BUSY.into())),
         };
         let taken = match to {
-            Answers::Question(id, rev) => Some(self.take_question(id, rev, body["requestId"].as_str())?),
+            Answers::Question(id, rev) => Some(self.take_question(id, rev, body["requestId"].as_str(), body["text"].as_str().unwrap_or(""))?),
             Answers::Said if !retry && body["answers"].is_string() => self.take_tapped(at, &body["answers"], body["text"].as_str().unwrap_or(""))?,
             Answers::Said => None,
         };
@@ -547,8 +576,25 @@ impl ChatPage {
             v["accountBlock"]["at"] = time::iso(time::now_ms()).into();
         } else {
             sent.accepted(None);
+            if !retry && !from_list {
+                if let Err((_, e)) = self.form_replied(at) {
+                    eprintln!("[board] chat page: the open form of {}: {e}", at.bot);
+                }
+                self.wrote_instead(at);
+            }
         }
         Ok(v)
+    }
+
+    /// `PUT .../queued/:id` `{text}` and `DELETE`: a message that waits its turn is changed or taken back: `{text}`, as it was.
+    pub fn change_waiting(&self, at: &Place, id: &str, body: Option<&Value>) -> Result<Value, Fail> {
+        let text = match body {
+            Some(b) => Some(b["text"].as_str().ok_or((400, "text is required".to_string()))?),
+            None => None,
+        };
+        let was = self.d.chats.page_waiting(&at.home, &at.bot, id, text)?;
+        self.emit(Some(&at.bot));
+        Ok(json!({ "text": was }))
     }
 
     /// `POST .../fresh`: `{done: "now" | "waits" | "nothing", id?}`.

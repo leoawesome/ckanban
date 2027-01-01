@@ -30,6 +30,7 @@ import { SOFTWARE } from "../joining/joinText";
 import { PROVIDERS, type ProviderId } from "../../lib/models";
 import { TeammateEditor, draftFromProposal, type EditorDraft } from "./TeammateEditor";
 import { RunsOnSheet } from "./RunsOnSheet";
+import { pressPageCard } from "../../lib/pageCard";
 import type { TeammateEditRequest } from "./teammateText";
 import { TeammateList } from "./TeammateList";
 import { TeammatePage } from "./TeammatePage";
@@ -336,7 +337,9 @@ export function TeamPage({ onDirty, slug, boardName, request, onPlace, onStartHu
                     scope={proposal.scope} ais={gallery?.ais ?? null} current={presets?.find((p) => p.name === proposal.draft.name) ?? null} taken={mates.map((p) => p.name)}
                     saveLabel={(d) => (proposal.isNew ? (d.name ? `Add @${d.name}` : "Add teammate") : "Save")} onDirty={setProposalDirty}
                     onSaved={(p, scope) => {
-                      if (proposal.card) api.answerTeammateCard(slug, proposal.card.ticketId, proposal.card.uuid, { state: "saved", name: p.name, scope }).catch(fail);
+                      const c = proposal.card;
+                      if (c && "chat" in c) pressPageCard(c, async () => {}, () => ({ state: "saved", name: p.name, scope, board: slug })).catch(fail);
+                      else if (c) api.answerTeammateCard(slug, c.ticketId, c.uuid, { state: "saved", name: p.name, scope }).catch(fail);
                       toast(proposal.isNew ? `Added @${p.name} to ${scope === "global" ? "all boards" : "this board"}` : `Saved @${p.name}`, { tone: "ok" });
                       setProposal(null);
                       setProposalDirty(false);

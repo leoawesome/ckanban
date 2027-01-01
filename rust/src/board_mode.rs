@@ -804,6 +804,7 @@ pub async fn prepare(root: &Path, public_port: u16, remote_port: u16) -> Result<
         let of = |p: &Arc<ckanban_board::chatpage::ChatPage>| Arc::downgrade(p);
         let (on, since, rules) = (of(&chatpage), of(&chatpage), of(&chatpage));
         let (home, open, asked, line, questions) = (of(&chatpage), of(&chatpage), of(&chatpage), of(&chatpage), of(&chatpage));
+        let shown = of(&chatpage);
         chats.set_page(ckanban_board::quickchat::service::page::PageHooks {
             on: Arc::new(move |slug: &str| on.upgrade().and_then(|p| p.home()).is_some_and(|h| h == slug)),
             since: Arc::new(move |home: &str, bot: &str| since.upgrade().map(|p| p.since_last_reply(home, bot)).unwrap_or_default()),
@@ -812,6 +813,11 @@ pub async fn prepare(root: &Path, public_port: u16, remote_port: u16) -> Result<
             open: Arc::new(move |home: &str, bot: &str| open.upgrade().map(|p| p.open_text(home, bot)).unwrap_or_default()),
             asked: Arc::new(move |home: &str, bot: &str| asked.upgrade().map(|p| p.asked_text(home, bot)).unwrap_or_default()),
             questions: Arc::new(move |home: &str, bot: &str, remind: bool| questions.upgrade().map(|p| p.questions_text(home, bot, remind)).unwrap_or_default()),
+            shown: Arc::new(move |home: &str, bot: &str, row: u64| {
+                if let Some(p) = shown.upgrade() {
+                    p.cards_shown(home, bot, row);
+                }
+            }),
         });
         // One teammate wrote to another: the quiet line in the other one's chat.
         chats.set_asked(Arc::new(move |a| {

@@ -69,11 +69,14 @@ function AddedKeys({ slug, ticketId, uuid, card, Who }: { slug: string; ticketId
  * variables); Claude gets a message with the names saved, never the values. The typed values live only in this
  * component's state: never in the browser's storage, the chat or a draft.
  */
-export function KeysBox({ slug, ticketId, chatId, uuid, ask, answered, old, onError }: {
+export function KeysBox({ slug, ticketId, chatId, boardName, onAnswer, uuid, ask, answered, old, onError }: {
   slug: string;
   /** Where the box is: a ticket's chat, or (chatId) a quick chat. One of the two. */
   ticketId?: string;
   chatId?: string;
+  /** In a teammate's chat, which is for every board: whose keys these are, and where the answer goes. */
+  boardName?: string;
+  onAnswer?: (answer: { keys: Record<string, string> } | { self: true }) => Promise<unknown>;
   uuid: string;
   ask: KeysAsk;
   /** The ticket's (or quick chat's) keyCards entry for this box, once answered. */
@@ -103,7 +106,7 @@ export function KeysBox({ slug, ticketId, chatId, uuid, ask, answered, old, onEr
     setBusy(kind);
     try {
       const answer = kind === "self" ? { self: true as const } : { keys: Object.fromEntries(filled.map((k) => [k.envName, values[k.envName]])) };
-      await (chatId ? api.answerChatKeyCard(slug, chatId, uuid, answer) : api.answerKeyCard(slug, ticketId!, uuid, answer));
+      await (onAnswer ? onAnswer(answer) : chatId ? api.answerChatKeyCard(slug, chatId, uuid, answer) : api.answerKeyCard(slug, ticketId!, uuid, answer));
       setValues({});
     } catch (e: any) {
       onError(e.message);
@@ -114,9 +117,10 @@ export function KeysBox({ slug, ticketId, chatId, uuid, ask, answered, old, onEr
 
   return (
     <form className="keys-box" onSubmit={(e) => { e.preventDefault(); if (filled.length && !busy) void send("save"); }} autoComplete="off">
-      <div className="keys-title">🔒 Keys for this {chatId ? "board" : "ticket"}</div>
+      <div className="keys-title">🔒 Keys for {boardName ?? `this ${chatId ? "board" : "ticket"}`}</div>
       <div className="keys-sub">
-        Saved on this {machine()} only. {Who} gets {names.length === 1 ? "it" : "them"} as {names.join(" and ")}, not as text.
+        {boardName ? `Saved on this ${machine()} only. ${Who} never sees ${names.length === 1 ? "the key" : "the keys"} in the chat.`
+          : <>Saved on this {machine()} only. {Who} gets {names.length === 1 ? "it" : "them"} as {names.join(" and ")}, not as text.</>}
         {ask.replace && ` This replaces the ${names.length === 1 ? "key" : "keys"} already saved for this board.`}
         {ask.reason && <> For: {ask.reason}</>}
       </div>

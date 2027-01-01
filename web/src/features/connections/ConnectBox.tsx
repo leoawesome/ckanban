@@ -12,11 +12,13 @@ import { connectBoxState, reasonSentence } from "./connectBoxState";
  * board picks the sign-in: a tool added in Claude Code signs in with the board's own flow (as in Connections, with the
  * paste fallback for a phone). Once connected (or skipped) the box tells the board, which resumes the ticket in a new run.
  */
-export function ConnectBox({ slug, ticketId, chatId, uuid, ask, answered, old, onError }: {
+export function ConnectBox({ slug, ticketId, chatId, onAnswer, uuid, ask, answered, old, onError }: {
   slug: string;
   /** Where the box is: a ticket's chat, or (chatId) a quick chat. One of the two. */
   ticketId?: string;
   chatId?: string;
+  /** In a teammate's chat: where the answer goes. */
+  onAnswer?: (state: "connected" | "skipped") => Promise<unknown>;
   uuid: string;
   ask: ConnectAsk;
   /** The ticket's (or quick chat's) connectCards entry for this box, once answered (carried: closed by a message the
@@ -60,7 +62,7 @@ export function ConnectBox({ slug, ticketId, chatId, uuid, ask, answered, old, o
     told.current = true;
     setBusy(kind === "skipped" ? "skip" : null);
     try {
-      await (chatId ? api.answerChatConnectCard(slug, chatId, uuid, kind) : api.answerConnectCard(slug, ticketId!, uuid, kind));
+      await (onAnswer ? onAnswer(kind) : chatId ? api.answerChatConnectCard(slug, chatId, uuid, kind) : api.answerConnectCard(slug, ticketId!, uuid, kind));
     } catch (e: any) {
       told.current = false;
       // Answered already (another tab or device): the ticket's update closes the box.

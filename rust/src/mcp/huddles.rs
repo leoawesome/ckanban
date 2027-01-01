@@ -548,7 +548,11 @@ async fn propose_huddle(a: &Value, cx: &Ctx) -> R<String> {
     // The board's presets when the daemon is reachable; otherwise only the shape is checked here and the daemon
     // checks names at Start.
     let slug = cx.slug(a).await.ok();
-    if let (Some(slug), Some(own)) = (slug.as_deref(), cx.run_ticket()) {
+    let ticket = cx.run_ticket().or_else(|| cx.home_chat().and_then(|_| opt_str(a, "ticket")));
+    if cx.home_chat().is_some() && ticket.is_none() {
+        return err("ticket is required here: the ticket the meeting works on, with its board as profile. Call propose_huddle again.");
+    }
+    if let (Some(slug), Some(own)) = (slug.as_deref(), ticket) {
         // In Backlog the work hasn't started: a huddle started now would run alongside the ticket's own run.
         if let Ok(host) = cx.client.get_ticket(slug, own).await
             && s(&host, "status") == Some("backlog")
@@ -793,8 +797,8 @@ async fn save_huddle_preset(a: &Value, cx: &Ctx) -> R<String> {
 }
 
 async fn propose_teammate(a: &Value, cx: &Ctx) -> R<String> {
-    // A quick chat shows no cards.
-    if cx.quick_chat().is_some() {
+    // A quick chat shows no cards, but for a teammate's own on the Chat page (`on_page` in mod.rs).
+    if cx.quick_chat().is_some() && cx.home_chat().is_none() {
         return Ok("Nothing was saved and no card was shown: a quick chat can't show one. Save it with create_teammate, or suggest it in words.".into());
     }
     let input = without(a, &["profile"]);

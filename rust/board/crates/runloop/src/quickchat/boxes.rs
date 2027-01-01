@@ -54,21 +54,10 @@ impl QuickChats {
         Ok((guard, (*c).clone()))
     }
 
-    /// Records the answer on the chat (`keyCards` / `connectCards`).
-    fn mark_box(&self, slug: &str, id: &str, field: &str, uuid: &str, answer: Value) -> Result<(), ChatError> {
-        let c = self.get_or_404(slug, id)?;
-        let mut m = c.get(field).and_then(Value::as_object).cloned().unwrap_or_default();
-        m.insert(uuid.to_string(), answer);
-        let mut p = Map::new();
-        p.insert(field.into(), Value::Object(m));
-        self.patch(slug, id, p).map(|_| ()).ok_or(ChatError { status: 404, message: "chat not found".into() })
-    }
-
-    /// `POST .../chats/<id>/key-cards/<box>` `{keys: {NAME: value}}` or `{self: true}`: the keys saved for the board,
-    /// then the chat carries on. `entries`: the chat's conversation. Blocking.
-    pub fn answer_key_box(&self, slug: &str, id: &str, uuid: &str, body: &Value, entries: &[Value]) -> Result<Value, ChatError> {
-        let (_guard, _) = self.box_checks(slug, id, uuid, "keyCards", "key box")?;
-        let Some(ask) = box_in(entries, uuid, "keys") else { return fail(404, "That key box isn't in this chat any more") };
+    /// Saves the keys `body` gives for the box `ask` (`{keys: {NAME: value}}`, or `{self: true}` for none) for `board`: what the
+    /// box asked for, the names saved, and `self`.
+    #[allow(clippy::type_complexity)]
+    fn save_given(&self, board: &str, ask: &Value, body: &Value) -> Result<(Vec<(String, Value)>, Vec<String>, bool), ChatError> {
         let self_ = body.get("self") == Some(&Value::Bool(true));
         let given = body.get("keys").and_then(Value::as_object).cloned().unwrap_or_default();
         // Only the names the box asked for (checked when the box was read); anything else sent is ignored.
@@ -94,8 +83,88 @@ impl QuickChats {
             Vec::new()
         } else {
             let Some(save) = self.save_keys.get() else { return fail(503, "the board is still starting; try again in a moment") };
-            save(slug, &input).map_err(|(status, message)| ChatError { status, message })?
+            save(board, &input).map_err(|(status, message)| ChatError { status, message })?
         };
+        Ok((asked, saved, self_))
+    }
+
+    /// Whether one of these names has a saved key on `board` already: its box says that it replaces it.
+    pub fn page_has_key(&self, board: &str, names: &[&str]) -> bool {
+        self.key_env.get().is_some_and(|env| {
+            let saved = env(board);
+            names.iter().any(|n| saved.contains_key(*n))
+        })
+    }
+
+    /// The answer to a key box under a reply on the Chat page (row `row`, card `uuid`): the keys go to where the box's board
+    /// (`board` in it) keeps them, and the teammate hears only their names. Blocking.
+    pub fn page_answer_keys(&self, slug: &str, bot: &str, row: u64, uuid: &str, body: &Value) -> Result<(), ChatError> {
+        use super::service::cards::{claim, finish};
+        let refused = |(status, message): (u16, String)| ChatError { status, message };
+        let (ask, _) = self
+            .page_card(slug, bot, row, uuid, |c| {
+                let ask = c.get("keys").filter(|k| k.is_object()).cloned().ok_or((404, "That key box isn't in this chat any more".to_string()))?;
+                claim(c).map(|()| ask)
+            })
+            .map_err(refused)?;
+        let board = ask.get("board").and_then(Value::as_str).unwrap_or(slug).to_string();
+        let got = self.save_given(&board, &ask, body);
+        let (asked, saved, self_) = match got {
+            Ok(g) => g,
+            Err(e) => {
+                // Nothing was saved: the box waits again.
+                let _ = self.page_card(slug, bot, row, uuid, |c| {
+                    c.as_object_mut().map(|o| o.shift_remove("taken"));
+                    Ok(())
+                });
+                return Err(e);
+            }
+        };
+        let mut answer = json!({ "saved": saved, "at": ckanban_core::time::iso(ckanban_core::time::now_ms()) });
+        if self_ {
+            answer["self"] = true.into();
+        }
+        self.page_card(slug, bot, row, uuid, |c| finish(c, answer)).map_err(refused)?;
+        let here = self.page_works_on(slug, bot) == board;
+        let text = if here || saved.is_empty() {
+            keys_answer_text(&asked, &saved, self_)
+        } else {
+            format!("Saved for the board {}: {}. They are not in this chat: a visit or a ticket on that board has them in its environment.", json!(ask["boardName"]), saved.iter().map(|n| format!("${n}")).collect::<Vec<_>>().join(", "))
+        };
+        self.page_tell(slug, bot, &text, true);
+        Ok(())
+    }
+
+    /// The answer to a Connect box under a reply on the Chat page. Blocking.
+    pub fn page_answer_connect(&self, slug: &str, bot: &str, row: u64, uuid: &str, state: &str) -> Result<(), ChatError> {
+        let at = ckanban_core::time::iso(ckanban_core::time::now_ms());
+        let (service, _) = self
+            .page_card(slug, bot, row, uuid, |c| {
+                let service = c["connect"]["service"].as_str().ok_or((404, "That connect box isn't in this chat any more".to_string()))?.to_string();
+                super::service::cards::finish(c, json!({ "state": state, "service": service, "at": at }))?;
+                Ok(service)
+            })
+            .map_err(|(status, message)| ChatError { status, message })?;
+        self.page_tell(slug, bot, &connect_answer_text(&service, state), true);
+        Ok(())
+    }
+
+    /// Records the answer on the chat (`keyCards` / `connectCards`).
+    fn mark_box(&self, slug: &str, id: &str, field: &str, uuid: &str, answer: Value) -> Result<(), ChatError> {
+        let c = self.get_or_404(slug, id)?;
+        let mut m = c.get(field).and_then(Value::as_object).cloned().unwrap_or_default();
+        m.insert(uuid.to_string(), answer);
+        let mut p = Map::new();
+        p.insert(field.into(), Value::Object(m));
+        self.patch(slug, id, p).map(|_| ()).ok_or(ChatError { status: 404, message: "chat not found".into() })
+    }
+
+    /// `POST .../chats/<id>/key-cards/<box>` `{keys: {NAME: value}}` or `{self: true}`: the keys saved for the board,
+    /// then the chat carries on. `entries`: the chat's conversation. Blocking.
+    pub fn answer_key_box(&self, slug: &str, id: &str, uuid: &str, body: &Value, entries: &[Value]) -> Result<Value, ChatError> {
+        let (_guard, _) = self.box_checks(slug, id, uuid, "keyCards", "key box")?;
+        let Some(ask) = box_in(entries, uuid, "keys") else { return fail(404, "That key box isn't in this chat any more") };
+        let (asked, saved, self_) = self.save_given(slug, &ask, body)?;
         let mut answer = Map::new();
         answer.insert("saved".into(), json!(saved));
         if self_ {

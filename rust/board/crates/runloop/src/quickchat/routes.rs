@@ -506,8 +506,13 @@ impl QuickChats {
                 let sid = chat.get("sessionId").and_then(Value::as_str).unwrap_or("").to_string();
                 let file = self.simplified_path(&slug, &cid);
                 let by = crate::chat::simplify::wants_by(req.query.as_deref().unwrap_or(""));
+                let me = self.clone();
                 blocking(move || {
-                    let entries = x.sessions.cache.get(&sid).map(|p| (*p.entries).clone()).unwrap_or_default();
+                    // A teammate's own chat keeps its replies in rows, whatever session they were written in.
+                    let entries = match cid.strip_prefix("home") {
+                        Some(bot) => me.page_entries(&slug, bot, &crate::chat::simplify::Simplifier::saved_for(&file)),
+                        None => x.sessions.cache.get(&sid).map(|p| (*p.entries).clone()).unwrap_or_default(),
+                    };
                     reply(200, x.simplifier.saved_in(&file, &entries, by))
                 })
                 .await
@@ -524,9 +529,12 @@ impl QuickChats {
                 };
                 let sid = chat.get("sessionId").and_then(Value::as_str).unwrap_or("").to_string();
                 let uuid = b.as_ref().and_then(|b| b.get("uuid")).and_then(Value::as_str).map(str::to_string);
-                let x2 = x.clone();
+                let (x2, me, slug2, cid2) = (x.clone(), self.clone(), slug.clone(), cid.clone());
                 let entry = blocking(move || {
                     let u = uuid?;
+                    if let Some(bot) = cid2.strip_prefix("home") {
+                        return me.page_entries(&slug2, bot, &[u]).pop();
+                    }
                     x2.sessions.cache.get(&sid)?.entries.iter().find(|e| e.get("uuid").and_then(Value::as_str) == Some(u.as_str())).cloned()
                 })
                 .await
@@ -570,9 +578,15 @@ impl QuickChats {
                 if let Some(list) = chat.get("earlierSessions").and_then(Value::as_array) {
                     sids.extend(list.iter().rev().filter_map(|e| e.get("sessionId").and_then(Value::as_str)).map(str::to_string));
                 }
+                // A step of an older reply in a teammate's own chat (`?row=`): the session it was written in.
+                let row = crate::index::routes::param(req.query.as_deref().unwrap_or(""), "row").and_then(|r| r.parse::<u64>().ok());
+                let of_row = cid.strip_prefix("home").zip(row).map(|(bot, n)| (self.clone(), slug.clone(), bot.to_string(), n));
                 let tool = parts[5].clone();
                 let log = self.activity_path(&slug, &cid);
                 let find = move || {
+                    if let Some(s) = of_row.and_then(|(me, slug, bot, n)| me.page_row(&slug, &bot, n).ok()?["session"].as_str().map(str::to_string)) {
+                        sids.insert(0, s);
+                    }
                     sids.iter().find_map(|sid| {
                         sessions.cache.tool_detail(sid, &tool).or_else(|| {
                             let raw = crate::sessions::log_chat::session_text(&log, sid)?;

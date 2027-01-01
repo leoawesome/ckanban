@@ -9,7 +9,7 @@ use serde_json::Value;
 
 use super::client::{R, err};
 use super::js::{self, arr, s};
-use super::{Ctx, NO_BOX_HERE, hidden_tool, way_to_connections};
+use super::{Ctx, hidden_tool, way_to_connections};
 
 pub async fn run(name: &str, a: &Value, cx: &Ctx) -> Option<R<String>> {
     Some(match name {
@@ -186,7 +186,7 @@ async fn ask_connection(a: &Value, cx: &Ctx) -> R<String> {
         return err(super::NO_BOX_ON_VISIT);
     }
     if here {
-        return err(NO_BOX_HERE);
+        return Ok(format!("Shown to the user as a connect box for {service}, under your reply. End your reply now. When they are done the board starts your next reply here, and the service's tools are then in your tool list; if they skip it, carry on without it."));
     }
     Ok(format!(
         "Shown to the user as a connect box for {service}. End your turn now and wait: the board resumes you in a new run with a message saying {service} is connected (its tools are then in your tool list), or that the user skipped it and you carry on without it."

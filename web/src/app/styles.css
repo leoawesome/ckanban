@@ -80,11 +80,6 @@
   --scroll-w: 12px;
   --scroll-thumb: 4px;
   --scroll-thumb-on: 8px;
-  /* The Chat page's message box and its jump button: frosted glass over the messages, its thin edge, and its
-     grey words (4.5:1 or more over black or white behind the glass). */
-  --glass: rgba(255, 255, 255, 0.76);
-  --glass-line: rgba(18, 24, 38, 0.1);
-  --glass-muted: color-mix(in srgb, var(--text) 35%, var(--muted));
   --star: #a67800;
   /* Behind dialogs, sheets and confirms; the soft one behind the desktop ticket panel and task sheet. */
   --scrim: rgba(20, 18, 15, 0.42);
@@ -156,9 +151,6 @@
   --st-planning: var(--plan);
   --st-done: var(--ok);
   --tile-mix: 8%;
-  --glass: rgba(40, 48, 66, 0.84);
-  --glass-line: rgba(238, 241, 246, 0.16);
-  --glass-muted: color-mix(in srgb, var(--text) 35%, var(--muted));
   --star: #e8b23a;
   --scrim: rgba(0, 0, 0, 0.55);
   --scrim-soft: rgba(0, 0, 0, 0.35);
@@ -2661,9 +2653,9 @@ p.waiting-jobs-note { margin: 0; font-size: var(--fs-sm); }
 
 /* ============ chat, claude.ai style ============ */
 /* Reading column of the chat: centred, and as wide as a reply gets, so the space left and right of it is equal. */
-.panel-main .ticket-chat { --read-max: var(--chat-max); }
-.panel-main .chat { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 0; }
-.panel-main .chat-log {
+:is(.panel-main, .chatp-body) .ticket-chat { --read-max: var(--chat-max); }
+:is(.panel-main, .chatp-body) .chat { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 0; }
+:is(.panel-main, .chatp-body) .chat-log {
   flex: 1; max-height: none; min-height: 0; overflow-y: auto; gap: var(--sp-4);
   padding: var(--sp-6) max(var(--sp-7), calc((100% - var(--read-max)) / 2)) var(--sp-4);
 }
@@ -2856,8 +2848,8 @@ p.waiting-jobs-note { margin: 0; font-size: var(--fs-sm); }
   .reply-text { line-height: 1.55; }
   /* When a short ticket fits, leave its spare room above the conversation
      so wrapping desk labels don't move the replies away from the composer. */
-  .panel-main .chat-log[data-conversation] { justify-content: safe end; }
-  .panel-main .chat-log { padding: var(--sp-5) var(--sp-4) var(--sp-3h); }
+  :is(.panel-main, .chatp-body) .chat-log[data-conversation] { justify-content: safe end; }
+  :is(.panel-main, .chatp-body) .chat-log { padding: var(--sp-5) var(--sp-4) var(--sp-3h); }
   .panel-main .composer { margin: 0 var(--sp-3) var(--sp-3); }
   .turn-name, .me-meta, .steps-line, .time-divider { font-size: var(--fs-sm); }
 }
@@ -3001,11 +2993,11 @@ p.waiting-jobs-note { margin: 0; font-size: var(--fs-sm); }
 
 /* ============ interview question card (one at a time) ============ */
 .qcard { margin-top: var(--sp-3h); border: 1px solid var(--border); border-radius: var(--r-md); background: var(--surface); box-shadow: var(--shadow-sm); overflow: hidden; }
-.panel-main .qcard:not(.answered) { box-shadow: none; }
-.panel-main .qcard :is(.qcard-head, .qfoot) { background: var(--surface); }
-.panel-main .qopt { padding: var(--sp-4); min-height: var(--tap); }
-.panel-main .qopts { gap: var(--sp-3); }
-.panel-main .qopts :is(.qopt, .qbox).on { border-color: var(--text); background: var(--surface-2); box-shadow: none; }
+:is(.panel-main, .chatp-body) .qcard:not(.answered) { box-shadow: none; }
+:is(.panel-main, .chatp-body) .qcard :is(.qcard-head, .qfoot) { background: var(--surface); }
+:is(.panel-main, .chatp-body) .qopt { padding: var(--sp-4); min-height: var(--tap); }
+:is(.panel-main, .chatp-body) .qopts { gap: var(--sp-3); }
+:is(.panel-main, .chatp-body) .qopts :is(.qopt, .qbox).on { border-color: var(--text); background: var(--surface-2); box-shadow: none; }
 .qcard:focus { outline: none; }
 .qcard:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .qcard:focus-within, .qcard:focus { border-color: color-mix(in srgb, var(--accent) 50%, var(--border)); }
@@ -3220,7 +3212,7 @@ p.waiting-jobs-note { margin: 0; font-size: var(--fs-sm); }
 @media (max-width: 560px) { .qfoot .qclose + .qhint { display: none; } .qfoot .qclose { margin-right: auto; } }
 .qcard.closed .qcard-title { color: var(--muted); font-weight: 600; }
 /* A form its AI took back ("No longer needed: ..."): one line that opens to the questions. */
-.panel-main .qcard.settled > .qcard-head { justify-content: flex-start; align-items: baseline; gap: var(--sp-3); background: none; cursor: pointer; }
+:is(.panel-main, .chatp-body) .qcard.settled > .qcard-head { justify-content: flex-start; align-items: baseline; gap: var(--sp-3); background: none; cursor: pointer; }
 .qcard.settled > summary::-webkit-details-marker { display: none; }
 .qcard.settled > summary::before { content: "›"; flex: none; color: var(--muted); font-size: var(--fs-lg); line-height: 1; font-weight: 600; transition: transform var(--dur-base); }
 .qcard.settled[open] > summary::before { transform: rotate(90deg); }
@@ -3229,7 +3221,7 @@ p.waiting-jobs-note { margin: 0; font-size: var(--fs-sm); }
 .qcard.settled .qcard-title { min-width: 0; overflow-wrap: anywhere; }
 .qa-unsent { margin-top: var(--sp-1); color: var(--text); white-space: pre-wrap; overflow-wrap: anywhere; }
 .qa-opts { margin: var(--sp-1) 0 0; padding-left: var(--sp-5); color: var(--muted); }
-@media (max-width: 720px) { .panel-main .qcard.settled > .qcard-head { min-height: var(--tap); align-items: center; } }
+@media (max-width: 720px) { :is(.panel-main, .chatp-body) .qcard.settled > .qcard-head { min-height: var(--tap); align-items: center; } }
 /* Closed by a typed chat message ("Replied in chat instead"): muted title, the questions stay readable. */
 .qcard.replied .qcard-title { color: var(--muted); font-weight: 600; }
 /* Phone, two or more questions (QuestionsForm `stepped`): a segmented progress bar under the head, one question per
@@ -8417,7 +8409,7 @@ textarea[data-scrolled] + .aside-pill { visibility: hidden; }
   .me-actions .act-btn { min-width: var(--tap); justify-content: center; }
 
   /* Tighter: messages closer together, and a reply closer to its Copy · Say it simpler row. Text stays 16px. */
-  .panel-main .chat-log, .qc-phone .qc-thread .chat-log { gap: var(--sp-3h); }
+  :is(.panel-main, .chatp-body) .chat-log, .qc-phone .qc-thread .chat-log { gap: var(--sp-3h); }
   .chat-log > .turn:not(.start) { margin-top: calc(-1 * var(--sp-2h)); }
   .turn.start { margin-top: var(--sp-2); }
   .turn-body { gap: var(--sp-2); }
@@ -10656,9 +10648,8 @@ button.look-row:hover, button.look-row:active { background: var(--surface-2); }
   .output-row .output-file { padding-right: calc(var(--tap-desk) + var(--sp-2)); }
 }
 /* ---- The Chat page (features/chatpage): the columns, the teammates and the chat ---- */
-/* Calm: grey sides, the chat in white between two thin lines. The sides' widths come from ColumnEdges.tsx. The user's own
-   words stand in a soft grey bubble here. */
-.chatp { --row-on: color-mix(in srgb, var(--text) 5%, var(--bg)); --chatp-w: 720px; --chatp-box: 752px; --bar-room: 0px; --me-bubble: var(--surface-2); --on-me-bubble: var(--text); position: relative; background: var(--bg); flex: 1; min-width: 0; min-height: 0; display: grid; grid-template-columns: var(--chatp-l, 300px) minmax(0, 1fr) var(--chatp-r, 380px); }
+/* Calm: grey sides, the chat in white between two thin lines. The sides' widths come from ColumnEdges.tsx. */
+.chatp { --row-on: color-mix(in srgb, var(--text) 5%, var(--bg)); --bar-room: 0px; position: relative; background: var(--bg); flex: 1; min-width: 0; min-height: 0; display: grid; grid-template-columns: var(--chatp-l, 300px) minmax(0, 1fr) var(--chatp-r, 380px); }
 .chatp > * { min-width: 0; min-height: 0; overflow-y: auto; }
 /* Under 1280px: the chat and one side. */
 .chatp.narrow.side-tickets { grid-template-columns: minmax(0, 1fr) var(--chatp-r, 380px); }
@@ -10779,32 +10770,13 @@ button.look-row:hover, button.look-row:active { background: var(--surface-2); }
 .chatp-empty { margin: auto; padding: var(--sp-6); max-width: 420px; text-align: center; color: var(--muted); }
 .chatp-empty > b { display: block; margin-top: var(--sp-4); color: var(--text); font-size: var(--fs-lg); }
 .chatp-empty .av { margin: 0 auto; }
-.chatp .qc-thread .chat-log > :first-child { margin-top: auto; }
-.chatp .qc-thread .turn-name { min-height: 24px; }
-.chatp .qc-thread .reply-text { font-size: var(--fs-lg); line-height: 1.55; }
-.chatp .qc-thread .turn-body { align-items: flex-start; }
-/* An answer is plain text, as wide as the column, under a small face with the name. The user's words keep their bubble. */
-.chatp .chat { position: relative; background: none; }
-.chatp .chat-log .conv-msg.user { padding: var(--sp-3h) var(--sp-5); border-radius: var(--r-bubble); }
-.chatp .act-btn.icon-only { width: var(--tap-desk); height: var(--tap-desk); padding: 0; justify-content: center; border-radius: var(--r-md); }
-.chatp .reply-actions { margin: calc(-1 * var(--sp-2h)) 0 calc(-1 * var(--sp-3h)) calc(-1 * var(--sp-4)); }
-.chatp .qc-thread .turn { --turn-av: 24px; grid-template-columns: var(--turn-av) minmax(0, 1fr); margin-top: 0; }
-.chatp .qc-thread .turn > .turn-av { grid-row: 1; align-self: center; margin: 0; width: var(--turn-av); height: var(--turn-av); }
-/* One face for each answer, at its start, whatever rows follow it (elsewhere the group's last row has it). */
-.chatp .qc-thread .turn.start > .turn-av { display: grid !important; }
-.chatp .qc-thread .turn:not(.start) > .turn-av { display: none; }
-.chatp .qc-thread .turn > .turn-name { padding: 0; margin-bottom: var(--sp-2); }
-.chatp .qc-thread .turn > .turn-body { grid-column: 1 / -1; gap: var(--sp-3); }
-.chatp .qc-thread .turn .reply-text { padding: 0; border: 0; border-radius: 0; background: none; }
-.chatp .live-line.typing { border: 0; background: none; }
-.chatp .live-line.typing > [data-live-line] { padding: 0; }
-/* The time stands under the end of its bubble; Copy comes before it. */
-.chatp .me-actions > :is(.msg-time, .me-receipt) { order: 2; padding-right: 0; }
-.chatp .me-actions > .me-more { order: 3; padding-right: 0; }
+/* What stands beside an answer, not in its bubble: its tickets and visits, the board's news, a reminder. */
+.chatp .turn.chatp-rows:not(.beside) { margin-top: 0; }
 /* The tickets under an answer, and the board's news: a flat row, its words in line with the answer's. One that asks something or has a button stands in a card. */
 .tks { width: 100%; margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: var(--sp-2); }
 .tk { display: grid; margin-inline: calc(-1 * var(--sp-3h)); border-radius: var(--r-md); }
 .tk:is(.has-act, .asking, .elsewhere) { margin-inline: 0; border: 1px solid var(--border); border-radius: var(--r-bubble); padding: var(--sp-2); }
+.chatp-body .tk:is(.has-act, .asking, .elsewhere) { background: var(--surface); }
 .tk + .tk:is(.has-act, .asking, .elsewhere), .tk:is(.has-act, .asking, .elsewhere) + .tk { margin-top: var(--sp-3); }
 .tk.cur { background: var(--accent-soft); }
 /* The button lies in the same place, on the row's last line. */
@@ -10907,13 +10879,14 @@ button.tk-go:active { opacity: 0.75; }
 .chatp-saved > :is(span, div) { min-width: 0; overflow-wrap: anywhere; }
 .chatp-saved > .icon { flex: none; color: var(--ok); }
 .chatp-saved > .link-btn { flex: none; min-height: var(--tap-desk); padding: 0 var(--sp-3); font-weight: 600; color: var(--text); text-decoration: underline; text-underline-offset: 3px; }
-.chatp .qc-thread .turn .reply-text.chatp-remind { width: 100%; display: flex; align-items: center; gap: var(--sp-3); min-height: var(--tap-desk); font-size: var(--fs-md); }
+.chatp-remind { width: 100%; display: flex; align-items: center; gap: var(--sp-3); min-height: var(--tap-desk); font-size: var(--fs-md); }
 .chatp-remind > .icon { flex: none; color: var(--muted); }
 .chatp-remind b { margin-right: var(--sp-2); }
 /* The mark is also its focus ring; the gap keeps it visible around a dark bubble. */
 .chatp-hit:focus { outline: none; }
 .chatp-hit .conv-msg { box-shadow: 0 0 0 2px var(--surface), 0 0 0 4px var(--accent); }
-.chatp .qc-thread .chatp-hit :is(.reply-text, .tks) { border-radius: var(--r-sm); outline: 2px solid var(--accent); outline-offset: var(--sp-2h); }
+.chatp .chatp-hit .tks { border-radius: var(--r-sm); }
+.chatp .chatp-hit :is(.reply-text, .tks) { outline: 2px solid var(--accent); outline-offset: var(--sp-2h); }
 /* The board's news in a row: one line that opens (NewsFold.tsx). */
 .chatp-news { display: flex; align-items: center; gap: var(--sp-3); width: calc(100% + 2 * var(--sp-3)); min-height: var(--tap-desk); margin: 0 calc(-1 * var(--sp-3)); padding: 0 var(--sp-3); border: 0; border-radius: var(--r-md); background: none; color: var(--muted); font: inherit; font-size: var(--fs-md); text-align: left; cursor: pointer; }
 .chatp-news > :is(b, svg) { flex: none; }
@@ -10932,7 +10905,6 @@ button.tk-go:active { opacity: 0.75; }
 .chatp-rule > svg { flex: none; margin-right: calc(-1 * var(--sp-3)); }
 .chatp-line-fresh > p { margin: var(--sp-2) 0 0; max-width: 540px; line-height: 1.45; text-wrap: balance; }
 .chatp-line-fresh > .link-btn { min-height: var(--tap-desk); padding: 0 var(--sp-3); color: var(--text); font-weight: 600; text-decoration: underline; text-underline-offset: 3px; }
-.chatp .qc-thread .chat-log > .chatp-line-fresh:first-child:has(~ .chatp-hello) { margin-top: 0; }
 .chatp-hello > b { margin-top: 0; }
 .chatp-hello .av { margin-bottom: var(--sp-4); }
 .chatp-undo { flex: none; display: flex; justify-content: center; padding: 0 var(--sp-4) var(--sp-3); }
@@ -10940,13 +10912,13 @@ button.tk-go:active { opacity: 0.75; }
 .chatp-undo button { min-height: var(--tap); padding: 0 var(--sp-3h); border: 0; background: none; color: inherit; font: inherit; font-weight: 700; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
 .chatp-undo button:focus-visible { outline: 2px solid var(--on-accent); outline-offset: -4px; border-radius: var(--r-md); }
 .chatp-undo button:active { opacity: 0.75; }
-.chatp .chat > .chat-composer > .chatp-pick { grid-area: auto; position: absolute; left: -1px; right: -1px; bottom: calc(100% + var(--sp-3)); z-index: var(--z-badge); padding: var(--sp-2h); border: 1px solid var(--border); border-radius: var(--r-md); background: var(--surface); box-shadow: var(--shadow-pop); }
+.chatp .chat > .chat-composer > .chatp-pick { grid-area: auto; position: absolute; inset-inline: max(var(--sp-3), calc((100% - var(--read-max)) / 2)); bottom: calc(100% + var(--sp-3)); z-index: var(--z-badge); padding: var(--sp-2h); border: 1px solid var(--border); border-radius: var(--r-md); background: var(--surface); box-shadow: var(--shadow-pop); }
 .chatp-pick > div { display: block; min-height: var(--tap); padding: var(--sp-3h); border-radius: var(--r-sm); background: var(--surface-2); cursor: pointer; }
 .chatp-pick > div:active { opacity: 0.75; }
 .chatp-pick b { display: block; font-size: var(--fs-md); font-weight: 600; }
 .chatp-pick small { display: block; margin-top: var(--sp-1); font-size: var(--fs-sm); line-height: 1.4; color: var(--muted); }
 /* The marks at the right edge (Marks.tsx): 14px each, so twenty of them stay beside a short chat. Not for a finger. */
-.chatp-marks { position: absolute; right: var(--sp-4); top: calc((100% - var(--chatp-under, 0px)) / 2); transform: translateY(-50%); z-index: var(--z-raised); display: grid; }
+.chatp-marks { position: absolute; right: var(--sp-4); top: 50%; transform: translateY(-50%); z-index: var(--z-raised); display: grid; }
 .chatp-marks > button { position: relative; width: 24px; height: 14px; padding: 0 var(--sp-2); border: 0; border-radius: var(--r-sm); background: none; cursor: pointer; }
 .chatp-marks > button::before { content: ""; display: block; height: 2px; border-radius: var(--r-pill); background: var(--border-strong); }
 .chatp-marks > button:is(.on, :hover, :focus-visible)::before { background: var(--text); }
@@ -10957,84 +10929,26 @@ button.tk-go:active { opacity: 0.75; }
 @media (max-width: 720px), (pointer: coarse) { .chatp-news, .chatp-line-fresh > .link-btn { min-height: var(--tap); } }
 .chatp-past { flex: none; display: flex; align-items: center; justify-content: space-between; gap: var(--sp-4); padding: var(--sp-3) var(--sp-4); border-top: 1px solid var(--border); background: var(--surface); font-size: var(--fs-md); }
 .chatp-past .btn { min-height: var(--tap-desk); }
-/* The message box: on a computer the words on top, + and Send under them. On a phone all in one row. */
-.chatp .chat > .chat-composer { padding: var(--sp-2) var(--sp-2h); border: 1px solid var(--glass-line); border-radius: var(--r-bubble); background: none; box-shadow: var(--shadow-pop); transition: border-color var(--dur-fast) var(--ease-out); }
-.chatp .chat > .chat-composer:focus-within { border-color: var(--border-strong); box-shadow: var(--shadow-pop); }
-.chatp .chat > .chat-composer:has(textarea.drop-target) { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent), var(--shadow-pop); }
-/* The glass is a layer of its own: a blur on the box itself would hold the + menu's sheet inside it on a phone.
-   The blur is written out, not a token: Safari before 18 reads no var() in -webkit-backdrop-filter. */
-.chatp .chat > .chat-composer::before { content: ""; position: absolute; inset: -1px; z-index: -1; border-radius: inherit; pointer-events: none; }
-.chatp .chat > .chat-composer::before, .chatp .floats > .chat-jump > .jump-latest:not(.fresh) { background: var(--glass); backdrop-filter: blur(6px) saturate(1.4); -webkit-backdrop-filter: blur(6px) saturate(1.4); }
-.chatp .floats > .chat-jump > .jump-latest { box-shadow: var(--shadow-pop); }
-.chatp .floats > .chat-jump > .jump-latest:not(.fresh) { border-color: var(--glass-line); }
-.chatp .chat > .chat-composer > textarea::placeholder, .chatp .chat > .chat-composer .image-pick-group .btn.image-pick.add-pick { color: var(--glass-muted); opacity: 1; }
-.chatp .chat > .chat-composer > .form-error { margin-bottom: var(--sp-2); padding: var(--sp-2h) var(--sp-3h); border-radius: var(--r-md); background: var(--err-soft); }
-/* The message box floats: the messages fill the whole chat and run on behind it and what stands over it.
-   .chatp-clear takes the room that is left, so useCovered.ts knows how much is covered (--chatp-under). Only the box and
-   what stands over it take taps: beside them they go to the messages. */
-.app .chatp > .chatp-chat:has(> .chatp-body > .chat.floats) { padding-bottom: 0; }
-.chatp .floats { position: relative; padding-bottom: var(--chatp-end, 0px); }
-.chatp .floats > .chat-log { position: absolute; inset: 0; scroll-padding-bottom: calc(var(--chatp-under, 0px) + var(--sp-4)); }
-.chatp-clear { flex: 1; min-height: 0; pointer-events: none; }
-.chatp .floats > :is(.banner, .chatp-undo, .chat-composer) { position: relative; z-index: var(--z-raised); }
-.chatp .floats > .banner { box-shadow: var(--shadow-pop); }
-.chatp .floats > .chatp-undo { pointer-events: none; }
-.chatp .floats > .chatp-undo > div { pointer-events: auto; }
-.chatp .floats > .chat-composer:has(.sheet-wrap) { z-index: var(--z-sheet); }
-@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
-  .chatp { --glass: var(--surface); --glass-line: var(--border-strong); }
-}
-@media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
-  .chatp { --glass: var(--surface); --glass-line: var(--border-strong); }
-  .chatp .chat > .chat-composer::before, .chatp .floats > .chat-jump > .jump-latest:not(.fresh) { backdrop-filter: none; -webkit-backdrop-filter: none; }
-  .chatp .chat > .chat-composer:focus-within { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent), var(--shadow-pop); }
-}
-/* A file dragged over the chat: the box is tinted too. */
-.chatp .chat > .chat-composer:has(textarea.drop-target)::before { background: var(--accent-soft); }
-.chatp .chat > .chat-composer > textarea, .chatp .chat > .chat-composer > textarea:is(:focus, .drop-target) { border-color: transparent; background: none; box-shadow: none !important; }
-/* The words start right after + and end just before Send. */
-.chatp .chat > .chat-composer > textarea { padding-inline: var(--sp-2); }
-.chatp .chat > .chat-composer > .draft-files { margin-inline: calc(-1 * var(--sp-2h)); }
-.chatp .chat > .chat-composer .image-pick-group { margin-right: 0; }
-.chatp .chat > .chat-composer .composer-actions { margin-left: var(--sp-2); }
 @media (min-width: 721px) {
-  /* The words are 720px wide at most, in the middle. The messages scroll over the whole column, so their bar is at its edge. */
-  .chatp > .chatp-chat { --chatp-side: max(var(--sp-6), calc((100% - var(--chatp-w)) / 2)); }
-  .chatp > .chatp-chat { --chatp-box-side: max(var(--sp-5), calc((100% - var(--chatp-box)) / 2)); }
-  .chatp > .chatp-chat { --chatp-end: var(--sp-4); padding-bottom: var(--chatp-end); }
+  /* The head's words stand over the messages, which scroll over the whole column: their bar is at its edge. */
+  .chatp > .chatp-chat { --chatp-side: max(var(--sp-7), calc((100% - var(--chat-max)) / 2)); }
   .chatp-chat > .chatp-head { padding-inline: var(--chatp-side); }
-  .chatp .qc-thread .chat-log { gap: calc(var(--sp-5) + var(--sp-2)); padding: var(--sp-5) calc(var(--chatp-side) - var(--bar-room)) calc(var(--sp-6) + var(--chatp-under, 0px)); }
-  /* Copy and the time show on hover: they leave no empty line. */
-  .chatp .qc-thread .turn .reply-actions:not(.newest) { margin-bottom: calc(-1 * var(--sp-7)); }
-  .chatp .user-msg > .me-actions:not(.sending, :has(.me-receipt)) { margin: 0 0 calc(-1 * var(--tap-desk)); }
-  .chatp .me-actions { min-height: var(--tap-desk); }
-  .chatp .user-msg:not(:hover, :focus-within) .msg-time:not(.sending > *) { opacity: 0; }
-  .chatp .qc-thread > .chat-composer { margin-inline: var(--chatp-box-side); }
-  .chatp .qc-thread > .chat-jump { margin-inline: calc(var(--chatp-side) - var(--sp-4)); }
-  .chatp .chat > .chat-composer { padding: var(--sp-3); grid-template-areas: "top top top top" "files files files files" "err err err err" "text text text text" "plus . ctx go" "meta meta meta meta"; grid-template-columns: auto minmax(0, 1fr) auto auto; }
-  .chatp .chat > .chat-composer > textarea { min-height: var(--tap-desk); padding: var(--sp-2) var(--sp-3) var(--sp-2h); }
-  .chatp .chat > .chat-composer :is(.go-btn, .image-pick-group .btn.image-pick.add-pick) { width: var(--tap-desk); min-width: var(--tap-desk); height: var(--tap-desk); min-height: var(--tap-desk); }
+  .chatp-body .chat-log { padding-inline: calc(var(--chatp-side) - var(--bar-room)); }
+  .chatp-body .chat-jump { margin-inline: calc(var(--chatp-side) - var(--sp-4)); }
   .chatp .chatp-past { margin-inline: var(--chatp-side); border: 1px solid var(--border); border-radius: var(--r-md); }
-  .chatp .qc-thread .qc-block, .chatp .qc-thread .recovery { margin: 0 var(--chatp-side) var(--sp-3); }
+  .chatp .qc-block, .chatp .recovery { margin: 0 var(--chatp-side) var(--sp-3); }
 }
 @media (max-width: 720px) {
-  .chatp .act-btn.icon-only { width: var(--tap); height: var(--tap); }
-  .chatp .reply-actions { margin-bottom: calc(-1 * var(--sp-4)); }
   .chatp { display: flex; flex-direction: column; }
   .chatp > .chatp-chat { flex: 1; overflow: hidden; border: 0; }
   .chatp-top { flex: none; display: flex; align-items: center; gap: var(--sp-2h); padding: var(--safe-top) var(--sp-2) 0 0; border-bottom: 1px solid var(--border); background: var(--surface); }
   .chatp-more { flex: none; width: var(--tap); height: var(--tap); margin-left: auto; }
-  .chatp .qc-thread .chat-log { padding: var(--sp-5) var(--sp-4) calc(var(--sp-4) + var(--chatp-under, 0px)); gap: var(--sp-5); }
-  .chatp .chat > .chat-composer { margin: 0 var(--sp-4) var(--sp-4); }
-  /* Several lines take the whole width, + and Send stand under them (autoGrowWide). */
-  .chatp .chat > .chat-composer:has(> textarea[data-wide]) { grid-template-areas: "top top top top" "files files files files" "err err err err" "text text text text" "plus . ctx go" "meta meta meta meta"; }
-  .chatp .chat > .chat-composer > textarea[data-wide] { padding-inline: var(--sp-3h); padding-bottom: var(--sp-2); }
   .chatp-sheet .chatp-list { padding-inline: var(--sp-3); }
   /* The board's name goes under a long title, without its dot. */
   .tk:not(.full) .tk-words > span { display: block; }
   .tk:not(.full) .tk-title + .tk-place::before { content: none; }
   .chatp-saved > .link-btn, .chatp-past .btn { min-height: var(--tap); }
-  .chatp .qc-thread .qc-block, .chatp .qc-thread .recovery { margin: 0 var(--sp-4) var(--sp-3); }
+  .chatp .qc-block, .chatp .recovery { margin: 0 var(--sp-4) var(--sp-3); }
 }
 /* A phone's keyboard: only the messages scroll, unlike the other pages. */
 @media (max-height: 480px) and (max-width: 720px) {

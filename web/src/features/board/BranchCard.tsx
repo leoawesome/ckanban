@@ -3,10 +3,12 @@ import type { Ticket } from "../../lib/api";
 import { BranchIcon } from "../../components/icons";
 
 /** Claude offered to branch the ticket (propose_branch); the click does the branching. */
-export function BranchCard({ reason, branch, here, running, onBranch, onOpen }: {
+export function BranchCard({ reason, of, branch, here, running, onBranch, onOpen }: {
   reason: string;
+  /** In a teammate's chat: the title of the ticket it copies. */
+  of?: string;
   /** The branch made after this offer, if any. */
-  branch: Ticket | undefined;
+  branch: Pick<Ticket, "id" | "title"> | undefined;
   /** The offer was copied into this ticket: this ticket is the branch. */
   here: boolean;
   running: boolean;
@@ -20,6 +22,7 @@ export function BranchCard({ reason, branch, here, running, onBranch, onOpen }: 
       <div className="proposal-head">
         <span className="proposal-tag"><BranchIcon size={12} /> Try another direction</span>
       </div>
+      {of && <div className="proposal-title">{of}</div>}
       {reason && <div className="branch-reason">{reason}</div>}
       <div className="proposal-actions">
         {here ? (
@@ -36,7 +39,7 @@ export function BranchCard({ reason, branch, here, running, onBranch, onOpen }: 
               {busy ? "Copying…" : "Copy ticket"}
             </button>
             <span className="muted small">
-              {running ? "Wait until your teammate is done." : "New ticket in Planning with a copy of this conversation and the saved work. This one stays as it is."}
+              {running ? "Wait until your teammate is done." : of ? "New ticket in Planning with a copy of its conversation and saved work. That one stays as it is." : "New ticket in Planning with a copy of this conversation and the saved work. This one stays as it is."}
             </span>
           </>
         )}

@@ -361,6 +361,19 @@ impl QuickChats {
         }
     }
 
+    /// Writes a finished row again, where it is kept. The caller holds `writes`.
+    pub(super) fn write_row(&self, slug: &str, cid: &str, c: &Chat, row: u64, r: &Value) -> io::Result<()> {
+        if row < c.get("homeIndexedFrom").and_then(|v| number(v).ok()).unwrap_or(u64::MAX) {
+            return write(&self.turn_path(slug, cid, row), r);
+        }
+        let path = self.history_path(slug, cid, row);
+        let entry: Value = serde_json::from_slice(&std::fs::read(&path)?)?;
+        match entry.get("turn") {
+            Some(n) => write(&self.turn_path(slug, cid, number(n)?), r),
+            None => write(&path, r),
+        }
+    }
+
     pub(crate) fn home_conversation(
         &self,
         slug: &str,
@@ -414,6 +427,10 @@ impl QuickChats {
         }
         if let Some(l) = c.get("homeRowTrips") {
             t["trips"] = l.clone();
+        }
+        // Cards and steps (`cards.rs`), for the row only as well.
+        for (k, v) in c.get("homeRowBeside").and_then(Value::as_object).into_iter().flatten() {
+            t[k] = v.clone();
         }
         write(&self.turn_path(slug, cid, n), &t)?;
         if c.contains_key("homeIndexedFrom") {

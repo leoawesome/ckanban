@@ -345,17 +345,76 @@ pub fn host_of(tickets: &Tickets, slug: &str, id: &str) -> Result<Arc<Tk>, Refus
     Ok(crate::index::family::main_of(&list, &t).map(|i| list.tickets[i].clone()).unwrap_or(t))
 }
 
-/// Changes one card of ticket `host` under the board's lock: `(the ticket, the card)`.
-fn change(tickets: &Tickets, slug: &str, host: &str, card: &str, f: impl FnOnce(&Map<String, Value>, &mut Card) -> Result<(), Refusal>) -> Result<(Arc<Tk>, Card), Refusal> {
-    let mut out = None;
-    let t = tickets.update_with(slug, host, |meta| {
-        let mut list = meta.get("sendCards").and_then(Value::as_array).cloned().unwrap_or_default();
+/// What holds a list of `sendCards`: a ticket, or a teammate's chat on the Chat page (`quickchat/service/sends.rs`).
+pub trait Keeper {
+    /// The ticket's or the chat's id.
+    fn id(&self) -> &str;
+    fn board(&self) -> &str;
+    /// Changes it under its own lock: `f` gets it as it is and gives what to change.
+    fn update(&self, f: &mut dyn FnMut(&Map<String, Value>) -> Result<Map<String, Value>, Refusal>) -> Result<(), Refusal>;
+    /// Where a sent message came from, for the record: `ticketId`, `title` and, for a chat, `bot`.
+    fn source(&self, meta: &Map<String, Value>) -> Map<String, Value>;
+    /// The record or the Always OK list changed.
+    fn changed(&self);
+}
+
+/// A ticket's cards.
+pub struct OnTicket<'a> {
+    tickets: &'a Tickets,
+    slug: &'a str,
+    id: &'a str,
+    /// The ticket after the last change.
+    after: std::cell::RefCell<Option<Arc<Tk>>>,
+}
+
+impl<'a> OnTicket<'a> {
+    pub fn new(tickets: &'a Tickets, slug: &'a str, id: &'a str) -> Self {
+        OnTicket { tickets, slug, id, after: Default::default() }
+    }
+    fn ticket(self) -> Result<Arc<Tk>, Refusal> {
+        self.after.into_inner().ok_or_else(|| (404, "ticket not found".to_string()))
+    }
+}
+
+impl Keeper for OnTicket<'_> {
+    fn id(&self) -> &str {
+        self.id
+    }
+    fn board(&self) -> &str {
+        self.slug
+    }
+    fn update(&self, f: &mut dyn FnMut(&Map<String, Value>) -> Result<Map<String, Value>, Refusal>) -> Result<(), Refusal> {
+        *self.after.borrow_mut() = Some(self.tickets.update_with(self.slug, self.id, f)?);
+        Ok(())
+    }
+    fn source(&self, meta: &Map<String, Value>) -> Map<String, Value> {
+        let mut m = Map::new();
+        m.insert("ticketId".into(), self.id.into());
+        m.insert("title".into(), meta.get("title").cloned().unwrap_or(Value::Null));
+        m
+    }
+    fn changed(&self) {
+        changed(self.tickets);
+    }
+}
+
+/// Changes one card under the keeper's lock: the card.
+fn change(k: &dyn Keeper, card: &str, f: impl FnOnce(&Map<String, Value>, &mut Card) -> Result<(), Refusal>) -> Result<Card, Refusal> {
+    let (mut out, mut f) = (None, Some(f));
+    k.update(&mut |meta| {
+        let mut list = list_of(meta);
         let c = list.iter_mut().filter_map(Value::as_object_mut).find(|c| st(c, "id") == card).ok_or_else(|| (404, "That message is not on this ticket any more.".to_string()))?;
-        f(meta, c)?;
+        if let Some(f) = f.take() {
+            f(meta, c)?;
+        }
         out = Some(c.clone());
         Ok(patch(list))
     })?;
-    Ok((t, out.unwrap_or_default()))
+    Ok(out.unwrap_or_default())
+}
+
+fn list_of(meta: &Map<String, Value>) -> Vec<Value> {
+    meta.get("sendCards").and_then(Value::as_array).cloned().unwrap_or_default()
 }
 
 /// The ticket's new `sendCards`: every open card, and the newest ones that are over.
@@ -400,6 +459,11 @@ fn link(b: &Map<String, Value>) -> Result<Option<String>, Refusal> {
 /// once: the AI sends it now.
 pub fn offer(tickets: &Tickets, root: &Path, slug: &str, own: &str, b: &Map<String, Value>) -> Result<Card, Refusal> {
     let host = host_of(tickets, slug, own)?;
+    offer_in(&OnTicket::new(tickets, slug, &host.id), root, own, b)
+}
+
+/// `offer` for any keeper; `own`: who offers it, the keeper itself or a hidden task of it.
+pub fn offer_in(k: &dyn Keeper, root: &Path, own: &str, b: &Map<String, Value>) -> Result<Card, Refusal> {
     let changing = b.get("id").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()).map(str::to_string);
     let mut set = Card::new();
     for (k, max) in [("to", 80), ("where", 40), ("place", 120), ("about", 160)] {
@@ -450,7 +514,7 @@ pub fn offer(tickets: &Tickets, root: &Path, slug: &str, own: &str, b: &Map<Stri
     } else if ["to", "where"].iter().any(|k| set.get(*k).and_then(Value::as_str) == Some("")) {
         return Err(bad("to and where can't be empty"));
     }
-    let from = if host.id == own { None } else { Some(own.to_string()) };
+    let from = if k.id() == own { None } else { Some(own.to_string()) };
     let mut used = None;
     let card = match changing {
         None => {
@@ -464,17 +528,16 @@ pub fn offer(tickets: &Tickets, root: &Path, slug: &str, own: &str, b: &Map<Stri
             }
             c.extend(set);
             used = always(root, &mut c);
-            let made = c.clone();
-            tickets.update_with(slug, &host.id, |meta| {
-                let mut list = meta.get("sendCards").and_then(Value::as_array).cloned().unwrap_or_default();
-                list.push(Value::Object(made));
+            k.update(&mut |meta| {
+                let mut list = list_of(meta);
+                list.push(Value::Object(c.clone()));
                 Ok(patch(list))
             })?;
             c
         }
         Some(id) => {
-            change(tickets, slug, &host.id, &id, |_, c| {
-                mine(c, own, &host.id)?;
+            change(k, &id, |_, c| {
+                mine(c, own, k.id())?;
                 match st(c, "state") {
                     "sent" => return Err((409, "this message was already sent; offer a new one".into())),
                     "withdrawn" => return Err((409, "this message was withdrawn; offer a new one".into())),
@@ -491,12 +554,11 @@ pub fn offer(tickets: &Tickets, root: &Path, slug: &str, own: &str, b: &Map<Stri
                 used = always(root, c);
                 Ok(())
             })?
-            .1
         }
     };
     if let Some(rule) = used {
         count_use(root, &rule);
-        changed(tickets);
+        k.changed();
     }
     Ok(card)
 }
@@ -551,6 +613,10 @@ fn mine(c: &Card, own: &str, host: &str) -> Result<(), Refusal> {
 /// is compared with the approved one), `failed` (with why) or `withdrawn`. The same report twice changes nothing.
 pub fn report(tickets: &Tickets, root: &Path, slug: &str, own: &str, id: &str, b: &Map<String, Value>) -> Result<Card, Refusal> {
     let host = host_of(tickets, slug, own)?;
+    report_in(&OnTicket::new(tickets, slug, &host.id), root, own, id, b)
+}
+
+pub fn report_in(k: &dyn Keeper, root: &Path, own: &str, id: &str, b: &Map<String, Value>) -> Result<Card, Refusal> {
     let state = match b.get("state").and_then(Value::as_str) {
         Some(s @ ("sent" | "failed" | "withdrawn")) => s,
         _ => return Err(bad("state must be sent, failed or withdrawn")),
@@ -568,8 +634,8 @@ pub fn report(tickets: &Tickets, root: &Path, slug: &str, own: &str, id: &str, b
     }
     let url = link(b)?.filter(|l| !l.is_empty());
     let mut row = None;
-    let (_, card) = change(tickets, slug, &host.id, id, |meta, c| {
-        mine(c, own, &host.id)?;
+    let card = change(k, id, |meta, c| {
+        mine(c, own, k.id())?;
         let was = st(c, "state").to_string();
         if was == state && state != "failed" {
             return Ok(());
@@ -599,11 +665,14 @@ pub fn report(tickets: &Tickets, root: &Path, slug: &str, own: &str, id: &str, b
                 // Never approved on the card: the user may have said yes in the chat. The record says it as it is.
                 let via = if c.contains_key("approvedText") { st(c, "via") } else { "none" };
                 let mut r = json!({
-                    "id": st(c, "id"), "at": at, "board": slug, "ticketId": host.id, "title": meta.get("title"),
+                    "id": st(c, "id"), "at": at, "board": k.board(), "ticketId": null, "title": null,
                     "to": st(c, "to"), "where": st(c, "where"), "place": st(c, "place"), "text": if differs { &read } else { &approved },
                     "link": url.clone().or_else(|| Some(st(c, "link").to_string()).filter(|l| !l.is_empty())), "via": via,
                     "files": c.get("files").cloned().unwrap_or_else(|| json!([])),
                 });
+                for (name, v) in k.source(meta) {
+                    r[name] = v;
+                }
                 if is(c, "edited") {
                     r["edited"] = true.into();
                 }
@@ -628,7 +697,7 @@ pub fn report(tickets: &Tickets, root: &Path, slug: &str, own: &str, id: &str, b
         if let Err(e) = append_record(root, &r) {
             eprintln!("board: sent-messages.jsonl can't be written: {e}");
         }
-        changed(tickets);
+        k.changed();
     }
     Ok(card)
 }
@@ -637,17 +706,25 @@ pub fn report(tickets: &Tickets, root: &Path, slug: &str, own: &str, id: &str, b
 /// very place on a card that is still open, so the message is stopped and the card asks the user about the new text.
 /// Nothing else is looked at: another place, a ticket without such a card, or the approved text itself always goes.
 pub fn check(tickets: &Tickets, slug: &str, own: &str, b: &Map<String, Value>) -> Result<Option<Card>, Refusal> {
+    if slack_place(b.get("slack"))?.is_none() {
+        return Ok(None);
+    }
+    let host = host_of(tickets, slug, own)?;
+    check_in(&OnTicket::new(tickets, slug, &host.id), &cards(&host.json), own, b)
+}
+
+/// The same wherever the cards are kept; `all` are the ones there now.
+pub fn check_in(k: &dyn Keeper, all: &[&Card], own: &str, b: &Card) -> Result<Option<Card>, Refusal> {
     let Some(place) = slack_place(b.get("slack"))? else { return Ok(None) };
     let text = tidy(b.get("text").and_then(Value::as_str).unwrap_or(""));
-    let host = host_of(tickets, slug, own)?;
-    let holds = |c: &Card| !closed(c) && st(c, "passed").is_empty() && !st(c, "approvedText").is_empty() && st(c, "via") != "always" && (st(c, "from") == own || (st(c, "from").is_empty() && host.id == own)) && c.get("slack").is_some_and(|s| same_place(s, &place));
-    let held: Vec<Card> = cards(&host.json).into_iter().filter(|c| holds(c)).cloned().collect();
+    let holds = |c: &Card| !closed(c) && st(c, "passed").is_empty() && !st(c, "approvedText").is_empty() && st(c, "via") != "always" && (st(c, "from") == own || (st(c, "from").is_empty() && k.id() == own)) && c.get("slack").is_some_and(|s| same_place(s, &place));
+    let held: Vec<Card> = all.iter().filter(|c| holds(c)).map(|c| (*c).clone()).collect();
     if held.is_empty() {
         return Ok(None);
     }
     if let Some(c) = held.iter().find(|c| tidy(st(c, "approvedText")) == text) {
         // The approved text goes out now: the place is free again, also when the AI forgets to report it.
-        change(tickets, slug, &host.id, st(c, "id"), |_, c| {
+        change(k, st(c, "id"), |_, c| {
             c.insert("passed".into(), now().into());
             Ok(())
         })?;
@@ -655,7 +732,7 @@ pub fn check(tickets: &Tickets, slug: &str, own: &str, b: &Map<String, Value>) -
     }
     // A status reply the user made always OK has its yes, whatever another card waits for.
     let always = |c: &Card| st(c, "state") == "approved" && st(c, "via") == "always" && tidy(st(c, "approvedText")) == text;
-    if cards(&host.json).into_iter().any(|c| always(c) && c.get("slack").is_some_and(|s| same_place(s, &place))) {
+    if all.iter().any(|c| always(c) && c.get("slack").is_some_and(|s| same_place(s, &place))) {
         return Ok(None);
     }
     let first = held.iter().find(|c| st(c, "state") == "approved").unwrap_or(&held[0]);
@@ -663,7 +740,7 @@ pub fn check(tickets: &Tickets, slug: &str, own: &str, b: &Map<String, Value>) -
     if text.is_empty() || (st(first, "state") != "approved" && tidy(st(first, "text")) == text) {
         return Ok(Some(first.clone()));
     }
-    let (_, card) = change(tickets, slug, &host.id, &id, |_, c| {
+    let card = change(k, &id, |_, c| {
         // Read again under the lock: the user may have answered meanwhile.
         if closed(c) {
             return Ok(());
@@ -693,6 +770,12 @@ fn too_late(c: &Card) -> Refusal {
 /// Send (with the text as the user left it): the message goes to the AI after `UNDO_MS`. `via`: ticket, phone or alert.
 /// A failed or unsure one is tried again; one the user turned down is brought back first.
 pub fn send(tickets: &Tickets, slug: &str, host: &str, id: &str, b: &Map<String, Value>) -> Result<(Arc<Tk>, Card), Refusal> {
+    let k = OnTicket::new(tickets, slug, host);
+    let c = send_in(&k, id, b)?;
+    Ok((k.ticket()?, c))
+}
+
+pub fn send_in(k: &dyn Keeper, id: &str, b: &Map<String, Value>) -> Result<Card, Refusal> {
     let seen = b.get("version").and_then(Value::as_u64).ok_or_else(|| bad("version is required"))?;
     let via = match b.get("via").and_then(Value::as_str) {
         Some(v @ ("alert" | "phone")) => v,
@@ -713,7 +796,7 @@ pub fn send(tickets: &Tickets, slug: &str, host: &str, id: &str, b: &Map<String,
         Some(_) => return Err(bad("text must be text")),
     };
     let always = b.get("always") == Some(&Value::Bool(true));
-    change(tickets, slug, host, id, |_, c| {
+    change(k, id, |_, c| {
         // Another try is asked for on the card, which says what went wrong; an alert may be from before that.
         if via == "alert" && (st(c, "state") == "failed" || unsure(c)) {
             return Err((409, "It is not clear that this message went out. Open the ticket to look and send it again.".into()));
@@ -742,7 +825,13 @@ pub fn send(tickets: &Tickets, slug: &str, host: &str, id: &str, b: &Map<String,
 
 /// Undo within the 10 seconds: the AI never hears of it.
 pub fn undo(tickets: &Tickets, slug: &str, host: &str, id: &str) -> Result<(Arc<Tk>, Card), Refusal> {
-    change(tickets, slug, host, id, |_, c| {
+    let k = OnTicket::new(tickets, slug, host);
+    let c = undo_in(&k, id)?;
+    Ok((k.ticket()?, c))
+}
+
+pub fn undo_in(k: &dyn Keeper, id: &str) -> Result<Card, Refusal> {
+    change(k, id, |_, c| {
         if st(c, "state") != "counting" {
             return Err(if matches!(st(c, "state"), "approved" | "sent") { (409, "Too late to undo: the message is already on its way.".into()) } else { too_late(c) });
         }
@@ -756,7 +845,13 @@ pub fn undo(tickets: &Tickets, slug: &str, host: &str, id: &str) -> Result<(Arc<
 
 /// Not now, and Bring it back.
 pub fn put_away(tickets: &Tickets, slug: &str, host: &str, id: &str, away: bool) -> Result<(Arc<Tk>, Card), Refusal> {
-    change(tickets, slug, host, id, |_, c| {
+    let k = OnTicket::new(tickets, slug, host);
+    let c = put_away_in(&k, id, away)?;
+    Ok((k.ticket()?, c))
+}
+
+pub fn put_away_in(k: &dyn Keeper, id: &str, away: bool) -> Result<Card, Refusal> {
+    change(k, id, |_, c| {
         if away {
             if st(c, "state") == "dismissed" {
                 return Ok(());
@@ -798,10 +893,14 @@ pub fn next_due(t: &Map<String, Value>) -> Option<f64> {
 /// The 10 seconds are over: the cards due now become approved, with their Always OK. All approved cards of the ticket
 /// that still have to be handed over.
 pub fn approve_due(tickets: &Tickets, root: &Path, slug: &str, host: &str, now_ms: f64) -> Result<Vec<Card>, Refusal> {
+    approve_due_in(&OnTicket::new(tickets, slug, host), root, now_ms)
+}
+
+pub fn approve_due_in(k: &dyn Keeper, root: &Path, now_ms: f64) -> Result<Vec<Card>, Refusal> {
     let mut out = Vec::new();
     let mut ruled = Vec::new();
-    tickets.update_with(slug, host, |meta| {
-        let mut list = meta.get("sendCards").and_then(Value::as_array).cloned().unwrap_or_default();
+    k.update(&mut |meta| {
+        let mut list = list_of(meta);
         for c in list.iter_mut().filter_map(Value::as_object_mut) {
             if st(c, "state") == "counting" && parse_date(st(c, "goAt")).unwrap_or(0.0) <= now_ms {
                 c.insert("state".into(), "approved".into());
@@ -825,9 +924,9 @@ pub fn approve_due(tickets: &Tickets, root: &Path, slug: &str, host: &str, now_m
         Ok(patch(list))
     })?;
     for c in &ruled {
-        match add_rule(root, slug, host, c) {
-            Ok(_) => changed(tickets),
-            Err((_, e)) => eprintln!("board: {slug}/{host}: {e}"),
+        match add_rule(root, k.board(), k.id(), c) {
+            Ok(_) => k.changed(),
+            Err((_, e)) => eprintln!("board: {}/{}: {e}", k.board(), k.id()),
         }
     }
     Ok(out)
@@ -835,9 +934,12 @@ pub fn approve_due(tickets: &Tickets, root: &Path, slug: &str, host: &str, now_m
 
 /// The yes of these cards reached the AI's chat (`error` None), or it never can: then the card says why.
 pub fn handed_over(tickets: &Tickets, slug: &str, host: &str, ids: &[String], error: Option<&str>) -> Result<(), Refusal> {
-    tickets
-        .update_with(slug, host, |meta| {
-            let mut list = meta.get("sendCards").and_then(Value::as_array).cloned().unwrap_or_default();
+    handed_over_in(&OnTicket::new(tickets, slug, host), ids, error)
+}
+
+pub fn handed_over_in(k: &dyn Keeper, ids: &[String], error: Option<&str>) -> Result<(), Refusal> {
+    k.update(&mut |meta| {
+            let mut list = list_of(meta);
             for c in list.iter_mut().filter_map(Value::as_object_mut) {
                 if !ids.iter().any(|i| i == st(c, "id")) || st(c, "state") != "approved" {
                     continue;
@@ -854,13 +956,29 @@ pub fn handed_over(tickets: &Tickets, slug: &str, host: &str, ids: &[String], er
             }
             Ok(patch(list))
         })
-        .map(|_| ())
+}
+
+/// A yes that was marked as handed over but reached nobody: it is due again.
+pub fn not_handed_in(k: &dyn Keeper, ids: &[String]) -> Result<(), Refusal> {
+    k.update(&mut |meta| {
+        let mut list = list_of(meta);
+        for c in list.iter_mut().filter_map(Value::as_object_mut).filter(|c| unreported(c) && ids.iter().any(|i| i == st(c, "id"))) {
+            c.shift_remove("given");
+        }
+        Ok(patch(list))
+    })
 }
 
 /// The AI's run is over without a word about these cards: the user is asked to look.
 pub fn mark_unsure(tickets: &Tickets, slug: &str, host: &str, ids: &[String]) -> Result<Arc<Tk>, Refusal> {
-    tickets.update_with(slug, host, |meta| {
-        let mut list = meta.get("sendCards").and_then(Value::as_array).cloned().unwrap_or_default();
+    let k = OnTicket::new(tickets, slug, host);
+    mark_unsure_in(&k, ids)?;
+    k.ticket()
+}
+
+pub fn mark_unsure_in(k: &dyn Keeper, ids: &[String]) -> Result<(), Refusal> {
+    k.update(&mut |meta| {
+        let mut list = list_of(meta);
         for c in list.iter_mut().filter_map(Value::as_object_mut).filter(|c| unreported(c) && ids.iter().any(|i| i == st(c, "id"))) {
             c.insert("unsure".into(), true.into());
         }

@@ -132,9 +132,10 @@ fn run_args(s: &RunSetup, denied: Vec<String>, selected: Option<Vec<String>>) ->
             "matcher": "^mcp__claude_ai_", "hooks": [{"type":"command", "command":command}]
         }));
     }
-    // A ticket's own run: a Slack message is looked at right before it goes out, in case the user approved another text
+    // A ticket's own run or a teammate's own chat: a Slack message is looked at right before it goes out, in case the user approved another text
     // for that very place (`tickets::send_cards::check`). A check that can't run lets the message go.
-    if s.identity.ticket.is_some() && s.tools.is_some() && !s.no_commands {
+    let speaks = s.identity.ticket.is_some() || s.identity.quick_chat.as_deref().and_then(|c| c.rsplit('/').next()).is_some_and(|c| c.starts_with("home"));
+    if speaks && s.tools.is_some() && !s.no_commands {
         if let Some(exe) = ckanban_core::this_program().ok().and_then(|p| p.to_str().map(|p| format!("'{}'", p.replace('\'', "'\\''")))) {
             let settings = narrow.settings.get_or_insert_default();
             let hooks = settings.entry("hooks").or_insert_with(|| json!({}));

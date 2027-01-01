@@ -21,8 +21,8 @@ pub async fn run(name: &str, a: &Value, cx: &Ctx) -> Option<R<String>> {
     Some(match name {
         "ask_questions" => ask_questions(a, cx).await,
         "close_question" => close_question(a, cx).await,
-        "propose_ticket" => propose_ticket(a),
-        "propose_branch" => propose_branch(a),
+        "propose_ticket" => propose_ticket(a, cx),
+        "propose_branch" => propose_branch(a, cx),
         "propose_delete" => propose_delete(a, cx).await,
         "list_connections" => list_connections(a, cx).await,
         "connection_tools" => connection_tools(a, cx).await,
@@ -304,14 +304,20 @@ fn proposal_error(a: &Value) -> Option<String> {
     title_error(get(a, "title"), "").or_else(|| (!is_text(get(a, "description"))).then(|| "description is required".to_string()))
 }
 
-fn propose_ticket(a: &Value) -> R<String> {
+fn propose_ticket(a: &Value, cx: &Ctx) -> R<String> {
+    if cx.home_chat().is_some() && !is_text(get(a, "profile")) {
+        return err("profile is required in this chat: the board the ticket belongs to (list_profiles has their slugs). Call propose_ticket again.");
+    }
     if let Some(e) = proposal_error(a) {
         return err(format!("{e}. Fix it and call propose_ticket again."));
     }
     Ok(SHOWN.into())
 }
 
-fn propose_branch(a: &Value) -> R<String> {
+fn propose_branch(a: &Value, cx: &Ctx) -> R<String> {
+    if cx.home_chat().is_some() && !is_text(get(a, "ticket")) {
+        return err("ticket is required in this chat: the id of the ticket to copy, with its board as profile. Look it up with list_tickets, and ask the user when it isn't clear which one they mean.");
+    }
     if get(a, "reason").is_some_and(|r| !r.is_string()) {
         return err("reason must be a string. Fix it and call propose_branch again.");
     }
@@ -334,8 +340,9 @@ async fn propose_delete(a: &Value, cx: &Ctx) -> R<String> {
     if let Err(m) = super::schedules::cancel_jobs_arg(get(a, "cancelJobs")) {
         return err(format!("{m}. Fix it and call propose_delete again."));
     }
-    // Always this chat's board: the card can only delete tickets there.
-    let slug = cx.slug(&Value::Object(Default::default())).await?;
+    // Always this chat's board: the card can only delete tickets there. A teammate's own chat is for all of them.
+    let none = Value::Object(Default::default());
+    let slug = cx.slug(if cx.home_chat().is_some() { a } else { &none }).await?;
     let found = cx.client.tickets_by_ids(&slug, &ids).await?;
     let known: HashSet<String> = arr(&found, "tickets").iter().map(|t| sh(t, "id")).collect();
     let missing: Vec<&String> = ids.iter().filter(|i| !known.contains(*i)).collect();

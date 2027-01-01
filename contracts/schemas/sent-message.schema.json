@@ -25,6 +25,12 @@
       "type": "string"
     },
     "ticketId": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "bot": {
       "type": "string"
     },
     "title": {

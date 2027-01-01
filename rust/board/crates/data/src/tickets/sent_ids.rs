@@ -60,7 +60,12 @@ impl Before {
 
     /// The ticket a new ticket's id made.
     pub fn ticket(&self) -> &str {
-        self.0["ticket"].as_str().unwrap_or_default()
+        self.made("ticket")
+    }
+
+    /// The id of what it made, by the name it was `accepted` with.
+    pub fn made(&self, what: &str) -> &str {
+        self.0[what].as_str().unwrap_or_default()
     }
 }
 
@@ -97,7 +102,7 @@ impl Claim {
         read(file).into_iter().find(|e| e["id"] == **id)
     }
 
-    /// It went in. `more`: what a repeat needs back (`guestTurn` or `ticket`, with its id). A failed write is only
+    /// It went in. `more`: what a repeat needs back (`guestTurn`, `ticket` or `loop`, with its id). A failed write is only
     /// logged: a message can't be taken back.
     pub fn accepted(self, more: Option<(&str, &str)>) {
         let Some((file, id)) = &self.0 else { return };

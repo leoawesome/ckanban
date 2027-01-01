@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { api, showTicket, subscribe, type AutomationProposal, type Pass } from "../../lib/api";
 import { everyLabel, resolveProposedPass } from "./automations";
+import { cardOwnId, plainPress, type Press } from "../../lib/pageCard";
 import { connectFromClaude, KeyForm, openSignIn } from "../connections/passConnect";
 
 /**
@@ -14,9 +15,11 @@ import { connectFromClaude, KeyForm, openSignIn } from "../connections/passConne
 export const OPEN_AUTOMATIONS_EVENT = "ckanban:open-automations";
 export const openAutomations = (loopId?: string) => window.dispatchEvent(new CustomEvent(OPEN_AUTOMATIONS_EVENT, { detail: { loopId } }));
 
-export function AutomationCard({ slug, ticketId, uuid, proposal, saved, onOpenAutomations, onError }: {
+export function AutomationCard({ slug, ticketId, uuid, proposal, saved, press, onOpenAutomations, onError }: {
   slug: string;
-  ticketId: string;
+  ticketId?: string;
+  /** In a teammate's chat: how its card is pressed and marked. */
+  press?: Press;
   uuid: string;
   proposal: AutomationProposal;
   /** The automation this card saved (the ticket's automationCards), if any. */
@@ -110,15 +113,17 @@ export function AutomationCard({ slug, ticketId, uuid, proposal, saved, onOpenAu
 
   const save = () => run("save", async () => {
     const ids = resolved.map((r) => r.pass!.id);
-    const l = await api.createLoop(slug, {
+    const l = await (press ?? plainPress)(() => api.createLoop(slug, {
       name: proposal.name, enabled: true, service: proposal.service, passes: ids, script: proposal.script, everyMinutes: proposal.everyMinutes,
       column: autoStart ? "ready" : "backlog", autoStart, askClaude: proposal.askClaude ?? { on: false, prompt: "" },
       instructions: proposal.instructions ?? "Look at this item from {{service}} and do what it needs.\n\nLink: {{link}}",
       ...(proposal.partOf ? { partOf: proposal.partOf } : {}),
-    });
+      ...(press ? { requestId: cardOwnId(uuid) } : {}),
+    }), (l) => ({ state: "saved", name: l.name, loopId: l.id, board: slug }));
     setJustSaved({ loopId: l.id, autoStart });
+    if (press) return;
     // The ticket's answer shows the saved card everywhere in this tab, even if the live connection is stalled.
-    const t = await api.answerAutomationCard(slug, ticketId, uuid, l.id).catch((e) => {
+    const t = await api.answerAutomationCard(slug, ticketId!, uuid, l.id).catch((e) => {
       onError(`Saved, but the card couldn't be marked: ${e.message}`);
       return null;
     });

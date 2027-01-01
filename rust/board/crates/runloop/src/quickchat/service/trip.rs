@@ -833,7 +833,7 @@ impl QuickChats {
         let Some(asked) = due(&l) else { return };
         let of = group(&l, asked);
         let depth = of.iter().map(|t| t.depth).max().unwrap_or(0);
-        self.wake_for(home, bot, &answer_text(&of), None, Some(asked), depth);
+        self.wake_for(home, bot, &answer_text(&of), None, Some(asked), depth, false);
     }
 
     /// The row fields and the patch of an answer: `reply`, or when it says nothing the trips' own words.
@@ -884,7 +884,7 @@ impl QuickChats {
             tries >= ANSWER_TRIES
         };
         if over {
-            match self.record_wake(home, cid, w, wake::NO_MESSAGE) {
+            match self.record_wake(home, cid, w, wake::NO_MESSAGE, Value::Null) {
                 Ok(p) => drop(self.patch(home, cid, p)),
                 Err(e) => eprintln!("[board] the answer of {home}/{cid}: {e}"),
             }
@@ -1188,6 +1188,7 @@ mod tests {
             open: Arc::new(|_, _| String::new()),
             asked: Arc::new(|_, _| String::new()),
             questions: Arc::new(|_, _, _| String::new()),
+            shown: Arc::new(|_, _, _| {}),
         });
         T { dir, c, bot }
     }
@@ -1220,7 +1221,7 @@ mod tests {
             let patch = match run.wake {
                 Some(w) => {
                     run.state.lock().wake_done = true;
-                    self.c.record_wake(SLUG, &self.cid(), w, text).unwrap()
+                    self.c.record_wake(SLUG, &self.cid(), w, text, Value::Null).unwrap()
                 }
                 None => {
                     let mut p = Map::new();

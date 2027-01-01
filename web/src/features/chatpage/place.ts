@@ -8,7 +8,7 @@ export interface ChatPlace {
   asks?: { board: string; id: string };
 }
 /** The message in a teammate's chat where it asked a saved question; `hit` null: it is still being written. A new object for each press. */
-export interface AskedAt { bot: string; hit: ChatSearchHit | null }
+export interface AskedAt { bot: string; hit: ChatSearchHit | null; /** It is a form: that is what shows. */ form?: boolean }
 export const NO_PLACE: ChatPlace = { bot: null, ticket: null };
 /** A ticket to open. `asked`: with its Answer, so at the card, form or box that waits. */
 export interface TicketToOpen { board: string; id: string; asked?: boolean }

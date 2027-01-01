@@ -36,7 +36,7 @@ export interface ForkSpec {
  * seen: Claude has taken the message: "✓ Seen by Claude" first in the row under the bubble (always shown, also on a
  * phone, where it shares the line with the ⋯).
  */
-export function UserMessage({ at, text, sending, seen, className, bubbleClass, off, fork, rewind, unavailable, onError, entry, copyIcon, children }: {
+export function UserMessage({ at, text, sending, seen, className, bubbleClass, off, fork, rewind, unavailable, onError, entry, children }: {
   at?: string;
   /** What Copy copies (pasted images become "[image]"). */
   text: string;
@@ -47,8 +47,6 @@ export function UserMessage({ at, text, sending, seen, className, bubbleClass, o
   bubbleClass?: string;
   /** The message's uuid, for a jump to it (⌘K's chat search). */
   entry?: string;
-  /** Copy is its icon alone. */
-  copyIcon?: boolean;
   /** Why Fork and Rewind are off now (a run is going), or null. */
   off: string | null;
   fork?: ForkSpec;
@@ -97,7 +95,7 @@ export function UserMessage({ at, text, sending, seen, className, bubbleClass, o
             {/* "✓ Seen by Claude" heads the row, so on a phone it shares one line with the ⋯ (always shown). */}
             {seen && <span className="me-meta me-receipt"><CheckIcon size={14} aria-hidden /> Seen by {seen}</span>}
             {time?.text && <time className="msg-time" dateTime={at} title={time.title}>{time.text}</time>}
-            <CopyButton text={() => copyText(text)} label="Copy this message" icon={copyIcon ? "only" : false} onCopied={() => say("Copied")} />
+            <CopyButton text={() => copyText(text)} label="Copy this message" icon={false} onCopied={() => say("Copied")} />
             {fork && (
               <button ref={forkBtn} type="button" className="act-btn" disabled={!!off} aria-expanded={panel === "fork"} aria-label="Fork from here"
                 title={off ?? (fork.chat ? "Start a new chat from just before this message" : "Start a new ticket from just before this message")}

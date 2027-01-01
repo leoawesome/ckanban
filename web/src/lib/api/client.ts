@@ -23,7 +23,7 @@ import type { BoardWork, Health, Profile, RepoKind, SetupDetection, Snippet, Sni
 import type { BrowsersState, ChromeProfile, ChromeProfileSite, CopiedLogin, CopyLoginsResult, DeviceView, LoginHealth, VisitedPage, WebPagesState } from "./types/browsers";
 import type { DeskOptions, DeskUndone } from "./types/desk";
 import type { DiskAccess } from "./types/diskAccess";
-import type { ChatPageState, ChatRules, Exchange, PageChatSearch, PageChatView, PageQuestion, PageTicket } from "./types/chatpage";
+import type { ChatCardRef, ChatPageState, ChatRules, Exchange, PageCardDone, PageChatSearch, PageChatView, PageQuestion, PageTicket } from "./types/chatpage";
 import type { DreamChange, DreamDay, DreamingState, Suggestions } from "./types/dreaming";
 import type { DiskSpace, FreeUp, RestartState, UpdateInstall, VersionInfo } from "./types/disk";
 import type { AiRemoval, AiRemoved, AiRestored, ProviderInfo } from "./types/providers";
@@ -52,6 +52,7 @@ const query = (q: Record<string, number | undefined>) => {
   return s ? `?${s}` : "";
 };
 const pageChatAt = (bot: string) => `/api/chat-page/chats/${encodeURIComponent(bot)}`;
+const pageCardAt = (bot: string, id: string) => `${pageChatAt(bot)}/cards/${encodeURIComponent(id)}`;
 const hud = (slug: string, id?: string) => `/api/profiles/${encodeURIComponent(slug)}/huddles${id ? `/${encodeURIComponent(id)}` : ""}`;
 
 const routineQuery = (offset: number, selected?: string, listOnly?: boolean) =>
@@ -477,6 +478,22 @@ export const api = {
     req<(QuickChat & { sentBefore?: string }) | { accountBlock: AccountBlock }>("POST", `${pageChatAt(bot)}/messages`, m, signal),
   /** `reply`: the one on screen (`QuickChat.reply`). `stopped` false: another one runs by now, or none. An older board doesn't say. */
   stopPageChat: (bot: string, reply?: string) => req<{ ok: true; stopped?: boolean }>("POST", `${pageChatAt(bot)}/stop`, { reply }),
+  /** A card in the chat (`PageCard`). A press takes it first, so a second one finds it taken; then it says how it ended, or
+   *  gives the card back. */
+  takePageCard: ({ chat, id }: ChatCardRef) => req<{ taken: number }>("POST", `${pageCardAt(chat, id)}/claim`, {}),
+  freePageCard: ({ chat, id }: ChatCardRef, taken: number) => req<{ ok: true }>("POST", `${pageCardAt(chat, id)}/release`, { taken }),
+  endPageCard: ({ chat, id }: ChatCardRef, done: PageCardDone & { taken?: number }) => req<{ done: PageCardDone }>("POST", `${pageCardAt(chat, id)}/done`, done),
+  /** The values go to where the board's keys are kept; the teammate hears the names. */
+  answerPageKeys: ({ chat, id }: ChatCardRef, answer: { keys: Record<string, string> } | { self: true }) => req<{ ok: true }>("POST", `${pageCardAt(chat, id)}/keys`, answer),
+  answerPageConnect: ({ chat, id }: ChatCardRef, state: "connected" | "skipped") => req<{ ok: true }>("POST", `${pageCardAt(chat, id)}/connect`, { state }),
+  /** A message to someone else: the user's Send, as `sendMessage` for a ticket's. */
+  sendPageMessage: (bot: string, card: string, body: { version: number; text?: string; always?: boolean; via: "ticket" | "phone" }) =>
+    req<SendCard>("POST", `${pageChatAt(bot)}/sends/${encodeURIComponent(card)}/send`, body),
+  answerPageMessage: (bot: string, card: string, what: "undo" | "dismiss" | "restore") =>
+    req<SendCard>("POST", `${pageChatAt(bot)}/sends/${encodeURIComponent(card)}/${what}`, {}),
+  /** A message that waits its turn. 409 once it went out. */
+  changeWaiting: (bot: string, id: string, text: string) => req<{ text: string }>("PUT", `${pageChatAt(bot)}/queued/${encodeURIComponent(id)}`, { text }),
+  takeBackWaiting: (bot: string, id: string) => req<{ text: string }>("DELETE", `${pageChatAt(bot)}/queued/${encodeURIComponent(id)}`),
   /** `/clear`. `waits`: it takes its turn after the reply that is being written; `nothing`: there is nothing to clear. */
   freshPageChat: (bot: string) => req<{ done: "now" | "waits" | "nothing"; id?: string }>("POST", `${pageChatAt(bot)}/fresh`, {}),
   /** 409 once a message was sent since. */
@@ -560,13 +577,15 @@ export const api = {
     if (agent?.toolUseId !== tool) throw new Error("The conversation changed. Reopen the chat.");
     return agent.steps;
   },
-  chatTool: (slug: string, id: string, toolUseId: string) => req<ToolDetail>("GET", `${chatsUrl(slug, id)}/tool/${encodeURIComponent(toolUseId)}`),
+  /** `row`: of a Chat page's reply, whose session it was. */
+  chatTool: (slug: string, id: string, toolUseId: string, row?: number) => req<ToolDetail>("GET", `${chatsUrl(slug, id)}/tool/${encodeURIComponent(toolUseId)}${row === undefined ? "" : `?row=${row}`}`),
   chatSimplified: (slug: string, id: string) => req<Record<string, string>>("GET", `${chatsUrl(slug, id)}/simplified`),
   chatSimplify: (slug: string, id: string, uuid: string) => req<{ text: string; cached: boolean }>("POST", `${chatsUrl(slug, id)}/simplify`, { uuid }),
   sessions: (slug: string) => req<ClaudeSession[]>("GET", `/api/profiles/${encodeURIComponent(slug)}/sessions`),
   followUpWork: (slug: string, id: string, input: { title: string; body: string; start?: boolean; teammate?: string }) =>
     req<Ticket>("POST", `${t(slug, id)}/follow-up-work`, input),
-  branchTicket: (slug: string, id: string) => req<{ ticket: Ticket; warning: string | null }>("POST", `${t(slug, id)}/branch`),
+  /** requestId: the same one again gives the copy it made. */
+  branchTicket: (slug: string, id: string, requestId?: string) => req<{ ticket: Ticket; warning: string | null }>("POST", `${t(slug, id)}/branch`, requestId ? { requestId } : undefined),
   /** external: the session is open in a terminal the board can't close (nothing changed). */
   freshSession: (slug: string, id: string) => req<{ ticket: Ticket; external: boolean }>("POST", `${t(slug, id)}/fresh-session`),
   /** "Fresh chat (keeps status)": the next message starts a new Claude session; chat history, status and outputs stay. */
@@ -889,7 +908,7 @@ export const api = {
       jb(slug) + "?finishedDays=7&offset=" + offset + (ticketId ? "&ticketId=" + encodeURIComponent(ticketId) : "") + (finished ? "&finished=1" : "")),
   jobBadges: (slug: string, ids: string[]) =>
     req<Record<string, { count: number; name: string; at: string }>>("GET", jb(slug) + "?badges=" + ids.map(encodeURIComponent).join(",")),
-  createLoop: (slug: string, input: LoopInput) => req<Loop>("POST", lp(slug), input),
+  createLoop: (slug: string, input: LoopInput & { requestId?: string }) => req<Loop>("POST", lp(slug), input),
   updateLoop: (slug: string, id: string, patch: LoopPatch) => req<Loop>("PATCH", lp(slug, id), patch),
   deleteLoop: (slug: string, id: string) => req<void>("DELETE", lp(slug, id)),
   checkLoop: (slug: string, id: string) => req<Loop>("POST", `${lp(slug, id)}/check`),

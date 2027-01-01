@@ -1,4 +1,5 @@
 // One teammate's chat: who it is with, what was said, and the message box.
+import { ChatName } from "../ticket/DeskName";
 import { useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { HeaderMenu, type MenuItem } from "../../app/HeaderMenu";
 import { MoreSheet } from "../../app/PhoneNav";
@@ -82,7 +83,7 @@ function MateChat({ page, chat, home, phone, top, side, ticket, covered, onOpenT
   // The question stands in the chat as it goes on.
   useEffect(() => { if (asks) setHit(null); }, [asks]);
   /** Marked in the chat as it goes on. */
-  const [spot, setSpot] = useState<{ uuid: string } | null>(null);
+  const [spot, setSpot] = useState<{ uuid: string; form?: boolean } | null>(null);
   useEffect(() => {
     if (!askedAt || askedAt.bot !== chat.bot || !(data.view || data.failed)) return;
     const { hit: at } = askedAt;
@@ -90,7 +91,7 @@ function MateChat({ page, chat, home, phone, top, side, ticket, covered, onOpenT
     // Among the newest messages the box stays under it; further up, or before a fresh start, it opens like a search's hit.
     const near = !at || sinceFresh(data.view?.entries ?? NONE, false).shown.some((e) => e.uuid === at.uuid);
     setHit(near ? null : at);
-    setSpot(near && at ? { uuid: at.uuid } : null);
+    setSpot(near && at ? { uuid: at.uuid, form: askedAt.form } : null);
   }, [askedAt, data.view, data.failed]);
   const current = ticket && !phone ? `${ticket.board}/${ticket.id}` : null;
   // A ticket named in a message opens as its rows do. The value stays the same while the page redraws, so the messages don't.
@@ -123,10 +124,10 @@ function MateChat({ page, chat, home, phone, top, side, ticket, covered, onOpenT
             <HeaderMenu label={`More for ${chat.label}`} items={items} theme={false} />
           </header>
         )}
-        <TicketLinkContext.Provider value={links}><div className="chatp-body">
+        <ChatName.Provider value={chat.label}><TicketLinkContext.Provider value={links}><div className="chatp-body">
           {hit ? <PastChat key={hit.uuid} chat={chat} home={home} hit={hit} newer={data.view?.entries ?? NONE} current={current} onOpenTicket={onOpenTicket} onAsks={onAsks} onChange={change} onNewest={() => setHit(null)} />
             : <LiveChat chat={chat} home={home} data={data} newFrom={newFrom} phone={phone} covered={covered} current={current} onOpenTicket={onOpenTicket} asks={asks} onAsked={onAsked} onAsks={onAsks} onChange={change} freshen={freshen} spot={spot} onSpotEnd={() => setSpot(null)} />}
-        </div></TicketLinkContext.Provider>
+        </div></TicketLinkContext.Provider></ChatName.Provider>
       </ChatTeammate.Provider>
       {dialog === "menu" && <MoreSheet label={chat.label} items={items} onClose={() => setDialog(null)} />}
       {dialog === "search" && <ChatSearch chat={chat} onClose={() => setDialog(null)} onPick={(h) => { setDialog(null); setHit(h); }} />}

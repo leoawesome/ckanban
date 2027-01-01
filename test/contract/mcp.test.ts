@@ -493,12 +493,13 @@ describe("forms group", () => {
     expect(keys.text).toStartWith("ask_keys works only in a board ticket's chat");
   });
 
-  test("a chat on the Chat page is told that no form or card was shown, and to ask in words", async () => {
+  test("with the Chat page off, a teammate's own chat is told that no form or card was shown, and to ask in words", async () => {
     const home = await startMcp(d, { env: { MCP_TOOL_TIMEOUT: "6000", CKANBAN_QUICK_CHAT: `${SLUG}/home${defaultId}` } });
     try {
       const NOT_SHOWN = "Not shown: this chat has no forms or cards. Ask in your reply, one question at a time, with the choices as suggested answers.";
       const png = join(d.home, "unshown photo.png");
       writeFileSync(png, Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 9, 9]));
+      expect((await d.api("PATCH", "/api/chat-page", { on: false })).status).toBe(200);
       const files = () => existsSync(join(d.home, "attachments")) ? readdirSync(join(d.home, "attachments")).length : 0;
       const before = files();
       const q = { questions: [{ question: "A or B?", options: [{ label: "A", recommended: true }, { label: "B" }], images: [png] }] };
@@ -523,7 +524,7 @@ describe("forms group", () => {
     }
   });
 
-  test("a key or sign-in asked for on the Chat page: no box counts as shown, and a ticket is to ask for it", async () => {
+  test("on the Chat page a box counts as shown only when the board kept it with a reply", async () => {
     const start = (env: Record<string, string>) => startMcp(d, { env: { MCP_TOOL_TIMEOUT: "6000", ...env } });
     const home = await start({ CKANBAN_QUICK_CHAT: `${SLUG}/home${defaultId}` });
     const quick = await start({ CKANBAN_QUICK_CHAT: `${SLUG}/abc123` });
@@ -540,12 +541,11 @@ describe("forms group", () => {
       await page(false);
       await boxes(home);
       await page(true);
+      // This process belongs to no reply that works there (chatpage-cards.test.ts has the ones that do).
       for (const [name, args] of [["ask_keys", key], ["ask_connection", signIn]] as const) {
         const r = await home.call(name, args);
         expect([name, r.isError]).toEqual([name, true]);
-        expect(r.text).toStartWith("No box shown: this chat has none. Never ask for a key here");
-        expect(r.text).toContain("Make a ticket");
-        expect(r.text).toContain("don't use or repeat it");
+        expect(r.text).not.toContain("Shown to the user");
       }
       // What is wrong with the call is still said first, and the way to Connections is right on a phone too.
       expect((await home.call("ask_keys", { keys: [], reason: "r" })).text).toEndWith("Fix it and call ask_keys again.");

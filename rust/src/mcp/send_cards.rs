@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 
-use super::client::{Client, HUDDLE_AGENT_ENV, R, RUN_ENV, err};
+use super::client::{Client, HUDDLE_AGENT_ENV, QUICK_CHAT_ENV, R, RUN_ENV, err};
 use super::js::{arr, get, s, sh};
 use super::{Ctx, Env, opt_str, req_str};
 
@@ -30,6 +30,14 @@ fn place<'a>(cx: &'a Ctx, tool: &str) -> R<(&'a str, &'a str)> {
     }
 }
 
+/// The teammate whose chat on the Chat page this is: its cards are kept there. None: a ticket's, if any.
+async fn here(cx: &Ctx) -> R<Option<&str>> {
+    if cx.on_visit() {
+        return err("Not shown: the user isn't in this visit or exchange. Say in your last message who it is for and the exact text: the chat where the user writes can offer it.");
+    }
+    Ok(if cx.on_chat_page().await { cx.home_chat() } else { None })
+}
+
 fn to_where(c: &Value) -> String {
     match sh(c, "where") {
         w if w.is_empty() => sh(c, "to"),
@@ -38,9 +46,15 @@ fn to_where(c: &Value) -> String {
 }
 
 async fn offer(a: &Value, cx: &Ctx) -> R<String> {
-    let (slug, id) = place(cx, "offer_message")?;
-    let r = cx.client.offer_message(slug, id, a, cx.run_env()).await?;
-    let c = get(&r, "card").cloned().unwrap_or(Value::Null);
+    let chat = here(cx).await?;
+    let c = match chat {
+        Some(bot) => cx.client.chat_send_card(bot, "", a).await?,
+        None => {
+            let (slug, id) = place(cx, "offer_message")?;
+            let r = cx.client.offer_message(slug, id, a, cx.run_env()).await?;
+            get(&r, "card").cloned().unwrap_or(Value::Null)
+        }
+    };
     let card = sh(&c, "id");
     if s(&c, "via") == Some("always") && s(&c, "state") == Some("approved") {
         return Ok(format!(
@@ -51,16 +65,22 @@ async fn offer(a: &Value, cx: &Ctx) -> R<String> {
         return Ok(format!("Nothing changed on message {card}."));
     }
     Ok(format!(
-        "Message {card} to {} is shown to the user with Send, Edit and Not now. Don't send it yourself: their yes comes as a message with the exact text. If nothing else is left to do, end your turn (status questions).",
-        to_where(&c)
+        "Message {card} to {} is shown to the user with Send, Edit and Not now. Don't send it yourself: their yes comes as a message with the exact text. If nothing else is left to do, end your {}.",
+        to_where(&c),
+        if chat.is_some() { "reply now" } else { "turn (status questions)" }
     ))
 }
 
 async fn update(a: &Value, cx: &Ctx) -> R<String> {
-    let (slug, id) = place(cx, "update_message")?;
-    let card = req_str(a, "id")?;
-    let r = cx.client.update_message(slug, id, card, a, cx.run_env()).await?;
-    let c = get(&r, "card").cloned().unwrap_or(Value::Null);
+    let c = match here(cx).await? {
+        Some(bot) => cx.client.chat_send_card(bot, &format!("/{}/report", super::js::enc(req_str(a, "id")?)), a).await?,
+        None => {
+            let (slug, id) = place(cx, "update_message")?;
+            let r = cx.client.update_message(slug, id, req_str(a, "id")?, a, cx.run_env()).await?;
+            get(&r, "card").cloned().unwrap_or(Value::Null)
+        }
+    };
+    let card = sh(&c, "id");
     Ok(match s(&c, "state") {
         Some("sent") if get(&c, "sentText").is_some() => {
             "Saved as sent, but the text you read back is not what the user approved; the card shows them both. If you copied it wrong, that is all; if other words went out, tell the user in one line what differs and why.".into()
@@ -98,8 +118,11 @@ const CHECK_LIMIT: Duration = Duration::from_secs(4);
 pub fn check_main() -> ExitCode {
     let event: Value = serde_json::from_reader(std::io::stdin().lock()).unwrap_or(Value::Null);
     let env = Env::from_process();
-    let Some((body, run)) = slack_call(&event).zip(env.get(RUN_ENV).map(str::to_string)) else { return ExitCode::SUCCESS };
-    let Some((slug, id)) = run.split_once('/') else { return ExitCode::SUCCESS };
+    let Some(body) = slack_call(&event) else { return ExitCode::SUCCESS };
+    let run = env.get(RUN_ENV).map(str::to_string);
+    // A teammate's own chat on the Chat page keeps its cards itself.
+    let chat = env.get(QUICK_CHAT_ENV).filter(|_| run.is_none()).and_then(|c| c.split_once("/home")).map(|c| c.1.to_string());
+    let Some((slug, id)) = run.as_deref().and_then(|r| r.split_once('/')).or(chat.as_deref().map(|b| ("", b))) else { return ExitCode::SUCCESS };
     // A teammate visiting or in a huddle: the card is the ticket's own.
     if env.get(HUDDLE_AGENT_ENV).is_some() {
         return ExitCode::SUCCESS;
@@ -108,7 +131,12 @@ pub fn check_main() -> ExitCode {
     let config = std::fs::read_to_string(crate::settings::data_root().join("config.json")).ok();
     let port = crate::settings::board_port(env.get("CKANBAN_PORT"), config.as_deref());
     let client = Client::new(port, &env);
-    let r = rt.block_on(async { tokio::time::timeout(CHECK_LIMIT, client.check_message(slug, id, &body, Some(&run))).await });
+    let r = rt.block_on(async {
+        tokio::time::timeout(CHECK_LIMIT, async {
+            if run.is_some() { client.check_message(slug, id, &body, run.as_deref()).await } else { client.chat_send_card(id, "/check", &body).await }
+        })
+        .await
+    });
     // Board down, too slow, or an answer that isn't clear: the board compares afterwards (`update_message`).
     let Ok(Ok(r)) = r else { return ExitCode::SUCCESS };
     if get(&r, "stopped") != Some(&Value::Bool(true)) {

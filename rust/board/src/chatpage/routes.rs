@@ -13,13 +13,14 @@ pub fn claims(parts: &[String]) -> bool {
 }
 
 /// A chat's text and everything done in it is the user's alone; the settings and the ticket list follow the board's rule.
-/// `answer`, `send-file`, `questions` (of one chat) and `trips` are the teammate's own calls, from its reply; a trip's Stop and Try again are the user's.
+/// `answer`, `send-file`, `questions` (of one chat), `trips`, `cards`, `sends` and a send's `report` are the teammate's own
+/// calls, from its reply; a trip's Stop and Try again are the user's, and so is every press on a card.
 pub fn private(parts: &[String]) -> bool {
     parts.get(1).is_some_and(|p| p == "questions" || p == "chats" && !from_reply(parts))
 }
 
 pub fn from_reply(parts: &[String]) -> bool {
-    parts.get(1).is_some_and(|p| p == "chats") && (parts.get(3).is_some_and(|p| p == "answer" || p == "decide" || p == "send-file" || p == "questions") || parts.len() == 4 && parts[3] == "trips")
+    parts.get(1).is_some_and(|p| p == "chats") && (parts.get(3).is_some_and(|p| p == "answer" || p == "decide" || p == "send-file" || p == "questions") || parts.len() == 4 && matches!(parts[3].as_str(), "trips" | "cards" | "sends") || parts.get(3).is_some_and(|p| p == "sends") && (parts.len() == 5 && parts[4] == "check" || parts.len() == 6 && parts[5] == "report"))
 }
 
 /// A teammate writes to another one, from its reply in a chat of the page or in a chat that began there. The path names
@@ -82,6 +83,14 @@ pub async fn answer(d: &Arc<ChatPage>, method: &str, parts: &[String], query: &s
                     ("GET", ["questions"]) => d.own_questions(&at).map(|v| (200, v)),
                     ("POST", ["questions"]) => d.save_question(&at, &sent()?).map(|v| (200, v)),
                     ("POST", ["send-file"]) => d.send_file(&at, &sent()?).map(|v| (201, v)),
+                    ("PUT", ["queued", id]) => d.change_waiting(&at, id, Some(&sent()?)).map(|v| (200, v)),
+                    ("DELETE", ["queued", id]) => d.change_waiting(&at, id, None).map(|v| (200, v)),
+                    ("POST", ["cards"]) => d.add_card(&at, &sent()?).map(|v| (201, v)),
+                    ("POST", ["cards", id, what]) => d.press_card(&at, id, what, &sent().unwrap_or_else(|_| json!({}))).map(|v| (200, v)),
+                    ("POST", ["sends"]) => d.offer_send(&at, &sent()?).map(|v| (201, v)),
+                    ("POST", ["sends", "check"]) => d.check_send(&at, &sent()?).map(|v| (200, v)),
+                    ("POST", ["sends", id, "report"]) => d.report_send(&at, id, &sent()?).map(|v| (200, v)),
+                    ("POST", ["sends", id, what @ ("send" | "undo" | "dismiss" | "restore")]) => d.press_send(&at, id, what, &sent().unwrap_or_else(|_| json!({}))).map(|v| (200, v)),
                     ("POST", ["trips"]) => d.trip(&at, &sent()?).map(|v| (200, v)),
                     ("POST", ["trips", board, chat, what @ ("stop" | "again")]) => d.trip_press(&at, board, chat, *what == "again").map(|v| (200, v)),
                     ("GET", ["talks", board, chat]) => d.talk(&at, board, chat, param(&query, "before").and_then(|b| b.parse().ok()), param(&query, "limit").and_then(|l| l.parse().ok())).map(|v| (200, v)),

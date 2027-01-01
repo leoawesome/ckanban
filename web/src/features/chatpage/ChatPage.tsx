@@ -21,6 +21,7 @@ import { MatesContext } from "./ticketWords";
 import { TicketsSide } from "./TicketsSide";
 import { keyOf, useAllTickets } from "./useAllTickets";
 import type { ChatPageData } from "./useChatPage";
+import { OpenPageContext, type OpenPage } from "./ReplyCards";
 import { QuestionsContext, useQuestions } from "./useQuestions";
 import { tapFailed } from "../../components/tapFailed";
 import { watchScrolling } from "../../lib/scrollLine";
@@ -44,7 +45,7 @@ function useWide() {
   return { ref, wide };
 }
 
-export function ChatPage({ page, phone, tools, onMates, web, onWeb, onDirty, covered, place, onPlace, onOpenTicket, onOpenTeammate }: {
+export function ChatPage({ page, phone, tools, onMates, web, onWeb, onDirty, covered, place, onPlace, onOpenTicket, onOpenTeammate, onOpenPage }: {
   page: ChatPageData;
   phone: boolean;
   /** Inbox, plan use and ⋯: a computer has no top bar here. */
@@ -64,12 +65,14 @@ export function ChatPage({ page, phone, tools, onMates, web, onWeb, onDirty, cov
   onOpenTicket: (board: string, id: string, asked?: boolean) => void;
   /** The teammate's own page under Team, by its permanent id (`bot`), as Team knows it; "": Team itself. */
   onOpenTeammate: (bot: string) => void;
+  /** What a card in the chat made or wants to change first, on the card's own board. */
+  onOpenPage?: OpenPage;
 }) {
   const { state } = page;
-  return state ? <Page {...{ page, state, phone, tools, onMates, web, onWeb, onDirty, covered, place, onPlace, onOpenTicket, onOpenTeammate }} /> : <LoadState error={null} rows={6} onRetry={page.reload} />;
+  return state ? <Page {...{ page, state, phone, tools, onMates, web, onWeb, onDirty, covered, place, onPlace, onOpenTicket, onOpenTeammate, onOpenPage }} /> : <LoadState error={null} rows={6} onRetry={page.reload} />;
 }
 
-function Page({ page, state, phone, tools, onMates, web, onWeb, onDirty, covered, place, onPlace, onOpenTicket, onOpenTeammate }: Parameters<typeof ChatPage>[0] & { state: ChatPageState }) {
+function Page({ page, state, phone, tools, onMates, web, onWeb, onDirty, covered, place, onPlace, onOpenTicket, onOpenTeammate, onOpenPage }: Parameters<typeof ChatPage>[0] & { state: ChatPageState }) {
   const all = useAllTickets();
   const saved = useQuestions();
   /** A question's title was pressed: its chat opens where it was asked. */
@@ -78,7 +81,7 @@ function Page({ page, state, phone, tools, onMates, web, onWeb, onDirty, covered
   toQuestion.current = (bot) => onPlace({ bot, ticket: place.ticket });
   const show = useCallback((q: PageQuestion) => {
     api.questionPlace(q.id).then(({ bot, uuid, before }) => {
-      setAskedAt({ bot, hit: uuid && before ? { uuid, before, at: q.at, kind: "reply", text: q.question } : null });
+      setAskedAt({ bot, hit: uuid && before ? { uuid, before, at: q.at, kind: "reply", text: q.question } : null, form: !!q.form });
       toQuestion.current(bot);
     }, (e) => tapFailed(e, "show", q.title));
   }, []);
@@ -161,7 +164,7 @@ function Page({ page, state, phone, tools, onMates, web, onWeb, onDirty, covered
     </button>
   );
   return (
-    <MatesContext.Provider value={state.chats}><QuestionsContext.Provider value={questions}><div ref={ref} className={`chatp${phone ? "" : wide ? " wide" : ` narrow side-${side}`}${web || (file && !phone) ? " web" : ""}`}>
+    <MatesContext.Provider value={state.chats}><OpenPageContext.Provider value={onOpenPage}><QuestionsContext.Provider value={questions}><div ref={ref} className={`chatp${phone ? "" : wide ? " wide" : ` narrow side-${side}`}${web || (file && !phone) ? " web" : ""}`}>
       <FileLinksProvider slug={chat?.homeBoard?.slug ?? state.home ?? ""} back={phone ? "Chat" : undefined} pane={pane} fileRef={openFile} onDirty={onDirty} onOpen={() => { if (web) onWeb(false); }}>
       {!phone && (wide || side === "mates") && list}
       <ChatPane key={chat?.bot ?? ""} page={page} chat={chat} phone={phone} top={phone && <><TeammateButton {...mates} /><TicketsLine all={all} view={view} covered={covered} onOpen={open} /></>} side={other} ticket={place.ticket} covered={covered || hidden}
@@ -171,6 +174,6 @@ function Page({ page, state, phone, tools, onMates, web, onWeb, onDirty, covered
       {web && !phone && <BrowserPane full={webFull} onFull={setWebFull} start={webAt} onClose={() => onWeb(false)} />}
       {!wide && !matesShown && tools?.note && <div className="chatp-note">{tools.note}</div>}
       </FileLinksProvider>
-    </div></QuestionsContext.Provider></MatesContext.Provider>
+    </div></QuestionsContext.Provider></OpenPageContext.Provider></MatesContext.Provider>
   );
 }

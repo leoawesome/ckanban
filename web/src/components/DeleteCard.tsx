@@ -15,23 +15,27 @@ import { WaitingJobs, proposedCancel, useWaitingJobs } from "../features/schedul
  * running unless "Also cancel these jobs" is ticked; Claude's cancelJobs only pre-ticks it). The outcome
  * ("Deleted …" / "Kept.") is remembered per card.
  */
-export function DeleteCard({ slug, ticket, tickets, uuid, ids, reason, cancelJobs, onDeleted, onError }: {
+export function DeleteCard({ slug, ticket, tickets, uuid, ids, reason, cancelJobs, outside, onDeleted, onError }: {
   slug: string;
-  /** The ticket whose chat shows the card. */
-  ticket: Ticket;
+  /** The ticket whose chat shows the card; none in a teammate's own chat (`outside`). */
+  ticket?: Ticket;
   tickets: Ticket[];
   uuid: string;
   ids: string[];
   reason: string;
   /** Claude proposed cancelling their waiting jobs too (true: all; else job ids). */
   cancelJobs?: true | string[];
+  /** In a teammate's chat the card is marked there. `result`: how it ended; `begin` takes the card for one press, `end` says
+   *  which are gone (none: it is given back). */
+  outside?: { result: string | null; keep: () => Promise<unknown>; begin: () => Promise<unknown>; end: (deleted: string[], summary: string) => Promise<unknown> };
   onDeleted?: () => void;
   onError: (msg: string) => void;
 }) {
-  const [result, setResult] = usePersistentState<string | null>(formKey(slug, ticket.id, `delete-${uuid}`), () => null, (v) => !v, (v) => typeof v === "string");
+  const [own, setResult] = usePersistentState<string | null>(outside ? null : formKey(slug, ticket!.id, `delete-${uuid}`), () => null, (v) => !v, (v) => typeof v === "string");
+  const result = outside?.result ?? own;
   const [busy, setBusy] = useState(false);
   const byId = byIdOf(tickets);
-  const rows = [...new Set(ids)].map((id) => ({ id, t: id === ticket.id ? ticket : byId.get(id) }));
+  const rows = [...new Set(ids)].map((id) => ({ id, t: id === ticket?.id ? ticket : byId.get(id) }));
   const selected = rows.flatMap((r) => (r.t ? [r.t] : []));
   // The server deletes a main ticket's tasks with it. Linked non-task tickets stay independent.
   const mains = new Set(selected.filter((t) => t.main).map((t) => t.id));
@@ -41,7 +45,7 @@ export function DeleteCard({ slug, ticket, tickets, uuid, ids, reason, cancelJob
     return main && mains.has(main) ? main : undefined;
   };
   // Keep this chat available if an earlier request fails.
-  const host = coveredBy(ticket) ?? ticket.id;
+  const host = ticket && (coveredBy(ticket) ?? ticket.id);
   const found = selected.filter((t) => !coveredBy(t)).sort((a, b) => Number(a.id === host) - Number(b.id === host));
   const hasTasks = found.some(toolCount);
   const gone = !result && !found.length;
@@ -52,8 +56,19 @@ export function DeleteCard({ slug, ticket, tickets, uuid, ids, reason, cancelJob
   const suggested = !!cancelJobs && cancelJobs !== true && jobs.some((j) => cancelJobs.includes(j.id)) && !proposedCancel(jobs, cancelJobs);
   const column = (t: Ticket) => COLUMNS.find((c) => c.id === t.status)?.label ?? t.status;
 
+  const keep = () => {
+    if (!outside) return setResult("Kept.");
+    setBusy(true);
+    outside.keep().catch((e: Error) => onError(e.message)).finally(() => setBusy(false));
+  };
   const remove = async () => {
     setBusy(true);
+    try {
+      await outside?.begin();
+    } catch (e) {
+      setBusy(false);
+      return onError((e as Error).message);
+    }
     const deleted: string[] = [];
     // The whole list goes on each delete: the board cancels only the jobs of the ticket being deleted.
     const pick = cancel ? jobs.map((j) => j.id) : undefined;
@@ -74,8 +89,10 @@ export function DeleteCard({ slug, ticket, tickets, uuid, ids, reason, cancelJob
       const after = !deleted.length || !jobs.length ? ""
         : cancelled ? ` Cancelled ${cancelled} job${cancelled === 1 ? "" : "s"}.` : ` ${kept} job${kept === 1 ? " still runs" : "s still run"}.`;
       const summary = deleted.length ? `Deleted ${deleted.join(", ")}.${after}` : "";
-      setResult(failure ? `Deletion stopped. ${failure} ${summary}` : summary);
-      if (deleted.includes(host)) onDeleted?.();
+      const words = failure ? `Deletion stopped. ${failure} ${summary}` : summary;
+      if (!outside) setResult(words);
+      else await outside.end(deleted, words).catch((e: Error) => onError(e.message));
+      if (host && deleted.includes(host)) onDeleted?.();
     }
   };
 
@@ -106,7 +123,7 @@ export function DeleteCard({ slug, ticket, tickets, uuid, ids, reason, cancelJob
           <span className="muted small">None of these tickets are on the board any more.</span>
         ) : (
           <>
-            <button className="btn small" disabled={busy} onClick={() => setResult("Kept.")}>Cancel</button>
+            <button className="btn small" disabled={busy} onClick={keep}>Cancel</button>
             <button className="btn danger small" disabled={busy || waiting.jobs === null} onClick={remove}>{busy ? "Deleting…" : "Delete"}</button>
           </>
         )}

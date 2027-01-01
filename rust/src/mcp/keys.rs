@@ -14,7 +14,7 @@ use serde_json::Value;
 
 use super::client::{HUDDLE_AGENT_ENV, R, err};
 use super::js::{self, arr, s, t};
-use super::{Ctx, NO_BOX_HERE, hidden_tool, req_str};
+use super::{Ctx, hidden_tool, opt_str, req_str};
 
 /// TOOL_NO_KEYS: ask_keys inside a tool ticket's run.
 const TOOL_NO_KEYS: &str = "This is a tool ticket: the user doesn't see its chat, so it can't show a key box. End your run with status \"questions\" and name each key you need in your summary (its variable name like SENTRY_AUTH_TOKEN, what it is for and where to create it): your parent asks the user for it with ask_keys, and your next run has it as that variable.";
@@ -91,8 +91,11 @@ pub(super) fn box_place(cx: &Ctx, no_box: &str) -> R<(String, Option<String>)> {
 }
 
 async fn ask_keys(a: &Value, cx: &Ctx) -> R<String> {
-    let (board, ticket) = box_place(cx, NO_BOX)?;
-    let board = board.as_str();
+    let (own, ticket) = box_place(cx, NO_BOX)?;
+    // A teammate's chat is for all boards: it can ask for a key of another one.
+    let here = cx.on_chat_page().await;
+    let other = opt_str(a, "profile").filter(|p| here && *p != own);
+    let board = other.unwrap_or(&own);
     if let Some(id) = &ticket {
         let me = cx.client.get_ticket(board, id).await.ok();
         if hidden_tool(me.as_ref()) {
@@ -111,6 +114,9 @@ async fn ask_keys(a: &Value, cx: &Ctx) -> R<String> {
         .map(|p| js::sh(p, "envName"))
         .collect();
     let already: Vec<&String> = names.iter().filter(|n| saved.contains(*n)).collect();
+    if let (Some(b), Some(n), false) = (other, already.first(), replace) {
+        return err(format!("No box shown. {n} is already saved for board {b}: every run and visit there has it. Ask only for the keys not saved yet, or call ask_keys again with replace: true to replace it."));
+    }
     if !already.is_empty() && !replace {
         // `ctx.env[n] !== undefined`: set, even when empty.
         let set = |n: &str| std::env::var_os(n).is_some();
@@ -142,8 +148,11 @@ async fn ask_keys(a: &Value, cx: &Ctx) -> R<String> {
     if cx.on_visit() {
         return err(super::NO_BOX_ON_VISIT);
     }
-    if cx.on_chat_page().await {
-        return err(NO_BOX_HERE);
+    if here {
+        return Ok(match other {
+            Some(b) => format!("Shown to the user as a key box for board {b}, under your reply. End your reply now: the board tells you here when they are saved (every run and visit on that board then has them, this chat doesn't), or that the user will do it themselves."),
+            None => "Shown to the user as a key box under your reply. End your reply now: when they are saved the board starts your next reply here, with the keys in your environment under those names, or tells you that the user will do it themselves. You never see a value.".into(),
+        });
     }
     Ok(format!(
         "Shown to the user as a key box{}. End your turn now and wait: the board resumes you with a message naming the keys saved (they are then in your environment under those names) or saying the user will do it themselves.",

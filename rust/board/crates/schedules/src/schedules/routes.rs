@@ -9,6 +9,7 @@ use serde_json::{Map, Value, json};
 
 use super::scheduler::editor;
 use super::{Fail, Schedules, fail, js_str, obj};
+use crate::tickets::sent_ids::{self, Sent};
 
 /// One request, as the routes need it.
 pub struct Req<'a> {
@@ -266,7 +267,18 @@ fn route(s: &Arc<Schedules>, r: &Req) -> Result<Answer, Fail> {
             }
             (r.user)("Saving or changing an automation")?;
             if n == 3 && m == "POST" {
-                let l = s.create_loop(slug, &body(r)?)?;
+                let b = body(r)?;
+                // A card's press that is repeated after a lost answer gets the automation it made.
+                let claim = match sent_ids::claim(s.d.root.join("profiles").join(slug).join(sent_ids::NEW_TICKETS), b.get("requestId").and_then(Value::as_str)) {
+                    Sent::New(claim) => claim,
+                    Sent::Before(before) => {
+                        let l = s.files.get_loop(slug, before.made("loop")).ok_or_else(|| fail(410, "This automation was made, but it isn't on this board any more."))?;
+                        return ok(Value::Object(l));
+                    }
+                    Sent::Busy => return Err(fail(503, "The automation is still being saved. Try again in a moment.")),
+                };
+                let l = s.create_loop(slug, &b)?;
+                claim.accepted(Some(("loop", super::st(&l, "id"))));
                 // Its first check notes what is there already (no tickets) and fills "Last check found".
                 check_later(s, slug, super::st(&l, "id"));
                 return Ok((201, Some(Value::Object(l))));

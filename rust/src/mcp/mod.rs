@@ -59,7 +59,7 @@ Schedules (create_schedule etc.) make the board create and run a ticket on a cro
 schedule_job runs a ticket or a command once at a set time. \
 A board chat, run, huddle seat or visit may use every tool on its own judgment, on any board: the board logs who changed what. \
 delete_ticket, delete_schedule and delete_automation delete at once and can't be undone; propose_delete lets the user decide with a card. \
-ask_questions, propose_ticket, propose_branch, propose_teammate and propose_squad are for the board's ticket chats: they show a form or cards to the user. \
+ask_questions, propose_ticket, propose_branch, propose_teammate and propose_squad are for the board's ticket chats and a teammate's own chat on the Chat page: they show a form or cards to the user. \
 propose_helper_rule suggests a line for what the teammate that watches the alerts knows about the user; the user's Add on its card saves it.";
 
 /// This process's environment; `get` gives only set, non-empty values (JS truthiness of `env[X]`).
@@ -362,9 +362,30 @@ async fn call_tool(name: &str, args: Option<&Value>, ctx: &Ctx) -> String {
 }
 
 async fn run_tool(name: &str, a: &Value, cx: &Ctx) -> R<String> {
-    if let Some(words) = not_shown(name, cx) {
+    if let Some(words) = not_shown(name, cx).await {
         return Ok(words.into());
     }
+    match cx.home_chat() {
+        Some(bot) if (CARD_TOOLS.contains(&name) || BOX_TOOLS.contains(&name)) && cx.on_chat_page().await => on_page(name, a, cx, bot).await,
+        _ => run_plain(name, a, cx).await,
+    }
+}
+
+/// A form, card or box in a teammate's chat on the Chat page: the tool checks the call as anywhere, then the board keeps
+/// what it shows with the reply (`chatpage/cards.rs`).
+async fn on_page(name: &str, a: &Value, cx: &Ctx, bot: &str) -> R<String> {
+    let mut a = a.clone();
+    // The card says which board it is for, by its slug.
+    if opt_str(&a, "profile").is_some() {
+        a["profile"] = cx.slug(&a).await?.into();
+    }
+    // Asked at once with its text: there is no ticket here to compare it with.
+    let words = if name == "propose_snippet" { SHOWN.to_string() } else { run_plain(name, &a, cx).await? };
+    cx.client.show_card(bot, name, &a, &words).await?;
+    Ok(words)
+}
+
+async fn run_plain(name: &str, a: &Value, cx: &Ctx) -> R<String> {
     if let Some(r) = artifact::run(name, a, cx).await {
         return r;
     }
@@ -476,8 +497,8 @@ impl Ctx {
     pub fn on_visit(&self) -> bool {
         self.quick_chat().is_some_and(|(_, id)| ckanban_board::quickchat::service::trip::is_trip(id))
     }
-    /// Whether this process answers in a teammate's own chat while the Chat page is on: that page draws no key or connect
-    /// box. When the board can't say, it counts as on: a box nobody sees is worse than none.
+    /// Whether this process answers in a teammate's own chat while the Chat page is on: what it
+    /// shows is kept by that page. When the board can't say, it counts as on: a card nobody sees is worse than an error.
     pub async fn on_chat_page(&self) -> bool {
         self.home_chat().is_some() && self.client.chat_page().await.map_or(true, |p| p.get("on") != Some(&Value::Bool(false)))
     }
@@ -697,9 +718,9 @@ pub fn with_you_tool(t: Option<&Value>) -> bool {
 /// What a card tool answers (SHOWN). The chat draws every card after the turn's last reply (chatTimeline in web/src/features/chat).
 pub const SHOWN: &str = "Shown to the user as a card. It shows under your reply. End your turn and wait for their reply.";
 
-/// The tools that only show the user a form or a card. The Chat page draws neither, so there they do nothing (no photo
-/// is copied either) and say so. `ask_keys` and `ask_connection` aren't here: they have answers that need no box ("already
-/// saved"), and while the page is off the Team page shows their boxes. While it is on they say `NO_BOX_HERE`.
+/// The tools that only show the user a form or a card. A teammate's chat shows them on the Chat page (`on_page`). While
+/// that is off, and on a visit, nothing draws them: there they do nothing (no photo is copied either) and say so.
+/// `BOX_TOOLS` aren't here: they have answers that need no box ("already saved"), and the Team page shows their boxes.
 const CARD_TOOLS: [&str; 9] = [
     "ask_questions",
     "propose_ticket",
@@ -711,15 +732,12 @@ const CARD_TOOLS: [&str; 9] = [
     "propose_automation",
     "propose_snippet",
 ];
+const BOX_TOOLS: [&str; 2] = ["ask_keys", "ask_connection"];
 const NOT_ON_VISIT: &str = "Not shown: the user isn't in this visit or exchange. End your last message with the question and its choices: it is asked in the chat where the user writes, and their answer comes back here.";
 const NOT_SHOWN: &str = "Not shown: this chat has no forms or cards. Ask in your reply, one question at a time, with the choices as suggested answers.";
 
-/// What `ask_keys` and `ask_connection` answer in place of a box on the Chat page (`Ctx::on_chat_page`). An error result,
-/// so no box counts as waiting.
-/// The same on a visit.
+/// What `ask_keys` and `ask_connection` answer on a visit. An error result, so no box counts as waiting.
 pub const NO_BOX_ON_VISIT: &str = "No box shown: the user isn't in this visit or exchange. Never ask for a key itself. Say in your last message which key or service is missing on this board and for what: a ticket on this board can ask for it.";
-
-pub const NO_BOX_HERE: &str = "No box shown: this chat has none. Never ask for a key here, and never say it can be pasted here. Make a ticket on the board the key is for (the board this chat works on when you need it yourself; name it as profile) whose job is to ask for it with ask_keys (a sign-in: ask_connection). Its box opens with Answer; tell the user that. If they paste a key here anyway, don't use or repeat it: say it should be replaced with a new one.";
 
 /// Where Connections is, as the tools say it, and the same for someone on the Chat page, which has no ⋯ menu on a phone.
 const CONNECTIONS_MENU: &str = "Connections (the ⋯ menu)";
@@ -730,12 +748,15 @@ pub fn way_to_connections(text: &str, on_chat_page: bool) -> String {
     if on_chat_page { text.replace(CONNECTIONS_MENU, CONNECTIONS_HERE) } else { text.to_string() }
 }
 
-/// What a card tool answers in a teammate's chat on the Chat page. None: another tool or another caller.
-fn not_shown(name: &str, cx: &Ctx) -> Option<&'static str> {
-    if cx.on_visit() {
-        return (CARD_TOOLS.contains(&name)).then_some(NOT_ON_VISIT);
+/// What a card tool answers where nothing draws its card. None: another tool or another caller.
+async fn not_shown(name: &str, cx: &Ctx) -> Option<&'static str> {
+    if !CARD_TOOLS.contains(&name) {
+        return None;
     }
-    (CARD_TOOLS.contains(&name) && cx.home_chat().is_some()).then_some(NOT_SHOWN)
+    if cx.on_visit() {
+        return Some(NOT_ON_VISIT);
+    }
+    (cx.home_chat().is_some() && !cx.on_chat_page().await).then_some(NOT_SHOWN)
 }
 
 #[cfg(test)]

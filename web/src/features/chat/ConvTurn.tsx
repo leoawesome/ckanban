@@ -127,18 +127,18 @@ export function Turn({ start, avatar = <ClaudeAvatar />, name: given, sub, at, c
   );
 }
 
-/** Copies the reply as shown (or a message: label, onCopied); ✓ for a moment after. icon false: words only, "✓ Copied"; "only": no words. */
+/** Copies the reply as shown (or a message: label, onCopied); ✓ for a moment after. icon false: words only, "✓ Copied". */
 export function CopyButton({ text, label = "Copy this reply", icon = true, onCopied }: {
   text: () => string;
   label?: string;
-  icon?: boolean | "only";
+  icon?: boolean;
   onCopied?: () => void;
 }) {
   const [done, setDone] = useState(false);
   const timer = useRef<ReturnType<typeof setTimeout>>();
   useEffect(() => () => clearTimeout(timer.current), []);
   return (
-    <button type="button" className={`act-btn${icon === "only" ? " icon-only" : ""}${done ? " copied" : ""}`} aria-label={done ? "Copied" : label} title={icon === "only" ? label : undefined}
+    <button type="button" className={`act-btn${done ? " copied" : ""}`} aria-label={done ? "Copied" : label}
       onClick={async () => {
         if (!(await copy(text()))) return void toast("Couldn't copy: select the text and copy it instead", { tone: "error" });
         setDone(true);
@@ -146,7 +146,7 @@ export function CopyButton({ text, label = "Copy this reply", icon = true, onCop
         clearTimeout(timer.current);
         timer.current = setTimeout(() => setDone(false), 1500);
       }}>
-      {icon === "only" ? (done ? <CheckIcon size={16} /> : <CopyIcon size={16} />) : icon ? <>{done ? <CheckIcon size={14} /> : <CopyIcon size={14} />} {done ? "Copied" : "Copy"}</> : done ? "✓ Copied" : "Copy"}
+      {icon ? <>{done ? <CheckIcon size={14} /> : <CopyIcon size={14} />} {done ? "Copied" : "Copy"}</> : done ? "✓ Copied" : "Copy"}
     </button>
   );
 }
@@ -155,10 +155,8 @@ export function CopyButton({ text, label = "Copy this reply", icon = true, onCop
  * "Copy · Say it simpler" under a reply. On a computer it shows on hover or focus (always on the newest reply); on a
  * phone, under the last reply of each turn. active: something is going on in it (simplifying, simpler version shown).
  */
-export function ReplyActions({ text, copyIcon, simpler, extra, newest, lastOfTurn, active }: {
+export function ReplyActions({ text, simpler, extra, newest, lastOfTurn, active }: {
   text: () => string;
-  /** Copy is its icon alone. */
-  copyIcon?: boolean;
   simpler?: ReactNode;
   /** One more action after them (a side chat's "Add to ticket chat"). */
   extra?: ReactNode;
@@ -168,7 +166,7 @@ export function ReplyActions({ text, copyIcon, simpler, extra, newest, lastOfTur
 }) {
   return (
     <div className={`reply-actions${newest ? " newest" : ""}${lastOfTurn ? " last-of-turn" : ""}${active ? " active" : ""}`}>
-      <CopyButton text={text} icon={copyIcon ? "only" : true} />
+      <CopyButton text={text} />
       {simpler}
       {extra}
     </div>
@@ -192,8 +190,10 @@ function useSecondTick(on: boolean) {
  * so far"). One line with a chevron at its end while closed; a tap opens the step list inside the same bubble, and the
  * action then shows in full. When the run ends the bubble turns into the pill in the same place.
  */
-export function StepsLine({ items, live, activity, old, children }: {
+export function StepsLine({ items, before = 0, live, activity, old, children }: {
   items: { text: string; error?: true; at?: string }[];
+  /** Steps done before these, which are not in the list (a teammate's own chat keeps the newest ones). */
+  before?: number;
   live: "step" | "wait" | false;
   /** The run's live line ("Running gh"); fills in when the step's own label says nothing plain. */
   activity?: string | null;
@@ -201,7 +201,7 @@ export function StepsLine({ items, live, activity, old, children }: {
   /** The step list (ToolRows). */
   children: ReactNode;
 }) {
-  const s = stepsSummary(items, live, activity);
+  const s = stepsSummary(items, live, activity, before);
   const since = live === "step" ? items.at(-1)?.at : undefined;
   return (
     <details className={`steps-line${old ? " inherited" : ""}${live ? " live" : ""}`}>
@@ -219,6 +219,7 @@ export function StepsLine({ items, live, activity, old, children }: {
           {s.failed > 0 && <span className="steps-failed">· {s.failed} failed</span>}
         </summary>
       )}
+      {before > 0 && <div className="muted small">{before} earlier {before === 1 ? "step isn't" : "steps aren't"} listed.</div>}
       {children}
     </details>
   );

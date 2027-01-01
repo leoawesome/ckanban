@@ -10,10 +10,8 @@ import { endTop, NEAR_BOTTOM, onContentChange, stickAfterScroll, USER_CHANGE_MS 
  * While the user presses in the log (selecting text, dragging, touching), new content waits until they let go.
  * endForm: the open form at the end of the chat, or the message card he types in, if any; the chat then follows no
  * further than its top (endTop).
- * under: how much of the log's bottom lies behind a message box that floats over it (the Chat page), kept free by the
- * log's own padding. It counts as if the log ended above the box; whoever changes it calls `resized` in the same step.
  */
-export function useChatFollow(scroller: RefObject<HTMLDivElement | null>, onNew: () => void, endForm?: () => HTMLElement | undefined, under?: { readonly current: number }) {
+export function useChatFollow(scroller: RefObject<HTMLDivElement | null>, onNew: () => void, endForm?: () => HTMLElement | undefined) {
   const endFormRef = useRef(endForm);
   endFormRef.current = endForm;
   const endOf = (el: HTMLElement) => {
@@ -26,15 +24,12 @@ export function useChatFollow(scroller: RefObject<HTMLDivElement | null>, onNew:
   const lastGap = useRef(0);
   const lastTop = useRef(0);
   const viewport = useRef({ width: 0, height: 0 });
-  const recheck = useRef(() => {});
-  /** The part of the log the user sees. */
-  const heightOf = (el: HTMLElement) => el.clientHeight - (under?.current ?? 0);
   function rememberSize(el: HTMLElement) {
     viewport.current.width = el.clientWidth;
-    viewport.current.height = heightOf(el);
+    viewport.current.height = el.clientHeight;
   }
   /** How much shorter the log got since it was last seen (a phone's keyboard, a growing message box); 0 at another width. */
-  const shrunkBy = (el: HTMLElement) => viewport.current.width === el.clientWidth ? Math.max(0, viewport.current.height - heightOf(el)) : 0;
+  const shrunkBy = (el: HTMLElement) => viewport.current.width === el.clientWidth ? Math.max(0, viewport.current.height - el.clientHeight) : 0;
   const pressing = useRef(false);
   const held = useRef(false);
   const releasedAt = useRef(0);
@@ -68,7 +63,7 @@ export function useChatFollow(scroller: RefObject<HTMLDivElement | null>, onNew:
       if (!stickToBottom.current) {
         const { width, height } = viewport.current;
         if (width !== el.clientWidth) lastGap.current = after;
-        else if (!shift) lastGap.current += height - heightOf(el);
+        else if (!shift) lastGap.current += height - el.clientHeight;
       }
       // His tap in the log that opened the message box's keyboard only made the log shorter; in a field of the log he
       // stays where he types.
@@ -85,12 +80,10 @@ export function useChatFollow(scroller: RefObject<HTMLDivElement | null>, onNew:
       lastGap.current = gapOf(el);
       lastTop.current = el.scrollTop;
     };
-    recheck.current = check;
     const mo = new MutationObserver(check);
     mo.observe(el, { childList: true, subtree: true, characterData: true });
     const ro = new ResizeObserver(check);
-    // The padding for a floating box changes only the content box, and `resized` tells that.
-    ro.observe(el, { box: under ? "border-box" : "content-box" });
+    ro.observe(el);
     el.addEventListener("load", check, true);
     const press = () => { pressing.current = true; };
     const release = () => {
@@ -133,5 +126,5 @@ export function useChatFollow(scroller: RefObject<HTMLDivElement | null>, onNew:
     return { gap, movedUp };
   };
 
-  return { stickToBottom, lastGap, pressing, noteScroll, endOf, gapOf, resized: () => recheck.current() };
+  return { stickToBottom, lastGap, pressing, noteScroll, endOf, gapOf };
 }
