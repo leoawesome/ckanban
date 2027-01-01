@@ -571,6 +571,7 @@ pub async fn prepare(root: &Path, public_port: u16, remote_port: u16) -> Result<
     // After recover(): a missed run's ticket must not be mistaken for an interrupted one. Only this owner of the
     // board fires schedules, jobs and automations (the satellite starts none of its timers).
     let _ = schedules.routines.set(chats.routine_timer(core.index.clone()));
+    chats.set_look_rounds(schedules.clone());
     let stop = schedules.start();
     core.on_stop("schedules", stop);
     team.set_ticket_cards(Arc::new(ckanban_board::tickets::wiring::SquadCards { tickets: core.tickets.clone() }));
@@ -876,6 +877,10 @@ pub async fn prepare(root: &Path, public_port: u16, remote_port: u16) -> Result<
     // Which tickets a chat hands out is told by the ticket writes and the run loop.
     let _ = core.tickets.chat_page.set(ckanban_board::chatpage::handed::Ear::new(&chatpage));
     chatpage.start();
+    {
+        let page = Arc::downgrade(&chatpage);
+        schedules.set_look_fallback(Arc::new(move || page.upgrade()?.home()));
+    }
     let cf = Arc::new(crate::outside::cloudflare::settings::SettingsFile::new(root));
     let shares = crate::share::Shares::new(root, cf.clone(), core.bus.clone(), Arc::new(secrets_of(root)), Some(ckanban_board::extras::side_caller(Some(team.clone()))));
     Ok(Arc::new(BoardMode {
@@ -1212,6 +1217,17 @@ async fn read_body(body: Body) -> Result<Bytes, String> {
 }
 
 /// The text Bun's gate sends: 403, plain text.
+/// A Look around request a run may make for itself: looking, and pausing. Everything else there is the user's.
+fn pauses_only(b: Option<&Value>) -> bool {
+    let b = b.unwrap_or(&Value::Null);
+    match b["action"].as_str() {
+        None => b.get("action").is_none_or(Value::is_null),
+        Some("view" | "activity") => true,
+        Some("set") => b["job"] == "look" && b["settings"] == json!({ "enabled": false }),
+        _ => false,
+    }
+}
+
 fn refused(text: &str) -> Response<Body> {
     plain(StatusCode::FORBIDDEN, text)
 }
@@ -1335,6 +1351,8 @@ impl BoardMode {
             return Ok(self.error(StatusCode::FORBIDDEN, &guard::refusal("Private home chat")));
         }
         let routine = chat_routes::parts_of(&path).is_some_and(|p| p.len()==5 && p[2]=="bot-homes" && p[4]=="routines");
+        // Look around: a run may look at it and pause it. Switching it on or changing it stays the user's.
+        let pauser = proven_of(&req).is_some_and(|_| routine);
         // A live run or chat may do what the user does with quick chats, but for what stays the user's: key and connect
         // boxes, and the private home chats.
         let live = proven_of(&req).filter(|_| {
@@ -1342,6 +1360,7 @@ impl BoardMode {
                 p[2] == "chats" && !p.get(3).is_some_and(|id| id.starts_with("home") || ckanban_board::quickchat::service::trip::is_trip(id)) && !p.get(4).is_some_and(|a| a == "key-cards" || a == "connect-cards")
             })
         });
+        let page = headers.clone();
         let user: UserCheck = match via {
             _ if live.is_some() => Box::new(|| Box::pin(async { true })),
             Listener::Local if routine && !headers.contains_key(QUICK_CHAT_HEADER) && !headers.contains_key(write_routes::AGENT_HEADER) =>
@@ -1365,6 +1384,14 @@ impl BoardMode {
             }
         } else {
             Ok(None)
+        };
+        let user: UserCheck = if pauser && body.as_ref().is_ok_and(|b| pauses_only(b.as_ref())) {
+            Box::new(|| Box::pin(async { true }))
+        } else if routine && matches!(via, Listener::Local) && body.as_ref().is_ok_and(|b| b.as_ref().is_some_and(|b| b["action"] == "set") && !pauses_only(b.as_ref())) {
+            // A program outside the board may look, run and pause; what Look around may do is set on the page only.
+            Box::new(move || Box::pin(async move { guard::user_only(&page, peer_port).await }))
+        } else {
+            user
         };
         if method == "POST"
             && let Some(parts) = chat_routes::parts_of(&path)

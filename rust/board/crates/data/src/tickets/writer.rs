@@ -363,6 +363,11 @@ impl Tickets {
                 "status": current.meta.get("status"), "outcome": current.meta.get("outcome")
             }));
         }
+        // Put under another ticket: Look around's permission never comes along (`look_mark`).
+        let link = |m: &Map<String, Value>, k: &str| m.get(k).and_then(Value::as_str).filter(|p| !p.is_empty()).map(str::to_string);
+        if ["partOf", "parentId"].iter().any(|k| link(&patch, k).is_some_and(|p| ["partOf", "parentId"].iter().all(|o| link(&current.meta, o).as_ref() != Some(&p)))) {
+            patch.insert(crate::team::look::OUT.into(), true.into());
+        }
         // The user's hold on Review (`USER_HELD_REVIEW`) ends when the card moves to Done, Backlog or Planning, whoever
         // moves it. A run of its own chat (Ready, In progress, then back to Review) keeps it: the user follows up there.
         let held = crate::git::pr::USER_HELD_REVIEW;
@@ -759,7 +764,22 @@ impl Tickets {
         if !truthy(t.get("startedBy")) && by.is_none() {
             return;
         }
+        // The user writes in work that Look around started: it stays Look around's. In work it only continued, and when
+        // the user moves the card to start it themselves (`update_guarded`), its permission ends.
+        use crate::team::look;
+        let ended = super::look::look_over(&t);
+        let user = by.is_none();
+        let by = by.or_else(|| {
+            let mark = t.get("startedBy")?.get(look::MARK).filter(|m| m.is_object())?;
+            Some(json!({ look::MARK: if mark["how"] == "started" { mark } else { &ended["startedBy"][look::MARK] } }))
+        });
         let mut p = Map::new();
+        // Somebody else than the user or a ticket with the same permission: a round that waits has lost its own too.
+        if !user && by.as_ref().is_none_or(|b| b[look::MARK].is_null() || b[look::MARK][look::OVER] == true)
+            && let Some(m) = ended.get(look::ROUND)
+        {
+            p.insert(look::ROUND.into(), m.clone());
+        }
         p.insert("startedBy".into(), by.unwrap_or(Value::Null));
         if let Err((_, e)) = self.patch(slug, id, p) {
             eprintln!("[board] startedBy on {slug}/{id}: {e}");
@@ -1048,7 +1068,9 @@ impl Tickets {
         {
             let _guard = (settings || new_status.is_some()).then(|| self.runs.start_guard());
             if new_status.is_some() && let Some(by) = started_by {
-                clean.insert("startedBy".into(), by.clone().unwrap_or(Value::Null));
+                // Moved to start by the user: what Look around let it do is over, and the ticket is told so.
+                let ended = || super::look::look_over(&current).get("startedBy").map(|b| json!({ crate::team::look::MARK: b[crate::team::look::MARK] }));
+                clean.insert("startedBy".into(), by.clone().or_else(ended).unwrap_or(Value::Null));
             }
             if settings {
                 // A run that starts meanwhile writes who works there (`teammate`, `conversationProvider`) into fields

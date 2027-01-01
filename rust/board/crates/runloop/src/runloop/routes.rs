@@ -91,6 +91,12 @@ fn route(runs: &Arc<RunLoop>, w: &Writes, req: &Req, slug: &str, id: &str, rest:
     }
     match rest {
         ["chat"] => chat(runs, w, req, slug, id),
+        ["look-decide"] => {
+            let by = Who { tickets: &runs.tickets, hooks: runs.tickets.hooks() }.start_by(req.caller(), slug, Some(id), None)?;
+            let text = s(body_obj(req)?.get("answer")).to_string();
+            let t = runs.look_decide(req.live.as_ref(), slug, id, &text, by.unwrap_or(Value::Null)).map_err(err)?;
+            Ok(Reply::Json(202, json!({ "ticketId": t.id, "title": t.title })))
+        }
         ["done-check"] => {
             req.no_strangers("Trying the done check again or marking the ticket done anyway")?;
             let b = body_obj(req)?;

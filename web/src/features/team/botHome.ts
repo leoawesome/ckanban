@@ -29,6 +29,8 @@ export const BotNavigation = createContext<{
   draft: (d: Draft) => void;
   schedules: (id: string) => void;
   connections: () => void;
+  /** Opens a ticket, also one of another board. */
+  ticket?: (id: string, board: string) => void;
   /** The teammate's chat on the Chat page, while that page is on. */
   chat?: (bot: string) => void;
 } | null>(null);

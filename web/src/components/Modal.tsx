@@ -91,7 +91,7 @@ function useAlertClose(on: boolean, guarded: boolean, onClose: () => void) {
  * On a phone it is a bottom sheet (sheet.ts): grab handle, swipe down to close, sized to what the keyboard leaves,
  * and it doesn't open the keyboard by itself unless it has a single field. The phone's Back gesture closes it (backEntry.ts).
  */
-export function Modal({ dirtyRef, title, hideTitle, subtitle, onClose, children, wide, guard, guardKind = "draft", focusDialog, onKeys, className, bare, beforeClose, action, ownAlert }: {
+export function Modal({ dirtyRef, title, hideTitle, subtitle, onClose, children, wide, guard, guardKind = "draft", focusDialog, onKeys, className, bare, lead, beforeClose, action, ownAlert }: {
   /** Lets board navigation consult the same guard as Close. */
   dirtyRef?: React.Ref<boolean>;
   title: string;
@@ -101,6 +101,8 @@ export function Modal({ dirtyRef, title, hideTitle, subtitle, onClose, children,
   subtitle?: ReactNode;
   /** Shown at the title bar's right instead of the × (e.g. a Done button that closes it). */
   action?: ReactNode;
+  /** Before the title: the back arrow of a window that stands on another one. */
+  lead?: ReactNode;
   beforeClose?: ReactNode;
   /** This window answers to a tapped alert itself (`ALERT_OPENS`): New ticket, "Since you left". */
   ownAlert?: boolean;
@@ -151,6 +153,7 @@ export function Modal({ dirtyRef, title, hideTitle, subtitle, onClose, children,
         {!bare && <div className="modal-grip" aria-hidden {...swipe} />}
         {!bare && (
           <header className="modal-head" {...swipe}>
+            {lead}
             {subtitle ? <div className="modal-title"><h3 id={id}>{title}</h3><div className="modal-sub">{subtitle}</div></div> : <h3 id={id} className={hideTitle ? "sr-only" : undefined}>{title}</h3>}
             {beforeClose}
             {action ?? <button className="icon-btn" onClick={tryClose} aria-label="Close" title="Close (Esc)"><CloseIcon /><KeyHint keys="Esc" /></button>}

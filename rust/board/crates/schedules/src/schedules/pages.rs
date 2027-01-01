@@ -67,6 +67,9 @@ impl Index {
                 continue;
             }
             if kind == "schedules" {
+                if super::look::is_look(row) {
+                    continue;
+                }
                 let enabled = row.get("enabled") == Some(&Value::Bool(true));
                 ix.enabled += enabled as usize;
                 ix.failures += (!st(row, "lastError").is_empty()) as usize;

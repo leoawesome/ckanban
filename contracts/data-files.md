@@ -236,6 +236,9 @@ bots-v1/active/<id>/memory.json
 bots-v1/active/<id>/routines.lock
 bots-v1/active/<id>/routine.lease
 bots-v1/active/<id>/routines.json
+bots-v1/active/<id>/look.json
+bots-v1/active/<id>/look.lock
+bots-v1/active/<id>/look.activity.jsonl
 bots-v1/active/<id>/boards/<slug>/soul.json
 bots-v1/active/<id>/boards/<slug>/memory.json
 teammates-kept.json
@@ -1010,6 +1013,17 @@ Use `ckanban_board::team::bots::Store::new(root)` on a blocking worker. The root
 Only trusted personal callers may edit the registry or see private pages. Derive the board from the authorized
 request or job. Never accept a path, an arbitrary other board, a role or a handle as authority to read memory.
 These files are local to one OS user. There is no new login, connection or external API.
+
+### Look around
+
+`routines.json` has `v` (2 since January 2027; a file without it reads as Off once) and `look`: `{enabled,mode,cadence,when,where,
+instructions,since,slot}`. `since` is when Decide and do was last switched on. `look.json` holds `started` (the last 300 tickets
+its rounds started or continued) and `seen` (when it last looked, with a print of the project's files). `look.activity.jsonl` gets one
+line for each round and is read a page at a time from its end; it goes only with the teammate's folder. `look.lock` guards
+both. The round's schedule in the board's folder is `look<id>` with `lookAround` (the teammate) and `since`. A round's ticket has `lookRound:
+{bot,since}`; a ticket it started or continued has `startedBy.look: {bot,since,round,how}`. These marks give nothing by themselves:
+each use is checked against the settings. `over: true` in a mark: ended for good. `lookOut: true` on a task: it was put
+under its main ticket later, so it has nothing from it. Only the server writes them.
 
 ### Startup and recovery
 

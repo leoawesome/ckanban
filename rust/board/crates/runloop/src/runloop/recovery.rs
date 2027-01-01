@@ -742,6 +742,7 @@ impl RunLoop {
             let sid = t.s("scheduleId").unwrap_or("").to_string();
             match me.tickets.delete(&s, &i) {
                 Ok(()) => {
+                    me.look_nothing(&s, &t, &super::board::RunEnd { summary: end.0.clone(), cost: end.1, ..Default::default() });
                     if let Some(h) = me.schedules.get() {
                         h.quiet_ended(&s, &sid, &i, &end.0, end.1);
                     }

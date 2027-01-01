@@ -185,6 +185,14 @@ impl Who<'_> {
         if live.board != slug {
             v["slug"] = Value::from(live.board.clone());
         }
+        // Look around: what a round starts has the user's permission too. The mark stays when a
+        // ticket with the same permission writes (a main ticket and its tasks); anybody else's message ends it.
+        if let Some(round) = self.tickets.look_round(c.live) {
+            let t = target.and_then(|t| self.tickets.get(slug, t));
+            v[crate::team::look::MARK] = self.tickets.look_start(&round, slug, t.as_deref())?;
+        } else if let Some(mark) = target.and_then(|t| self.tickets.get(slug, t)).and_then(|t| self.tickets.look_kept(c.live, slug, &t)) {
+            v[crate::team::look::MARK] = mark;
+        }
         Ok(Some(v))
     }
 

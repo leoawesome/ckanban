@@ -148,8 +148,12 @@ impl Files {
         JsonDir::snapshot_unlocked(&dir, |f| f(&mut cache.lock()))
     }
 
+    /// The user's schedules. Look around's own aren't among them (`look.rs`).
     pub fn list_schedules(&self, slug: &str) -> Vec<Obj> {
-        self.schedules.lock().list(&self.dir.schedules_dir(slug)).iter().map(|v| (**v).clone()).collect()
+        self.schedules.lock().list(&self.dir.schedules_dir(slug)).iter().filter(|s| !super::look::is_look(s)).map(|v| (**v).clone()).collect()
+    }
+    pub(super) fn look_schedules(&self, slug: &str) -> Vec<Obj> {
+        self.schedules.lock().list(&self.dir.schedules_dir(slug)).iter().filter(|s| super::look::is_look(s)).map(|v| (**v).clone()).collect()
     }
     pub fn get_schedule(&self, slug: &str, id: &str) -> Option<Obj> {
         Self::read(self.dir.schedule(slug, id), parse_schedule)

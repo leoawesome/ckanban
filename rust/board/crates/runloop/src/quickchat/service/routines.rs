@@ -1,3 +1,6 @@
+//! Look around: its settings, "Only suggest" (a small call that lists ideas) and the view with its activity. "Decide
+//! and do" runs as a quiet schedule of the teammate instead (`LookRounds`, in the schedules crate); `team::look` has
+//! the permission both read.
 //! The schedule tick and Run now enter through the same reservation.
 //! Only the nonwaiting process lease spans a provider call. The state lock
 //! covers short read/change/publish operations, including pause and dismissal.
@@ -5,7 +8,8 @@ mod sources;
 use super::*;
 use crate::provider::routines::{Agent, Kind, Source, Worker};
 use crate::team::bots::Store;
-use chrono::{Datelike, Local, NaiveDateTime, TimeZone};
+use crate::team::look::{self, Look};
+use chrono::{Local, NaiveDateTime, TimeZone};
 use std::{
     fs::{self, File},
     io::{Error, Result},
@@ -22,53 +26,50 @@ fn bad(s: &str) -> Error {
 fn clock() -> NaiveDateTime {
     Local::now().naive_local()
 }
-fn times(c: &str, now: NaiveDateTime) -> (String, Value) {
-    let mut last = String::new();
-    for d in -7..=8 {
-        let date = now.date() + chrono::Duration::days(d);
-        let weekday = date.weekday().number_from_monday();
-        let hours: &[u32] = match c {
-            "daily" => &[3],
-            "weekly" if weekday == 1 => &[3],
-            "morning" if weekday <= 5 => &[8],
-            "2h" if weekday <= 5 => &[8, 10, 12, 14, 16, 18, 20],
-            "4h" if weekday <= 5 => &[8, 12, 16, 20],
-            _ => &[],
-        };
-        for h in hours {
-            let at = date.and_hms_opt(*h, 0, 0).unwrap();
-            if at <= now {
-                last = at.to_string()
-            } else {
-                // A skipped wall hour fires on the first tick after the jump.
-                let next = (0..=120).find_map(|m| {
-                    Local
-                        .from_local_datetime(&(at + chrono::Duration::minutes(m)))
-                        .earliest()
-                });
-                return (last, json!(next.map(|x| x.to_rfc3339())));
-            }
-        }
-    }
-    (last, Value::Null)
+/// The last due time as it is saved, and the next one for the page.
+fn slot(l: &Look, now: NaiveDateTime) -> (String, Value) {
+    let (last, next) = l.slots(now);
+    // A skipped wall hour fires on the first tick after the jump.
+    let next = next.and_then(|at| {
+        (0..=120).find_map(|m| {
+            Local
+                .from_local_datetime(&(at + chrono::Duration::minutes(m)))
+                .earliest()
+        })
+    });
+    (last.map(look::slot_text).unwrap_or_default(), json!(next.map(|x| x.to_rfc3339())))
 }
 fn configure(j: &mut Value, v: &Value) -> Result<()> {
-    let opts: &[&str] = &["4h", "2h", "morning"];
     let map = v
         .as_object()
         .ok_or_else(|| bad("Expected routine settings"))?;
+    let acts = |j: &Value| j["enabled"] == true && j["mode"] == "act";
+    let before = acts(j);
     for (key, val) in map {
+        let one_of = |opts: &[&str]| opts.contains(&val.as_str().unwrap_or(""));
         match key.as_str() {
             "enabled" if val.is_boolean() => (),
-            "cadence" if opts.contains(&val.as_str().unwrap_or("")) => (),
+            "cadence" if one_of(&["30m", "1h", "2h", "4h", "day"]) => (),
+            "mode" if one_of(&["act", "suggest"]) => (),
+            "when" if one_of(&["work", "all"]) => (),
+            "where" if one_of(&["home", "all"]) => (),
+            "instructions" if val.is_string() => {
+                if val.as_str().unwrap_or("").chars().count() > look::INSTRUCTIONS_MAX {
+                    return Err(bad(&format!("The instructions can be at most {} characters", look::INSTRUCTIONS_MAX)));
+                }
+            }
             _ => return Err(bad("Unknown routine setting")),
         }
         j[key] = val.clone();
     }
+    // The permission counts from the moment Decide and do is switched on.
+    if acts(j) && (!before || !j["since"].is_string()) {
+        j["since"] = json!(iso(now_ms()));
+    }
     Ok(())
 }
 pub(super) fn initial(v: Option<&Value>) -> Result<Value> {
-    let mut x = json!({"revision":0,"look":{"enabled":true,"cadence":"4h"},"boards":{},"ideas":[]});
+    let mut x = json!({"v":look::VERSION,"revision":0,"look":{"enabled":false,"cadence":"1h","mode":"suggest","when":"work"},"boards":{},"ideas":[]});
     if let Some(v) = v {
         for (k, val) in v.as_object().ok_or_else(|| bad("Expected routines"))? {
             // An older page still sends the settings of Memory upkeep.
@@ -83,6 +84,15 @@ pub(super) fn initial(v: Option<&Value>) -> Result<Value> {
     }
     Ok(x)
 }
+/// "Decide and do" as the schedules run it (`schedules::look`), set by board mode.
+pub trait LookRounds: Send + Sync {
+    /// The settings changed: its schedule follows, and when the permission ended, work that runs on it is told.
+    fn changed(&self, bot: &str);
+    /// Starts a round now, also when nothing changed.
+    fn run_now(&self, bot: &str) -> std::result::Result<(), String>;
+    /// The round going on now: its board and ticket.
+    fn running(&self, bot: &str) -> Option<(String, String)>;
+}
 struct State {
     path: PathBuf,
     _guard: File,
@@ -96,11 +106,12 @@ impl State {
         let guard = file(dir.join("routines.lock"))?;
         guard.lock()?;
         let path = dir.join("routines.json");
-        let v = if path.try_exists()? {
+        let mut v = if path.try_exists()? {
             serde_json::from_reader(File::open(&path)?)?
         } else {
             initial(None)?
         };
+        look::upgrade(&mut v);
         Ok(Self {
             path,
             _guard: guard,
@@ -158,8 +169,16 @@ impl State {
                 return self.save();
             }
             let row = self.interrupted_look(&r);
+            let mut kept = json!({"at":iso(now_ms()),"mode":"suggest","kind":"error","title":"Stopped in the middle","text":row["error"]});
+            if let Some(cost) = row["usage"]["cost_usd"].as_f64() {
+                kept["costUsd"] = json!(cost);
+            }
             self.record(slug, k, row);
             self.save()?;
+            // After the save: a second start in between can't add it twice.
+            if let Some(dir) = self.path.parent() {
+                look::log_in(dir, &kept);
+            }
         }
         Ok(())
     }
@@ -167,15 +186,34 @@ impl State {
 fn number(v: &Value) -> u64 {
     v.as_u64().unwrap_or(0)
 }
-fn slot(j: &Value, now: NaiveDateTime) -> (String, Value) {
-    times(j["cadence"].as_str().unwrap_or(""), now)
-}
-fn due(j: &Value, now: NaiveDateTime) -> bool {
-    j["enabled"] == true && slot(j, now).0.as_str() > j["slot"].as_str().unwrap_or("")
+fn due(j: &Value, l: &Look, now: NaiveDateTime) -> bool {
+    l.on && slot(l, now).0.as_str() > j["slot"].as_str().unwrap_or("")
 }
 impl QuickChats {
     fn routine_dir(&self, id: &str) -> PathBuf {
         self.dir.root.join("bots-v1/active").join(id)
+    }
+    /// The saved settings with the teammate's home board.
+    fn look_of(&self, id: &str, j: &Value) -> Look {
+        Look::from(j, self.home_board(id).map(|(slug, _)| slug))
+    }
+    /// The boards it looks at: its home board, or every board but the teammates' own.
+    fn look_boards(&self, l: &Look) -> Result<Vec<String>> {
+        Ok(self
+            .dir
+            .list_profiles()?
+            .iter()
+            .filter(|p| p.of_teammate().is_none())
+            .filter_map(|p| p.slug())
+            .filter(|s| l.covers(s))
+            .map(str::to_owned)
+            .collect())
+    }
+    pub fn set_look_rounds(&self, r: Arc<dyn LookRounds>) {
+        let _ = self.look_rounds.set(r);
+    }
+    fn look_masked(&self, text: &str) -> String {
+        self.mask_text.get().map_or_else(|| text.to_owned(), |m| m(text))
     }
     pub fn routine_timer(
         self: &Arc<Self>,
@@ -221,8 +259,21 @@ impl QuickChats {
         if matches!(action, "run" | "set") && !JOBS.contains(&job) {
             return Err(bad("Choose look"));
         }
+        if action == "activity" {
+            let (rows, before) = look::activity(&self.dir.root, id, body["before"].as_u64(), look::PAGE)?;
+            return Ok(json!({"rows":rows,"before":before}));
+        }
         if action == "run" {
-            self.launch(id, Some((slug, job)))?;
+            let l = look::of(&self.dir.root, id).filter(|l| l.on).ok_or_else(|| bad("Routine paused"))?;
+            if let Some(why) = l.stuck() {
+                return Err(bad(why));
+            }
+            if l.act {
+                let rounds = self.look_rounds.get().ok_or_else(|| bad("The board is still starting. Try again in a moment."))?;
+                rounds.run_now(id).map_err(|e| bad(&e))?;
+            } else {
+                self.launch(id, Some((slug, job)))?;
+            }
         }
         let config = self.resolve(id, slug)?;
         let mut state = State::open(&dir)?;
@@ -234,6 +285,7 @@ impl QuickChats {
         }
         drop(lease);
         let v = &mut state.v;
+        let mut changed = false;
         match action {
             "view" | "run" | "check" => (),
             "set" => {
@@ -241,10 +293,14 @@ impl QuickChats {
                 if body["revision"].as_f64() != Some(rev as f64) {
                     return Err(bad("Routine settings changed"));
                 }
+                if body["settings"]["where"] == "home" && self.home_board(id).is_none() {
+                    return Err(bad("It has no home board. Choose All boards"));
+                }
                 configure(&mut v[job], &body["settings"])?;
-                v[job]["slot"] = json!(slot(&v[job], clock()).0);
+                v[job]["slot"] = json!(slot(&self.look_of(id, &v[job]), clock()).0);
                 v["revision"] = json!(rev + 1);
                 state.save()?;
+                changed = true;
             }
             "draft" | "dismiss" => {
                 let ideas = v["ideas"]
@@ -288,14 +344,25 @@ impl QuickChats {
                 a
             })
             .collect::<Vec<_>>();
+        let mut boards: Vec<&str> = v["ideas"].as_array().into_iter().flatten().filter_map(|a| a["board"].as_str()).filter(|b| *b != slug).collect();
+        boards.sort_unstable();
+        boards.dedup();
+        let idea_boards = json!(boards);
         let mut out = json!({"revision":v["revision"],"suggestions":suggestions});
         for k in JOBS {
             let mut j = v[k].clone();
-            j["next"] = if j["enabled"] == true {
-                slot(&j, clock()).1
+            let l = self.look_of(id, &j);
+            j["next"] = if l.on && l.stuck().is_none() {
+                slot(&l, clock()).1
             } else {
                 Value::Null
             };
+            j["problem"] = json!(l.stuck().filter(|_| l.on));
+            j["where"] = json!(if l.all_boards { "all" } else { "home" });
+            j["mode"] = json!(if l.act { "act" } else { "suggest" });
+            j["when"] = json!(if l.all_week { "all" } else { "work" });
+            j["instructions"] = json!(l.instructions);
+            j.as_object_mut().unwrap().remove("since");
             j["running"] = json!(v["running"]["job"] == k);
             j["history"] = v["boards"][slug][k]["history"].clone();
             if k == "look"
@@ -318,6 +385,19 @@ impl QuickChats {
             out[k] = j;
         }
         drop(state);
+        if changed && let Some(rounds) = self.look_rounds.get() {
+            rounds.changed(id);
+        }
+        if let Some((board, ticket)) = self.look_rounds.get().and_then(|r| r.running(id)) {
+            out["look"]["running"] = json!(true);
+            out["look"]["round"] = json!({"board":board,"ticket":ticket});
+        }
+        let (recent, more) = look::activity(&self.dir.root, id, None, 3)?;
+        out["recent"] = json!(recent);
+        out["more"] = json!(more.is_some());
+        out["home"] = json!(self.home_board(id).map(|(slug, p)| json!({"slug":slug,"name":home::name_of(&slug, &p)})));
+        // Boards other than this one with ideas waiting; the page asks each for its own (at most 5 in all).
+        out["ideaBoards"] = idea_boards;
         let roster = Store::new(&self.dir.root).list(Some(slug))?;
         out["access"] = self.access(slug, &roster.select(id)?.profile.agent);
         if action == "check" {
@@ -336,15 +416,6 @@ impl QuickChats {
             }
         }
         out["sources"] = activity.view(&out["look"]["last"]["details"]);
-        out["hasChat"] = json!(
-            self.get(slug, &format!("home{id}"))
-                .is_some_and(|c| home::count(&c) > home::page_turns(&c))
-        );
-        if out["hasChat"] == false {
-            for k in JOBS {
-                out[k]["next"] = Value::Null;
-            }
-        }
         Ok(out)
     }
     fn launch(&self, id: &str, manual: Option<(&str, &str)>) -> Result<()> {
@@ -360,11 +431,9 @@ impl QuickChats {
         let mut state = State::open(&dir)?;
         state.recover()?;
         let now = clock();
+        let set = self.look_of(id, &state.v["look"]);
         let selected = |k: &str| {
-            manual.map_or_else(
-                || due(&state.v[k], now),
-                |(_, j)| j == k && state.v[k]["enabled"] == true,
-            )
+            !set.act && manual.map_or_else(|| due(&state.v[k], &set, now), |(_, j)| j == k && set.on)
         };
         if !JOBS.iter().any(|k| selected(k)) {
             return if manual.is_some() {
@@ -373,37 +442,19 @@ impl QuickChats {
                 Ok(())
             };
         }
+        // Just switched from Decide and do: its last round goes first.
+        if self.look_rounds.get().is_some_and(|r| r.running(id).is_some()) {
+            return if manual.is_some() { Err(bad("It is looking around already")) } else { Ok(()) };
+        }
         let rev = number(&state.v["revision"]);
         let mut jobs = JOBS.into_iter().filter(|k| selected(k)).collect::<Vec<_>>();
         drop(state);
-        let mut boards = vec![];
-        let mut first = now;
-        for p in self.dir.list_profiles()? {
-            if let Some(slug) = p.slug()
-                && (manual.is_some() || !self.on_page(slug))
-                && self
-                    .get(slug, &format!("home{id}"))
-                    .is_some_and(|c| home::count(&c) > home::page_turns(&c))
-            {
-                if manual.is_none()
-                    && let Ok(turn) = self.turn(slug, &format!("home{id}"), 1)
-                    && let Some(ms) = turn["sourceMs"].as_f64()
-                    && ms > 0.
-                    && let Some(at) = Local.timestamp_millis_opt(ms as i64).single()
-                {
-                    first = first.min(at.naive_local())
-                }
-                boards.push(slug.to_owned())
-            }
-        }
+        let mut boards = self.look_boards(&set)?;
         if let Some((slug, _)) = manual {
-            if !boards.iter().any(|s| s == slug) {
-                return Err(bad("Chat with this teammate first"));
-            }
             boards.sort_by_key(|s| s != slug);
         }
         if boards.is_empty() {
-            return Ok(());
+            return if manual.is_some() { Err(bad("No board to look at")) } else { Ok(()) };
         }
         let me = self.me.upgrade().ok_or_else(|| bad("Stopping"))?;
         let id = id.to_owned();
@@ -417,13 +468,13 @@ impl QuickChats {
             for k in JOBS {
                 if state.v[k]["slot"].is_null() {
                     initialized = true;
-                    state.v[k]["slot"] = json!(slot(&state.v[k], first).0);
+                    state.v[k]["slot"] = json!(slot(&set, now).0);
                 }
             }
             if initialized {
                 state.save()?;
             }
-            jobs.retain(|k| due(&state.v[k], now));
+            jobs.retain(|k| due(&state.v[k], &set, now));
             if jobs.is_empty() {
                 return Ok(());
             }
@@ -454,8 +505,9 @@ impl QuickChats {
             if number(&state.v["revision"]) != rev {
                 break;
             }
-            let slot = slot(&state.v[k], now).0;
-            if !manual && !due(&state.v[k], now) {
+            let set = self.look_of(id, &state.v[k]);
+            let slot = slot(&set, now).0;
+            if !manual && !due(&state.v[k], &set, now) {
                 continue;
             }
             // Reserve before a provider call, even across restart.
@@ -465,6 +517,7 @@ impl QuickChats {
             state.v["running"] = json!({"job":k,"board":boards[0]});
             state.save()?;
             drop(state);
+            let mut round = Round::default();
             for slug in boards {
                 let mut state = State::open(&dir)?;
                 if number(&state.v["revision"]) != rev {
@@ -475,6 +528,7 @@ impl QuickChats {
                 drop(state);
                 let mut row = json!({"at":iso(now_ms()),"manual":manual,"slot":slot});
                 let result = self.batch(id, slug, k, rev, &mut row);
+                round.add(&row, result.as_ref().err());
                 if let Err(e) = result {
                     let mut state = State::open(&dir)?;
                     row["count"] = json!(0);
@@ -485,6 +539,7 @@ impl QuickChats {
                     state.save()?;
                 }
             }
+            look::log(&self.dir.root, id, &round.row(|t| self.look_masked(t)));
         }
         let mut state = State::open(&dir)?;
         state.v["running"] = Value::Null;
@@ -641,7 +696,7 @@ impl QuickChats {
         prune(list, slug, &activity);
         list.retain(|a| a["board"] != slug || preview.current(a, true));
         let mut deferred = std::collections::HashSet::new();
-        let mut added = 0;
+        let mut titles = vec![];
         for idea in ideas {
             if list.len() >= 5 {
                 deferred.insert(idea.source);
@@ -661,8 +716,8 @@ impl QuickChats {
                     .iter()
                     .any(|a| a["board"] == slug && a["source"] == idea.source)
             {
+                titles.push(value["action"].clone());
                 list.push(value);
-                added += 1;
             }
         }
         state.v["processed"] = json!(
@@ -672,11 +727,50 @@ impl QuickChats {
                 .map(|x| (slug, &x.id, &x.revision))
                 .collect::<Vec<_>>()
         );
-        row["count"] = json!(added);
+        row["count"] = json!(titles.len());
         row["finished"] = json!(iso(now_ms()));
         state.record(slug, k, row.clone());
         state.v["running"] = json!({"job":k});
-        state.save()
+        state.save()?;
+        row["ideas"] = json!(titles);
+        Ok(())
+    }
+}
+/// One round of Only suggest over its boards, as the one row it leaves in the activity.
+#[derive(Default)]
+struct Round {
+    ideas: Vec<String>,
+    errors: Vec<String>,
+    asked: bool,
+    cost: f64,
+}
+impl Round {
+    fn add(&mut self, row: &Value, error: Option<&Error>) {
+        self.ideas.extend(row["ideas"].as_array().into_iter().flatten().filter_map(|i| i.as_str().map(str::to_owned)));
+        self.asked |= row["sources"].as_array().is_some_and(|s| !s.is_empty());
+        self.cost += row["usage"]["cost_usd"].as_f64().unwrap_or(0.0);
+        if let Some(e) = error.map(Error::to_string)
+            && !self.errors.contains(&e)
+        {
+            self.errors.push(e);
+        }
+    }
+    fn row(&self, mask: impl Fn(&str) -> String) -> Value {
+        let (kind, title, text) = if !self.ideas.is_empty() {
+            let n = self.ideas.len();
+            ("suggested", format!("{n} {}", if n == 1 { "idea" } else { "ideas" }), self.ideas.join("; "))
+        } else if !self.errors.is_empty() {
+            ("error", "Couldn't look".into(), self.errors.join(". "))
+        } else if self.asked {
+            ("nothing", "Nothing to suggest".into(), String::new())
+        } else {
+            ("skipped", "Skipped".into(), "Nothing changed since the last round.".into())
+        };
+        let mut v = json!({"at":iso(now_ms()),"mode":"suggest","kind":kind,"title":title,"text":look::short(&mask(&text), 600)});
+        if self.cost > 0.0 {
+            v["costUsd"] = json!(self.cost);
+        }
+        v
     }
 }
 fn prune(list: &mut Vec<Value>, slug: &str, activity: &sources::Activity) {
@@ -748,25 +842,36 @@ mod tests {
     }
     #[test]
     fn wall_slots_coalesce_sleep_and_ignore_repeats() {
-        let mut j = initial(None).unwrap()["look"].take();
-        j["slot"] = json!("2026-03-06 20:00:00");
-        assert!(!due(&j, at("2026-03-09 07:59")));
-        assert!(due(&j, at("2026-03-09 08:00")));
+        let mut j = json!({"enabled":true,"cadence":"4h","slot":"2026-03-06 20:00:00"});
+        let l = Look::from(&j, None);
+        assert!(!due(&j, &l, at("2026-03-09 07:59")));
+        assert!(due(&j, &l, at("2026-03-09 08:00")));
         let wake = at("2026-03-09 17:20");
-        assert_eq!(slot(&j, wake).0, "2026-03-09 16:00:00");
-        j["slot"] = json!(slot(&j, wake).0);
-        assert!(!due(&j, wake));
-        assert!(!due(&j, at("2026-03-09 15:00")));
-        assert!(due(&j, at("2026-03-09 20:00")));
-        j["enabled"] = json!(false);
-        assert!(!due(&j, at("2026-03-09 20:00")));
-        assert_eq!(times("2h", wake).0, "2026-03-09 16:00:00");
-        assert_eq!(times("morning", wake).0, "2026-03-09 08:00:00");
-        assert_eq!(times("weekly", wake).0, "2026-03-09 03:00:00");
-        assert_eq!(
-            times("daily", at("2026-03-08 04:00")).0,
-            "2026-03-08 03:00:00"
-        );
+        assert_eq!(slot(&l, wake).0, "2026-03-09 16:00:00");
+        j["slot"] = json!(slot(&l, wake).0);
+        assert!(!due(&j, &l, wake));
+        assert!(!due(&j, &l, at("2026-03-09 15:00")));
+        assert!(due(&j, &l, at("2026-03-09 20:00")));
+        assert!(!due(&j, &Look { on: false, ..l }, at("2026-03-09 20:00")));
+    }
+    #[test]
+    fn a_new_teammate_is_off_and_the_permission_counts_from_switching_on() {
+        let mut j = initial(None).unwrap()["look"].take();
+        assert_eq!((&j["enabled"], &j["mode"]), (&json!(false), &json!("suggest")));
+        configure(&mut j, &json!({"enabled":true})).unwrap();
+        assert!(j["since"].is_null(), "only suggesting needs no permission");
+        configure(&mut j, &json!({"mode":"act"})).unwrap();
+        let since = j["since"].clone();
+        assert!(since.is_string());
+        j["since"] = json!("2026-01-01T00:00:00.000Z");
+        configure(&mut j, &json!({"instructions":"Answer new reviews","cadence":"30m"})).unwrap();
+        assert_eq!(j["since"], "2026-01-01T00:00:00.000Z", "an edit keeps it");
+        configure(&mut j, &json!({"enabled":false})).unwrap();
+        configure(&mut j, &json!({"enabled":true})).unwrap();
+        assert_ne!(j["since"], "2026-01-01T00:00:00.000Z", "off and on again starts a new one");
+        for wrong in [json!({"since":"x"}), json!({"mode":"all"}), json!({"cadence":"5m"}), json!({"instructions":"x".repeat(look::INSTRUCTIONS_MAX + 1)})] {
+            assert!(configure(&mut j, &wrong).is_err());
+        }
     }
     /// A stop in the middle of a look is in the history once; a run of the old memory upkeep leaves nothing.
     #[test]
@@ -785,6 +890,8 @@ mod tests {
         state.recover()?;
         state.recover()?;
         assert_eq!(state.v["boards"]["red"]["look"]["history"].as_array().unwrap().len(), 1);
+        let (rows, _) = look::activity(tmp.path(), id, None, look::PAGE)?;
+        assert_eq!(rows.iter().map(|r| r["kind"].as_str().unwrap()).collect::<Vec<_>>(), ["error"], "in the activity once too");
         assert!(state.v["boards"]["blue"].is_null() && state.v["running"].is_null());
         state.v["running"] = json!({"job":"memory","board":"red","applying":3,"before":0});
         state.recover()?;

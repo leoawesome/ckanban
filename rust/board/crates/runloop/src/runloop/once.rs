@@ -784,6 +784,13 @@ impl RunLoop {
                 }
             }
         }
+        if let Some(block) = self.look_note(slug, &t, chat.is_none()) {
+            if prompt.trim_start().starts_with('/') {
+                add(&mut system_prompt, block);
+            } else {
+                prompt.push_str(&format!("\n\n{block}"));
+            }
+        }
         // This run asked for the restart it comes back from: told once that it is done. One whose follow-up waited for that
         // restart hears it here too, so it isn't woken for the same restart again.
         let asked = super::restart_asked::told(&self.root, &format!("{slug}/{id}"), "run");
@@ -1521,6 +1528,11 @@ impl RunLoop {
         }
         let body = js::trim(&super::text::result_body(&final_text)).to_string();
         let Some(current) = self.get(slug, id) else { return Next::Done };
+        if self.tickets.look_mark(slug, &current).is_some() {
+            let said = result.as_ref().map(|r| r.summary.clone()).filter(|s| !s.is_empty()).unwrap_or_else(|| body.clone());
+            let acted = result.as_ref().map(|r| r.acted.clone()).unwrap_or_default();
+            run.st.lock().end = Some(super::board::RunEnd { summary: said, acted, cost: spent_with(&spend) });
+        }
         // A working main ticket's reply that only answered or reported progress isn't waiting on the user.
         if let Some(r) = &result {
             let asked = !self.open_form(&current).is_empty() || body.contains('?') || self.keys_open(&current);
@@ -1703,6 +1715,10 @@ impl RunLoop {
         if only_waits && target.is_none() && base.get("status").and_then(Value::as_str) == Some("done") {
             base.insert("status".into(), "review".into());
         }
+        let users = chat.as_ref().is_some_and(|c| c.user && !c.from.as_ref().is_some_and(|(_, o)| matches!(o.as_str(), Some("needs_input" | "blocked"))));
+        if !only_waits && !users && target.is_none() && self.look_closes(slug, &current, result.as_ref()) && !self.huddle_open(slug, id) {
+            base.insert("status".into(), "done".into());
+        }
         self.end_tail(slug, id, base, result, questions, blocked, chat, target, urls, &summary)
     }
 
@@ -1755,7 +1771,7 @@ impl RunLoop {
             return Next::Done;
         }
         if to_done {
-            self.note(slug, id, if tool_done { "Moved it to done: its run finished the task." } else { "Back to Done: its run has ended and it was there before." });
+            self.note(slug, id, if tool_done { "Moved it to done: its run finished the task." } else if current.is(crate::team::look::ROUND) || current.get("startedBy").is_some_and(|b| b.get(crate::team::look::MARK).is_some()) { "Moved it to done: Look around finished this by itself." } else { "Back to Done: its run has ended and it was there before." });
         }
         if back && questions {
             self.note(slug, id, crate::families::board::UNPARKED_ASKING);
@@ -1776,7 +1792,7 @@ impl RunLoop {
         if !js::truthy(s.get("quiet")) || !r.quiet {
             return false;
         }
-        if s.get("id").and_then(Value::as_str) != Some(sid) {
+        if s.get("id").and_then(Value::as_str) != Some(sid) || self.look_busy(t) || !r.acted.is_empty() {
             return false;
         }
         if !r.pr_urls.is_empty() || t.is("prUrl") || t.is("autoHuddle") || !self.waiting(slug, &t.id).is_empty() {

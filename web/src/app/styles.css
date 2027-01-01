@@ -10101,6 +10101,52 @@ button.tp-ln:focus-visible { outline-offset: -2px; }
 .bot-stack label > input[type="checkbox"] { width: var(--sp-5); height: var(--sp-5); margin: 0; accent-color: var(--accent-strong); }
 .bot-stack label > input[type="checkbox"]:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
+/* Look around (LookWindow.tsx): the settings scroll between the title and Save; its activity covers it at the same size. */
+.modal.look-win { display: flex; flex-direction: column; max-width: 560px; height: min(760px, calc(var(--page-h) - 2 * var(--sp-6))); overflow: hidden; }
+.modal.look-win > * { flex: none; }
+.modal-overlay:has(> .look-acts) { background: none; }
+.look-acts > .modal-head { gap: var(--sp-2); padding-left: var(--sp-3); }
+.look-acts > .modal-head .icon-btn { width: var(--tap-desk); height: var(--tap-desk); flex: none; }
+.modal.look-win > .look-body { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; display: flex; flex-direction: column; gap: var(--sp-5); padding: var(--sp-3) var(--sp-5) var(--sp-5); }
+.look-body > * { flex: none; }
+.look-f { display: flex; flex-direction: column; gap: var(--sp-2h); min-width: 0; }
+.look-lab { margin: 0; font-size: var(--fs-sm); font-weight: 600; }
+.look-f .tp-field { min-height: 96px; resize: vertical; }
+.look-cards { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--sp-4); }
+.look-card { min-height: 72px; padding: var(--sp-4); border: 1px solid var(--border-strong); border-radius: var(--r-md); background: var(--surface); color: inherit; font: inherit; text-align: left; cursor: pointer; touch-action: manipulation; }
+.look-card b { display: block; font-weight: 600; }
+.look-card small { color: var(--muted); font-size: var(--fs-sm); }
+.look-card:hover, .look-card:active { background: var(--surface-2); }
+.look-card[aria-checked="true"] { border-color: var(--accent); background: var(--accent-soft); box-shadow: inset 0 0 0 1px var(--accent); }
+.look-note { margin: 0; padding: var(--sp-3h) var(--sp-4); border-radius: var(--r-md); background: var(--surface-2); }
+.look-chips { display: flex; flex-wrap: wrap; gap: var(--sp-3); }
+.look-chips .chip { min-height: var(--tap-desk); padding-inline: var(--sp-4); max-width: 100%; white-space: normal; overflow-wrap: anywhere; font-size: var(--fs-md); }
+.look-chips .chip.on { box-shadow: inset 0 0 0 1px var(--accent); font-weight: 600; }
+.look-h { margin: 0 0 var(--sp-2); font-size: var(--fs-md); font-weight: 600; }
+.look-day { margin: 0 0 var(--sp-2); color: var(--muted); font-size: var(--fs-sm); font-weight: 600; }
+.look-row { display: flex; align-items: flex-start; gap: var(--sp-4); width: 100%; min-height: var(--tap); padding: var(--sp-3h) 0; border: 0; border-top: 1px solid var(--border); background: none; color: inherit; font: inherit; text-align: left; }
+button.look-row { cursor: pointer; touch-action: manipulation; }
+button.look-row:hover, button.look-row:active { background: var(--surface-2); }
+.look-row time { flex: none; width: 52px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.look-row .icon { flex: none; align-self: center; color: var(--muted); }
+.look-row-n { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.look-row-n .warn { color: var(--warn); font-weight: 500; }
+.look-row-n small { display: block; color: var(--muted); font-size: var(--fs-sm); }
+.look-all { width: 100%; min-height: var(--tap); margin-top: var(--sp-3); }
+.look-reads summary { min-height: var(--tap); align-content: center; cursor: pointer; font-weight: 600; }
+.look-reads p { margin: 0 0 var(--sp-3); overflow-wrap: anywhere; }
+.look-err { padding: 0 var(--sp-5) var(--sp-3); color: var(--err); }
+.look-err p { margin: 0; }
+.look-foot { display: flex; align-items: center; gap: var(--sp-3); padding: var(--sp-4) var(--sp-5); padding-bottom: max(var(--sp-4), env(safe-area-inset-bottom)); border-top: 1px solid var(--border); }
+.look-foot span { flex: 1; min-width: 0; color: var(--muted); font-size: var(--fs-sm); }
+.look-foot .btn { min-height: var(--tap-desk); }
+.look-win :is(.look-card, .look-row, .chip):focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+@media (max-width: 720px) {
+  .modal.look-win { max-width: none; height: auto; }
+  .modal.look-acts { height: 100%; }
+  .look-chips .chip, .look-foot .btn { min-height: var(--tap); }
+}
+
 /* A fold in Board settings: one row in a box, its groups under it. */
 .bset-fold > .bset-grp-box > h4 { margin: 0; font: inherit; }
 .bset-fold-head { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-4); width: 100%; min-height: var(--tap); padding: var(--sp-4) var(--sp-5); border: 0; border-radius: var(--r-md); background: none; color: var(--text); font: inherit; text-align: left; cursor: pointer; }

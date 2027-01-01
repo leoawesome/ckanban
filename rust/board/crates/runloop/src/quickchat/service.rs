@@ -40,7 +40,7 @@ mod title;
 mod home;
 pub mod fresh;
 pub mod page;
-mod routines;
+pub mod routines;
 pub(crate) mod side;
 pub mod trip;
 pub mod talk;
@@ -203,6 +203,7 @@ pub struct QuickChats {
     run_ended: Mutex<Vec<RunEnded>>,
     /// Say it simpler and the Context panel (R7b), for the routes.
     routine_context: std::sync::OnceLock<routines::Context>,
+    look_rounds: std::sync::OnceLock<Arc<dyn routines::LookRounds>>,
     pub extras: std::sync::OnceLock<Weak<crate::chat::extras::ChatExtras>>,
     /// The board's saved keys as a run's environment (board mode sets it; none by default).
     key_env: std::sync::OnceLock<crate::runloop::board::KeyEnv>,
@@ -334,6 +335,7 @@ impl QuickChats {
                 draft_seq: AtomicU64::new(0),
                 run_ended: Mutex::new(Vec::new()),
                 routine_context: Default::default(),
+                look_rounds: Default::default(),
                 extras: std::sync::OnceLock::new(),
                 key_env: std::sync::OnceLock::new(),
                 connections: std::sync::OnceLock::new(),

@@ -22,6 +22,9 @@ pub trait ChatPageHook: Send + Sync {
 
 impl Tickets {
     pub fn handed_out(&self, live: Option<&Live>, slug: &str, id: &str) {
+        if let Some(l) = live {
+            self.look_noted(l, slug, id, false);
+        }
         if let (Some(h), Some(l)) = (self.chat_page.get(), live) {
             h.handed_out(l, slug, id);
         }

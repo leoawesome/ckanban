@@ -1908,6 +1908,7 @@ export function App() {
         setRoutine(null); setBotDraft(d); void reloadMates(); setNewTicket(true);
       },
       connections: () => showPhoneTab("connections"),
+      ticket: (id, board) => openTicket(id, board, true, true),
       schedules: id => { if (framed) return frameGo({ page: "schedules", bot: id }); setRoutineBot(id); openSchedules(); },
       chat: chatPage.state?.on ? (bot) => void openMateChat(bot) : undefined,
     }}>

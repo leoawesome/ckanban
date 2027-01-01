@@ -12,14 +12,14 @@ const { ScheduleRoutines } = await import("./BotRoutines");
 const { BotNavigation } = await import("./botHome");
 const { Toaster } = await import("../../components/toast");
 
-test("a new teammate looks around unless that is switched off", async () => {
+test("a new teammate looks around only when that is switched on", async () => {
   const root = createRoot(document.body.appendChild(document.createElement("div")));
   try {
     flushSync(() => root.render(<BotEditor slug="red" ais={[]} saved={() => {}} onClose={() => {}} />));
     const checks = [...document.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')];
-    expect(checks.map((c) => c.checked)).toEqual([true]);
-    checks[0].click();
     expect(checks.map((c) => c.checked)).toEqual([false]);
+    checks[0].click();
+    expect(checks.map((c) => c.checked)).toEqual([true]);
   } finally {
     root.unmount();
   }
@@ -49,7 +49,7 @@ test("Team and Schedules share the routine revision and open only an editable dr
   };
   const view = {
     revision: 3,
-    look: { enabled: true, cadence: "4h" },
+    look: { enabled: true, cadence: "4h", mode: "suggest", when: "work", where: "all", instructions: "" },
     sources: { details: [] },
     suggestions: [suggestion, { ...suggestion, board: "blue", action: "Private" }],
   };

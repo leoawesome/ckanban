@@ -29,6 +29,8 @@ pub struct RunResult {
     /// The whole job is finished once the ticket's pull requests are merged (`git::pr::CLOSE_ON_MERGE`); None when the
     /// run didn't say.
     pub close_on_merge: Option<bool>,
+    /// What it sent, paid, deleted or published with the user's Look around permission, one plain line each.
+    pub acted: Vec<String>,
 }
 
 /// One change a run would like to make outside its ticket: the card offers it as a new Backlog ticket.
@@ -44,6 +46,7 @@ const TITLE_MAX: usize = 120;
 const WHY_MAX: usize = 1000;
 /// The longest `way` kept: it is one line in other tickets' prompts.
 pub const WAY_MAX: usize = 300;
+const MAX_ACTED: usize = 10;
 
 /// `s` trimmed, at most `max` characters (the last one `…` when cut).
 pub fn cut(s: &str, max: usize) -> String {
@@ -98,6 +101,9 @@ impl RunResult {
         if let Some(c) = self.close_on_merge {
             m.insert("closeOnMerge".into(), Value::Bool(c));
         }
+        if !self.acted.is_empty() {
+            m.insert("acted".into(), serde_json::json!(self.acted));
+        }
         Value::Object(m)
     }
 }
@@ -131,6 +137,7 @@ pub fn parse_result(text: &str) -> Option<RunResult> {
         ideas: parse_ideas(v.get("ideas")),
         way: v.get("way").and_then(Value::as_str).map(|w| cut(&w.split_whitespace().collect::<Vec<_>>().join(" "), WAY_MAX)).filter(|w| !w.is_empty()),
         close_on_merge: v.get("closeOnMerge").and_then(Value::as_bool),
+        acted: v.get("acted").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).map(|a| cut(a, WHY_MAX)).filter(|a| !a.is_empty()).take(MAX_ACTED).collect(),
         status,
     })
 }

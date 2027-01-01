@@ -3692,16 +3692,41 @@ These rules take precedence over the older teammate rules while the personal reg
 
 Use the same permanent id in Team and Schedules. POST JSON to
 `/api/profiles/:slug/bot-homes/:id/routines`. Owner browser, phone or standalone local owner process only.
-On POST `bot-homes/create`, optional `routines:{look:{enabled,cadence}}` beside
-profile sets it before publication. All fields optional. Look around is on, `4h` (weekdays 08,12,16,20).
-Other local choices are `2h` (08 through 20 on weekdays) and `morning` (08 weekdays). `memory` (Memory upkeep,
-until Dec 2026) is accepted from an older page and ignored: the board cleans its one shared memory. One local wall slot survives a repeated hour.
-Sleep coalesces missed checks into one. Changing settings skips catch-up.
+On POST `bot-homes/create`, optional `routines:{look:{...}}` (the settings of `set` below) beside profile sets it
+before publication. A new teammate starts Off. Settings saved before January 2027 read as Off once (`v` in
+`routines.json`); `morning` reads as `day`. `memory` (Memory upkeep, until Dec 2026) is accepted from an older page and ignored.
 
-* Send {} to view. Response `{revision,hasChat,access,sources,look,suggestions}`. Settings and running
-  state are shared. Chat eligibility, access (as in the profile), history and suggestions belong to this board.
-  Each job returns `{enabled,cadence,next,slot?,running,last,history}`. Next is ISO with offset or null when
-  paused or awaiting first completed chat. Slot is the last reserved local date and time. Last and history
+Look around is one setting per teammate for all boards:
+
+* `mode`: `suggest` (default; at most five ideas, changes nothing) or `act` (Decide and do: the user's standing yes to
+  act without asking first, also before it sends, pays, deletes or publishes).
+* `cadence`: `30m`, `1h` (default), `2h`, `4h` or `day` (8:00). `when`: `work` (default; weekdays 8:00 to 20:00, with
+  `day` weekdays) or `all` (day and night, every day). Sleep coalesces missed rounds into one; changing settings skips catch-up.
+* `where`: `home` (refused without a home board) or `all`. Never set: the home board when there is one.
+* `instructions`: at most 4,000 characters. When set, a round always runs. Empty: a round of `act` is skipped before any
+  AI starts while no ticket and no file of the project changed.
+
+`act` runs each round as a quiet schedule run of the teammate, on its home board or its own hidden one. That schedule
+isn't listed, and editing, deleting or running it as a schedule is 409. The round and the tickets it starts or
+continues (with their tasks) have the permission while `act` stays on and only on the chosen boards; switching it off
+ends it at once and tells work that runs. A round can't start work twice: one that is open, was put back to Backlog or
+was turned down is 409. The permission also ends for good when the round is over, when a
+ticket without it writes there, and for work outside a narrowed `where`; a task put under such a ticket later never has it.
+Only the board's page or the phone sets any of this; a program outside the board may view, run and pause. A board run may send {}, `check`, `activity` and exactly
+`{action:"set",job:"look",revision,settings:{enabled:false}}`; anything else is 403.
+
+* `{action:"activity",before?}` returns `{rows,before}`: every round ever, newest first, 20 a page; `before` is the cursor
+  of the next older page or null. A row is `{at,mode,kind,title,text?,acted?,costUsd?,board?,ticket?}` with `kind`
+  `did`, `finished`, `nothing`, `skipped`, `stuck`, `error` or `suggested`; `acted` lists what it sent, paid, deleted or
+  published; `board` and `ticket` name what it opens. Rows stay as long as the teammate.
+* `POST /api/profiles/:slug/tickets/:id/look-decide` with `{answer}`, from a round or its work only (`decide_ticket`): answers
+  the ticket's open question for the user, 202 `{ticketId,title}`. A key or a sign-in stays the user's.
+* Send {} to view. Response `{revision,access,sources,look,suggestions,recent,more,home,ideaBoards}`. Settings and running
+  state are shared. `recent` is the last three activity rows and `more` whether there are older ones; `home` is
+  `{slug,name}` or null; `ideaBoards` other boards with suggestions waiting (ask each for its own). Access (as in the profile), history and suggestions belong to this board.
+  Each job returns `{enabled,mode,cadence,when,where,instructions,problem,next,slot?,running,round?,last,history}`. `problem`
+  says why it can't run although it is on; `round` is `{board,ticket}` while one of `act` runs. Next is ISO with offset or null when
+  off or stuck. Slot is the last reserved local date and time. Last and history
   are null until recorded. History holds the latest 20 rows, newest first, with `at,finished?,manual?,slot?,
   agent?:{provider,model,effort},sources?:string[],usage?:{model,cost_usd,tokens},count?,target?,error?`.
   Times are ISO. Count is saved suggestions. A null cost or token count was unavailable.
@@ -3710,10 +3735,9 @@ Sleep coalesces missed checks into one. Changing settings skips catch-up.
   usage is absent. Interrupted slots do not automatically repeat.
 * Send `{action:"check"}` for the view plus `modes:{look,outside}`. Each value is null on
   success or a reason. This probes the selected program without sending content. Actual runs recheck isolation.
-* Send `{action:"set",revision,job:"look",settings:{enabled?,cadence?}}`. Use this endpoint's revision.
-  Send `{action:"run",job}` to queue the enabled job, current board first, then other boards with a home chat.
-  Poll view while running. Set, run and dismiss return the view. Errors use {error}, 400 invalid, paused, busy
-  or no chat, 403 access, 409 changed. Check last.error after execution. No automatic Agent substitution.
+* Send `{action:"set",revision,job:"look",settings:{enabled?,mode?,cadence?,when?,where?,instructions?}}`. Use this endpoint's revision.
+  Send `{action:"run",job}` to start a round now, also when nothing changed (of `suggest`: the current board first).
+  Poll view while running. Set, run and dismiss return the view. Errors use {error}, 400 invalid, paused or busy, 403 access, 409 changed. Check last.error after execution. No automatic Agent substitution.
 * `sources:{look:string[],connections:string[],details}`. Look lists usable local IDs
   (`board`, `project`). Connections lists usable connection IDs. Details and `look.history[].details`
   are arrays of `{kind:"local"|"connection",id,available:boolean,error:string|null}`. Match connection
@@ -3739,7 +3763,7 @@ Sleep coalesces missed checks into one. Changing settings skips catch-up.
   Neither action creates or starts work.
 
 Standalone `ckanban ticket routines ID '[JSON object]'` (omit the final argument to view) and MCP
-`bot_routines` (same body plus id and optional profile) use this endpoint. Board runs cannot operate it.
+`bot_routines` (same body plus id and optional profile) use this endpoint. A board run may only view and pause it.
 
 ### Team defaults
 

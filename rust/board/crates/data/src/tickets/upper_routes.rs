@@ -24,7 +24,7 @@ pub trait ExtrasRoutes: Send + Sync {
 pub fn runloop_wanted(method: &str, rest: &[&str]) -> bool {
     matches!(
         (method, rest),
-        ("POST", ["chat"])
+        ("POST", ["chat" | "look-decide"])
             | ("POST" | "PATCH" | "DELETE", ["queued", _])
             | ("POST", ["link-session" | "branch" | "check-pr" | "follow-up-work"])
             | ("POST", ["pr", "refresh" | "send-failures" | "resolve-conflicts" | "merge"])

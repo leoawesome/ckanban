@@ -1,24 +1,14 @@
-import { useState, useEffect, useContext, useRef } from "react";
-import { Modal } from "../../components/Modal";
+import { useState, useEffect, useContext, useRef, type ReactNode } from "react";
+import { afterBackSteps } from "../../app/backEntry";
 import { Select } from "../../components/Select";
+import { api } from "../../lib/api";
 import { useConnectionNames, BotNavigation, homePath, post, useAction, type Access, type Draft } from "./botHome";
 import { Line } from "./TeammatePage";
 import { TeammateAvatar } from "./Team";
+import { LookWindow } from "./LookWindow";
+import { lookLine, type Look, type LookRow, type LookSettings } from "./lookText";
 const TITLE = "Look around";
-const times: Record<string, string> = {
-  "2h": "Every 2 hours, weekdays 08:00 to 20:00",
-  "4h": "Every 4 hours, weekdays 08:00 to 20:00",
-  morning: "Weekdays at 08:00",
-};
 type Source = { kind: string; id: string; available: boolean; error?: string };
-type Run = {
-  at: string;
-  count?: number;
-  error?: string;
-  details?: Source[];
-  usage?: { model: string; cost_usd?: number; tokens?: number };
-};
-type Routine = { enabled: boolean; next?: string; cadence: string; running: boolean; last?: Run; history?: Run[] };
 type Suggestion = {
   key: string;
   action: string;
@@ -28,49 +18,23 @@ type Suggestion = {
   reference: { label: string; url?: string; ticket?: string; commit?: string; connection?: string };
 };
 type View = {
-  look: Routine;
+  look: Look;
   revision: number;
   access: Access;
-  hasChat: boolean;
+  /** Its last rounds, on every board. */
+  recent?: LookRow[];
+  more?: boolean;
+  home?: { slug: string; name: string } | null;
+  /** Other boards with suggestions waiting. */
+  ideaBoards?: string[];
   sources: { details: Source[] };
   modes?: Record<"look" | "outside", string | null>;
   suggestions: Suggestion[];
 };
-const date = (s: string) => new Date(s).toLocaleString();
-function sources(names: Map<string, string>, rows?: Source[]) {
-  return rows?.map((s) => (
-    <p key={s.kind + s.id}>
-      {s.kind === "connection" ? "Connection · " : ""}
-      {s.kind === "connection" ? names.get(s.id) ?? s.id : s.id} · {s.error || (s.available ? "Available" : "Unavailable")}
-    </p>
-  ));
-}
-function status(r: Routine, hasChat: boolean) {
-  return [
-    times[r.cadence],
-    r.running
-      ? "Running"
-      : !r.enabled
-      ? "Paused"
-      : !hasChat
-      ? "After your first home chat"
-      : r.next
-      ? "Next " + date(r.next)
-      : "Waiting",
-    r.last ? "Last " + date(r.last.at) : "No runs here yet",
-    r.last?.error,
-  ]
-    .filter(Boolean)
-    .join(" · ");
-}
-// Only mounted views of this board and bot share updates. Never cache another board’s history.
-export function BotRoutines({ slug, id, refresh, boardName }: { slug: string; id: string; refresh?: () => void;
-  /** Names the board the suggestions are from (the Schedules page, which can show others). */
-  boardName?: string }) {
-  const nav = useContext(BotNavigation);
-  const [open, setOpen] = useState(false);
+/** A teammate's routines as board `slug` shows them, read again each minute (sooner while a round runs). Mounted views of
+ *  one board and teammate share updates; another board's suggestions are never mixed in. */
+function useRoutines(slug: string, id: string, stamp?: string) {
   const [view, setView] = useState<View>();
-  const names = useConnectionNames(!!view?.sources.details.some((s) => s.kind === "connection"));
   const path = homePath(slug, id) + "/routines";
   const { busy, error, run } = useAction();
   const [readError, setReadError] = useState("");
@@ -109,31 +73,109 @@ export function BotRoutines({ slug, id, refresh, boardName }: { slug: string; id
       window.removeEventListener(path, receive);
       window.removeEventListener("focus", read);
     };
-  }, [path]);
-  function change(body: unknown) {
-    void run(async () => {
+  }, [path, stamp]);
+  async function change(body: unknown) {
+    let ok = false;
+    await run(async () => {
       const v = await post<View>(path, body);
       window.dispatchEvent(new CustomEvent(path, { detail: v }));
+      ok = true;
     });
+    return ok;
   }
-  const errors = (error || readError) && (
+  const errors: ReactNode = (error || readError) && (
     <p role="alert">
       {error || readError}{" "}
-      <button className="btn" onClick={() => change({})}>
+      <button className="btn" onClick={() => void change({})}>
         Refresh
       </button>
     </p>
   );
-  if (!view) return errors || <small>Loading routines…</small>;
-  const v = view;
+  return { view, path, busy, run, change, errors };
+}
+
+/** One board's waiting suggestions of a teammate, each with Open in New ticket and Dismiss. */
+function Ideas({ slug, id, rows, routines: { path, busy, run, change } }: {
+  slug: string; id: string; rows: Suggestion[]; routines: Omit<ReturnType<typeof useRoutines>, "view">;
+}) {
+  const nav = useContext(BotNavigation);
+  return rows.filter((s) => s.board === slug).map(({ key, action, reason, reference: r, source }) => (
+    <section className="bot-card bot-stack" key={key}>
+      <b>{action}</b>
+      <p>{reason}</p>
+      <small>
+        {slug} · {source.split("/")[0]} ·{" "}
+        {r.url?.startsWith("https://") ? (
+          <a href={r.url} target="_blank" rel="noreferrer">
+            {r.label}
+          </a>
+        ) : (
+          r.label
+        )}{" "}
+        {r.ticket || (!r.url && r.commit) || r.connection}
+      </small>
+      <div className="bot-actions">
+        <button
+          className="btn primary"
+          disabled={busy || !nav}
+          onClick={() =>
+            void run(async () => {
+              const d = await post<Draft>(path, { action: "draft", key });
+              if (d.profile !== slug || d.teammate !== id) throw Error("Suggestion changed");
+              nav?.draft(d);
+            })
+          }
+        >
+          Open in New ticket
+        </button>
+        <button className="btn" disabled={busy} onClick={() => void change({ action: "dismiss", key })}>
+          Dismiss
+        </button>
+      </div>
+    </section>
+  ));
+}
+
+/** The suggestions waiting on another board the teammate looks at. */
+function OtherBoard({ slug, id, name }: { slug: string; id: string; name: string }) {
+  const { view, ...routines } = useRoutines(slug, id);
+  if (!view) return routines.errors || null;
+  return view.suggestions.length > 0 && (
+    <>
+      <h3>Suggestions · {name}</h3>
+      {routines.errors}
+      <Ideas slug={slug} id={id} rows={view.suggestions} routines={routines} />
+    </>
+  );
+}
+
+export function BotRoutines({ slug, id, handle, own, stamp, boardName }: { slug: string; id: string; handle: string;
+  /** On the teammate's own page: a title with a way to the Schedules page. */
+  own?: boolean;
+  /** Changes when the page was read again: so is this. */
+  stamp?: string;
+  /** Names the board the suggestions are from (the Schedules page, which can show others). */
+  boardName?: string }) {
+  const nav = useContext(BotNavigation);
+  const [open, setOpen] = useState(false);
+  const { view: v, ...routines } = useRoutines(slug, id, stamp);
+  const { path, busy, change, errors } = routines;
+  const names = useConnectionNames(!!v?.sources.details.some((s) => s.kind === "connection"));
+  const others = v?.ideaBoards ?? [];
+  const [boards, setBoards] = useState(new Map<string, string>());
+  useEffect(() => {
+    if (!others.length) return;
+    let live = true;
+    api.profiles().then((all) => { if (live) setBoards(new Map(all.map((b) => [b.slug, b.name]))); }, () => {});
+    return () => { live = false; };
+  }, [others.join()]);
+  if (!v) return errors || <small>Loading routines…</small>;
   const look = v.look;
-  function set(settings: Partial<Routine>) {
-    change({ action: "set", revision: v.revision, job: "look", settings });
-  }
+  const set = (settings: Partial<LookSettings> & { enabled?: boolean }) => change({ action: "set", revision: v.revision, job: "look", settings });
   const ideas = v.suggestions.filter((s) => s.board === slug);
   return (
     <div className="bot-stack">
-      {refresh && (
+      {own && (
         <div className="bot-actions">
           <h3>Routines</h3>
           {nav && (
@@ -147,118 +189,57 @@ export function BotRoutines({ slug, id, refresh, boardName }: { slug: string; id
         <div className="tp-ln">
           <Line
             title={TITLE}
-            sub={status(look, v.hasChat)}
-            warn={!!look.last?.error}
+            sub={lookLine(look)}
+            warn={!!look.enabled && !!look.problem}
             onClick={() => {
               setOpen(true);
-              change({ action: "check" });
+              void change({ action: "check" });
             }}
           />
           <button
             className="btn"
             role="switch"
             aria-label={TITLE}
-            aria-checked={look.enabled}
+            aria-checked={!!look.enabled}
             disabled={busy}
-            onClick={() => set({ enabled: !look.enabled })}
+            onClick={() => void set({ enabled: !look.enabled })}
           >
             {look.enabled ? "On" : "Off"}
           </button>
         </div>
       </div>
-      <small className="muted">Uses your AI plan. Runs once per teammate across boards.</small>
+      <small className="muted">Uses your AI plan. One setting for all boards.</small>
       {!open && errors}
-      {ideas.length ? <h3>Suggestions{boardName && ` · ${boardName}`}</h3> : <small>No suggestions waiting{boardName && ` on ${boardName}`}.</small>}
-      {ideas.map(({ key, action, reason, reference: r, source }) => (
-        <section className="bot-card bot-stack" key={key}>
-          <b>{action}</b>
-          <p>{reason}</p>
-          <small>
-            {slug} · {source.split("/")[0]} ·{" "}
-            {r.url?.startsWith("https://") ? (
-              <a href={r.url} target="_blank" rel="noreferrer">
-                {r.label}
-              </a>
-            ) : (
-              r.label
-            )}{" "}
-            {r.ticket || (!r.url && r.commit) || r.connection}
-          </small>
-          <div className="bot-actions">
-            <button
-              className="btn primary"
-              disabled={busy || !nav}
-              onClick={() =>
-                void run(async () => {
-                  const d = await post<Draft>(path, { action: "draft", key });
-                  if (d.profile !== slug || d.teammate !== id) throw Error("Suggestion changed");
-                  nav?.draft(d);
-                })
-              }
-            >
-              Open in New ticket
-            </button>
-            <button className="btn" disabled={busy} onClick={() => change({ action: "dismiss", key })}>
-              Dismiss
-            </button>
-          </div>
-        </section>
-      ))}
+      {ideas.length ? <h3>Suggestions{boardName && ` · ${boardName}`}</h3>
+        : !others.length && look.enabled && look.mode !== "act" && <small>No suggestions waiting{boardName && ` on ${boardName}`}.</small>}
+      <Ideas slug={slug} id={id} rows={ideas} routines={routines} />
+      {others.map((b) => <OtherBoard key={b} slug={b} id={id} name={boards.get(b) ?? b} />)}
       {open && (
-        <Modal title={TITLE} onClose={() => setOpen(false)}>
-          <div className="bot-stack">
-            <p>Suggest work from this board and permitted connections. You decide whether to create a ticket.</p>
-            <b>Schedule · local time</b>
-            <Select
-              ariaLabel="Schedule"
-              value={look.cadence}
-              options={Object.entries(times).map(([value, label]) => ({ value, label }))}
-              onChange={(cadence) => set({ cadence })}
-            />
-            <p>{status(look, v.hasChat)}</p>
-            {errors}
-            <b>Sources · {slug}</b>
-            {sources(names, v.sources.details)}
+        <LookWindow path={path} handle={handle} look={look} home={v.home ?? null} recent={v.recent ?? []} more={!!v.more} busy={busy} error={errors}
+          save={set} runNow={() => void change({ action: "run", job: "look" })} onClose={() => setOpen(false)}
+          open={nav?.ticket && ((r) => { setOpen(false); afterBackSteps(() => nav.ticket!(r.ticket!, r.board!)); })}>
+          <details className="look-reads">
+            <summary>What it reads</summary>
+            {v.sources.details.map((s) => (
+              <p key={s.kind + s.id}>
+                {s.kind === "connection" ? `Connection · ${names.get(s.id) ?? s.id}` : s.id} · {s.error || (s.available ? "Available" : "Unavailable")}
+              </p>
+            ))}
+            {[v.access?.unavailable, v.modes?.look || v.access?.localRoutineReason, v.modes?.outside || v.access?.outsideRoutineReason].map((m, i) => m && <p key={i}>{m}</p>)}
             {nav && (
-              <button className="btn" onClick={() => { setOpen(false); nav.connections(); }}>
+              <button type="button" className="btn" onClick={() => { setOpen(false); afterBackSteps(nav.connections); }}>
                 Manage connections
               </button>
             )}
-            {[
-              v.access.unavailable,
-              v.modes?.look || v.access.localRoutineReason,
-              v.modes?.outside || v.access.outsideRoutineReason,
-            ].map((m, i) => m && <p key={i}>{m}</p>)}
-            <button
-              className="btn primary"
-              disabled={busy || !!look.running || !look.enabled || !v.hasChat}
-              onClick={() => change({ action: "run", job: "look" })}
-            >
-              Run now
-            </button>
-            <h3>Recent activity</h3>
-            {look.history?.map((r) => (
-              <div className="bot-card" key={r.at}>
-                <b>{date(r.at)}</b>
-                <p>{r.error ?? (r.count ?? 0) + " suggestions"}</p>
-                {sources(names, r.details)}
-                {r.usage && (
-                  <small>
-                    {r.usage.model}{" "}
-                    {r.usage.cost_usd != null && "$" + r.usage.cost_usd}
-                  </small>
-                )}
-              </div>
-            ))}
-          </div>
-        </Modal>
+          </details>
+        </LookWindow>
       )}
     </div>
   );
 }
 export interface RoutineMate { value: string; label: string; name: string; handle: string }
 
-/** The Schedules page's Routines: pick a teammate, then its routine and the board's suggestions. */
+/** The Schedules page's Routines: pick a teammate, then its Look around and its suggestions. */
 export function ScheduleRoutines({ slug, boardName, bots, initial }: {
   slug: string; boardName: string; bots: RoutineMate[]; initial?: string;
 }) {
@@ -280,7 +261,7 @@ export function ScheduleRoutines({ slug, boardName, bots, initial }: {
           }}
           renderValue={() => <span className="routine-board">{face(mate)}<span>{mate.label}</span></span>} />
       </div>
-      <BotRoutines key={slug + "/" + mate.value} slug={slug} id={mate.value} boardName={boardName} />
+      <BotRoutines key={slug + "/" + mate.value} slug={slug} id={mate.value} handle={mate.handle} boardName={boardName} />
     </section>
   );
 }

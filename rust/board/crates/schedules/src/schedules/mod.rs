@@ -4,6 +4,7 @@
 //!   fires due ones (a ticket that runs right away, or a task of a feature);
 //! - `jobs`: one-time jobs (`jobs.ts`): a ticket or a command at a set time, late rules, recovery after a restart;
 //!   `reminders`: the third kind, a line in a chat of the Chat page and a phone alert;
+//! - `look`: a teammate's Look around rounds, each teammate's by one hidden quiet schedule;
 //! - `loops`: automations (`loops.ts`): check scripts on a timer, new items into tickets, Ask Claude first, and
 //!   `ckanban call` through the check's token (`/api/automation-call`; the tool call itself goes to the satellite,
 //!   which holds the passes' sign-ins).
@@ -20,6 +21,7 @@ pub mod cron;
 pub mod files;
 pub mod history;
 pub mod jobs;
+pub mod look;
 pub mod loops;
 #[cfg(test)]
 mod loops_tests;
@@ -135,6 +137,7 @@ pub struct Schedules {
     ticking: AtomicBool,
     /// Jobs left running by the last board were looked at (`recover`, before the first job tick).
     jobs_recovered: AtomicBool,
+    look_fallback: std::sync::OnceLock<look::Fallback>,
     pub routines: std::sync::OnceLock<Arc<dyn Fn() + Send + Sync>>,
     shim: Mutex<Option<PathBuf>>,
 }
@@ -208,6 +211,7 @@ impl Schedules {
             grants: Mutex::new(HashMap::new()),
             ticking: AtomicBool::new(false),
             jobs_recovered: AtomicBool::new(false),
+            look_fallback: Default::default(),
             routines: Default::default(),
             shim: Mutex::new(None),
         });
@@ -414,7 +418,7 @@ impl Schedules {
         };
         // The jobs tick looks at what the last board left running first (`recover`).
         let tasks = vec![
-            every("scheduler", tick.unwrap_or(30_000), |s| { s.tick_schedules(); if let Some(f) = s.routines.get() { f(); } }),
+            every("scheduler", tick.unwrap_or(30_000), |s| { s.tick_schedules(); s.tick_look(); if let Some(f) = s.routines.get() { f(); } }),
             every("jobs", tick.unwrap_or(30_000), |s| s.tick_jobs()),
             every("automations", tick.unwrap_or(60_000), |s| s.tick_loops()),
         ];

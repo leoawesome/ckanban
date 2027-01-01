@@ -126,7 +126,7 @@ describe("the Chat page's chat", () => {
       for (const x of p.prompts()) expect(x.prompt).toContain(RULE);
       // Look around stays off: talking here isn't what switches it on.
       const look = await asUser(p.d.url, "POST", `/api/profiles/one/bot-homes/${defaultId}/routines`, {});
-      expect(look.data).toMatchObject({ hasChat: false, look: { next: null } });
+      expect(look.data).toMatchObject({ look: { enabled: false, next: null } });
     } finally {
       await p.stop();
     }
@@ -829,7 +829,7 @@ describe("the Chat page's chat", () => {
       expect(c).not.toHaveProperty("homeSize");
       expect(c.homeStamp).toHaveLength(3);
       const look = await asUser(p.d.url, "POST", `/api/profiles/one/bot-homes/${defaultId}/routines`, {});
-      expect(look.data.hasChat).toBe(true);
+      expect(look.data.look).toMatchObject({ enabled: false, next: null });
     } finally {
       await p.stop();
     }

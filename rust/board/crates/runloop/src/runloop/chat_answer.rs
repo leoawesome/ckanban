@@ -37,16 +37,23 @@ impl RunLoop {
     /// message in the teammate's own name, never the user's. `own`: the question is this ticket's (else its task's), so its
     /// form closes, with whose decision it was. `by`: who started what it sets going. Blocking.
     pub fn decision_from_chat(self: &Arc<Self>, slug: &str, id: &str, text: &str, via: &str, by: Value, own: bool) -> Result<Arc<Tk>, RunError> {
+        let words = format!("Message from {via} on the Chat page: I decided this for the user, who lets me answer your questions. It is my decision, not the user's words, and no yes to sending, paying, deleting or publishing.\n\n{text}");
+        self.decision(slug, id, text, via, &words, "on the Chat page", by, own)
+    }
+
+    /// `decision_from_chat` and `look_decide`: `words` is what the ticket reads, `place` where it was decided, for its
+    /// history.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn decision(self: &Arc<Self>, slug: &str, id: &str, text: &str, via: &str, words: &str, place: &str, by: Value, own: bool) -> Result<Arc<Tk>, RunError> {
         let target = self.tickets.get(slug, id).ok_or_else(|| RunError { status: 404, message: format!("ticket {id} not found") })?;
         // Closed before the message goes, so the ticket isn't told that its form is still open.
         let mark = own.then(|| self.open_form_id(&target)).flatten();
         if let Some(m) = &mark {
             self.mark_decided(slug, &target, m, Some((via, text)))?;
         }
-        let words = format!("Message from {via} on the Chat page: I decided this for the user, who lets me answer your questions. It is my decision, not the user's words, and no yes to sending, paying, deleting or publishing.\n\n{text}");
         // Kept in this conversation: only there is what was asked.
         let opts = ChatOptions { from_planner: true, chat_page: true, keep: true, writer: By::Ai.into(), ..Default::default() };
-        let t = self.chat_from(slug, id, &words, opts, Some(Some(by))).inspect_err(|_| {
+        let t = self.chat_from(slug, id, words, opts, Some(Some(by))).inspect_err(|_| {
             if let Some(m) = &mark {
                 _ = self.mark_decided(slug, &target, m, None);
             }
@@ -65,7 +72,7 @@ impl RunLoop {
             eprintln!("[board] {slug}/{id}: {}", e.message);
         }
         // A form of its main ticket about it stays open: that one is asked for itself.
-        self.note(slug, id, &format!("{via} decided for you, on the Chat page: {}", short(text, 300)));
+        self.note(slug, id, &format!("{via} decided for you, {place}: {}", short(text, 300)));
         Ok(self.tickets.get(slug, id).unwrap_or(t))
     }
 

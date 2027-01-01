@@ -146,8 +146,7 @@ test("timer coalesces missed slots, recovers interrupted progress and never repe
       return r.data;
     };
     const profile = { name: "pip", label: "Pip", does: "Help", agent: { provider: "claude", model: "sonnet", effort: null } };
-    const { id } = await post("/create", { revision: (await post("")).revision, profile });
-    // It looks only at boards the user talked to it on.
+    const { id } = await post("/create", { revision: (await post("")).revision, profile, routines: { look: { enabled: true, cadence: "4h" } } });
     await post("/" + id + "/message", { text: "Hello" });
     await until(async () => (await post("/" + id)).activity.cursor === 1);
     const path = "/" + id + "/routines";
@@ -264,6 +263,7 @@ test("Look reads only open GitHub reviews on the allowed board, rechecks and for
     const { id } = await post("/create", {
       revision: (await post("")).revision,
       profile: { name: "pip", label: "Pip", does: "Help", agent: { provider: "claude", model: "sonnet", effort: null } },
+      routines: { look: { enabled: true, cadence: "4h" } },
     });
     for (const b of ["red", "blue"]) {
       await post("/" + id + "/message", { text: "Test" }, b);
@@ -399,7 +399,7 @@ test("Look defers a full board and retries overflow across restart", async () =>
       return r.data;
     };
     const profile = { name: "pip", label: "Pip", does: "Help", agent: { provider: "claude", model: "sonnet", effort: null } };
-    const { id } = await post("red", "/create", { revision: (await post("red", "")).revision, profile });
+    const { id } = await post("red", "/create", { revision: (await post("red", "")).revision, profile, routines: { look: { enabled: true, cadence: "4h" } } });
     for (const board of ["red", "blue"]) {
       for (let i = 0; i < (board === "red" ? 5 : 2); i++)
         await d.api("POST", "/api/profiles/" + board + "/tickets", { title: board + i, status: "backlog" });

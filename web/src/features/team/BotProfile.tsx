@@ -61,7 +61,7 @@ export function BotEditor({
   const [agent, setAgent] = useState<RunsOn>(
     old?.agent ?? { provider: ais?.find((a) => a.ready)?.id ?? "claude", model: null, effort: null },
   );
-  const [look, setLook] = useState(true),
+  const [look, setLook] = useState(false),
     [soul, setSoul] = useState("");
   const [preview, setPreview] = useState<Preview>();
   const [created, setCreated] = useState("");
@@ -189,7 +189,7 @@ export function BotEditor({
                 <label>
                   <input type="checkbox" checked={look} onChange={(e) => setLook(e.target.checked)} /> Look around
                 </label>
-                <small>It uses your AI plan after your first chat. The setting applies across boards.</small>
+                <small>It looks at open tickets and the latest changes every hour on weekdays and suggests work. It uses your AI plan.</small>
               </>
             )}
           </>
@@ -488,7 +488,7 @@ export function BotProfile({ slug, id, ais, refreshTeam, onMemory, onAccounts, h
             <MemoryLine onClick={onMemory} />
           </Section>
           <div className="tp-sec">
-            <BotRoutines key={tick + "/" + home.activity.cursor} slug={slug} id={id} refresh={reload} />
+            <BotRoutines slug={slug} id={id} handle={home.profile.name} own stamp={tick + "/" + home.activity.cursor} />
           </div>
         </>
       ) : !error && <p className="tp-quiet" role="status">Opening profile…</p>}

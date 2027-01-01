@@ -19,7 +19,7 @@ use super::{Fail, Schedules, fail, js_str, now_iso, obj, st};
 use crate::runs::js;
 
 /// A due time older than this when the scheduler sees it was missed.
-const MISSED_AFTER_MS: f64 = 90_000.0;
+pub(super) const MISSED_AFTER_MS: f64 = 90_000.0;
 const HISTORY_LIMIT: usize = 100;
 /// Old prompt, title or cron kept in an "updated" history entry, cut to this many characters.
 const PREVIOUS_MAX: usize = 2000;
@@ -27,6 +27,14 @@ const EDITABLE: [&str; 15] = ["name", "title", "body", "mode", "cron", "enabled"
 
 static MODEL_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[A-Za-z0-9][A-Za-z0-9._\-\[\]]{0,79}$").unwrap());
 pub(crate) static ID_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[A-Za-z0-9_-]{1,80}$").unwrap());
+
+/// Look around's schedule follows its window: a change here would be lost, and a run must not widen what it may do.
+fn not_look(s: &Obj) -> Result<(), Fail> {
+    if super::look::is_look(s) {
+        return Err(fail(409, "This is Look around of a teammate. The user changes it in the teammate's Look around window; to pause it, use bot_routines with settings {\"enabled\": false}"));
+    }
+    Ok(())
+}
 
 /// Who made an edit: "user" or `{ticketId}`.
 /// Who changed a schedule: the user, or a ticket's run; `board` when that ticket is on another board.
@@ -64,7 +72,7 @@ impl Schedules {
         self.emit(json!({ "type": "schedule.updated", "profile": slug, "id": id, "schedule": s.cloned().map(Value::Object).unwrap_or(Value::Null) }));
     }
 
-    fn next_run_at(&self, expr: &str) -> Option<String> {
+    pub(super) fn next_run_at(&self, expr: &str) -> Option<String> {
         let c = cron::parse(expr).ok()?;
         cron::next_fire(&c, self.now()).map(ckanban_core::time::iso)
     }
@@ -76,7 +84,7 @@ impl Schedules {
 
     /// The schedule's ticket that isn't finished: `active_ticket`, or one that rests at a usage limit and goes on by
     /// itself after it.
-    fn unfinished_ticket(&self, slug: &str, id: &str) -> Option<String> {
+    pub(super) fn unfinished_ticket(&self, slug: &str, id: &str) -> Option<String> {
         self.ticket_where(slug, id, |t| desk::rest(t).is_some_and(|(_, by_itself)| by_itself))
     }
 
@@ -341,6 +349,7 @@ impl Schedules {
         let _n = team.as_ref().map(|t| t.naming());
         let _g = self.fire_lock.lock();
         let current = self.get_schedule(slug, id)?;
+        not_look(&current)?;
         let fields = self.validate_schedule(slug, input, Some(&current))?;
         self.check_part_of(slug, input, &fields)?;
         let mut next = current.clone();
@@ -464,6 +473,7 @@ impl Schedules {
     pub fn remove_schedule(&self, slug: &str, id: &str, by: &Value) -> Result<String, Fail> {
         let _g = self.fire_lock.lock();
         let s = self.get_schedule(slug, id)?;
+        not_look(&s)?;
         eprintln!("schedule {slug}/{id} ({}) deleted by {}", st(&s, "name"), editor_text(by));
         self.files.delete_schedule(slug, id);
         self.emit_schedule(slug, id, None);
@@ -523,10 +533,11 @@ impl Schedules {
         let _naming = self.d.tickets.team().map(|t| t.naming());
         let _g = self.fire_lock.lock();
         let s = self.get_schedule(slug, id)?;
+        not_look(&s)?;
         Ok(self.fire(slug, &s, "manual", self.now(), by))
     }
 
-    fn fire(&self, slug: &str, s: &Obj, trigger: &str, due: f64, by: Option<&str>) -> Value {
+    pub(super) fn fire(&self, slug: &str, s: &Obj, trigger: &str, due: f64, by: Option<&str>) -> Value {
         let now = self.now();
         let at = ckanban_core::time::iso(now);
         let sid = st(s, "id").to_string();
@@ -611,6 +622,9 @@ impl Schedules {
                 (provider, text("model"), text("effort"))
             }
         };
+        if let Some(mark) = self.look_mark(s)? {
+            extra.insert(crate::team::look::ROUND.into(), mark);
+        }
         extra.insert(desk::SCHEDULE_DUE.into(), ckanban_core::time::iso(due).into());
         let wait = provider.as_deref().and_then(|p| self.d.runs.wait_for_ai(p));
         if let Some((w, why)) = &wait {
@@ -689,6 +703,10 @@ impl Schedules {
         use crate::prompts::types::{QuietContext, QuietOpen, ScheduleRef};
         let sid = t.s("scheduleId")?.to_string();
         let Some(s) = self.files.get_schedule(slug, &sid) else { return Some(ScheduleRef { id: sid, name: None, board: slug.into(), quiet: None }) };
+        // A round reads its own rules instead (`prompts::look`).
+        if super::look::is_look(&s) {
+            return None;
+        }
         let quiet = js::truthy(s.get("quiet")).then(|| {
             let h = self.files.history_digest(slug, &sid);
             let last = h

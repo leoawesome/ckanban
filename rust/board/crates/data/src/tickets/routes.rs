@@ -839,6 +839,7 @@ impl Writes {
         let raised_by = run_ticket.as_ref().and_then(|r| {
             r.get("scheduleId").and_then(Value::as_str).filter(|s| !s.is_empty()).map(|s| json!({ "scheduleId": s, "ticketId": r.id }))
         });
+        self.tickets.look_create(req.live.as_ref(), slug, &title)?;
         let starts = starts_run(Some(&status));
         let started_by = if starts { who.start_by(req.caller(), slug, None, req.agent_id.as_deref())? } else { None };
         let session = b.get("sessionId").filter(|v| truthy(Some(v))).cloned();
@@ -883,6 +884,11 @@ impl Writes {
         let mut seated: Map<String, Value> = super::task_who::EXTRA.iter().filter_map(|k| seat.as_ref()?.get(*k).filter(|v| !v.is_null()).map(|v| (k.to_string(), v.clone()))).collect();
         if let Some(by) = started_by {
             seated.insert("startedBy".into(), by);
+        }
+        if let Some(p) = parent_id.as_deref().or(part_of.as_deref())
+            && !self.tickets.look_makes(req.live.as_ref(), slug, p)
+        {
+            seated.insert(crate::team::look::OUT.into(), true.into());
         }
         if let Some(l) = &link {
             seated.insert(super::from_link::FIELD.into(), l.clone());

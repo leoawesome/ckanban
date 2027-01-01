@@ -73,6 +73,14 @@ pub struct RunSpend {
     pub files: HashMap<PathBuf, (String, f64)>,
 }
 
+/// What a run said at its end, for Look around's activity (`look.rs`).
+#[derive(Clone, Debug, Default)]
+pub struct RunEnd {
+    pub summary: String,
+    pub acted: Vec<String>,
+    pub cost: f64,
+}
+
 /// A run's state that changes while it runs (`ActiveRun` fields other than the board and ticket).
 #[derive(Default)]
 pub struct RunSt {
@@ -90,6 +98,8 @@ pub struct RunSt {
     pub latest_user_turn: Option<String>,
     /// A quiet schedule's run found nothing: (summary, cost) once it is over.
     pub quiet_end: Option<(String, f64)>,
+    /// Kept only for a ticket of Look around.
+    pub end: Option<RunEnd>,
     /// Its last turn with a result ended asking the user something.
     pub asked: bool,
     /// Its card was in Done when the run ended (`after_run`), before the user could move it there after the run, or the
@@ -696,6 +706,26 @@ impl RunLoop {
         }
         let _g = self.decide.lock();
         let steering = self.is_running(slug, id);
+        // Look around's permission is written before the run starts: its first prompt reads it.
+        if !steering && let Some(Some(by)) = &owner && by.get(crate::team::look::MARK).is_some() {
+            let before = self.get(slug, id).and_then(|t| t.get("startedBy").cloned());
+            self.tickets.mark_started_by(slug, id, Some(by.clone()));
+            return self.chat_now(slug, id, text, opts).inspect_err(|_| {
+                let back = obj(json!({ "startedBy": before }));
+                if let Err((_, e)) = self.tickets.patch(slug, id, back) {
+                    eprintln!("[board] startedBy on {slug}/{id}: {e}");
+                }
+            });
+        }
+        // Somebody without that permission writes into work that has it, while it runs: it ends before they are heard.
+        if steering
+            && let Some(Some(by)) = &owner
+            && by.get(crate::team::look::MARK).is_none_or(|m| m[crate::team::look::OVER] == true)
+            && self.get(slug, id).is_some_and(|t| crate::tickets::look::own_mark(&t).is_some_and(|(m, _)| m[crate::team::look::OVER] != true))
+        {
+            self.tickets.look_end(slug, id);
+            self.chat_now(slug, id, crate::prompts::look::WRITTEN_MESSAGE, super::look::ended_opts())?;
+        }
         let result = self.chat_now(slug, id, text, opts)?;
         if let Some(by) = owner && !steering {
             self.tickets.mark_started_by(slug, id, by);
@@ -1217,6 +1247,7 @@ impl RunLoop {
                     me.families.unpark_failed(&r.slug, &r.id);
                 }
             }
+            me.look_ended(&r);
             let hooks: Vec<RunEnded> = me.run_ended.lock().clone();
             for f in hooks {
                 let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| f(&r.slug, &r.id)));
@@ -1608,6 +1639,7 @@ impl RunLoop {
             let mut st = run.st.lock();
             st.chat = Some(chat);
             st.quiet_end = None;
+            st.end = None;
             st.retried = false;
             st.restart_requested = false;
             st.user_steered = false;

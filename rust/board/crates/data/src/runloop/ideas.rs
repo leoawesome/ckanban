@@ -76,6 +76,7 @@ mod tests {
             pr_urls: vec![],
             summary: "s".into(),
             quiet: false,
+            acted: vec![],
             verdict: None,
             try_it: None,
             ideas: ideas.iter().map(|(t, w)| Idea { title: (*t).into(), why: (*w).into() }).collect(),

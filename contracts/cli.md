@@ -267,7 +267,7 @@ stdout: `VERSION` alone, e.g. `0.18.1`. From source it prints `dev` (the build d
                        Open work (not Done) newest first, 100 at a time; --status done pages
                        through Done, --query finds tickets by words in any column (at most 100)
   ckanban ticket show <id> [--comments-before <n>]
-  ckanban ticket routines ID [JSON]   View or change teammate routines
+  ckanban ticket routines ID [JSON]   View, run or pause teammate routines
   ckanban ticket bots   List saved teammate IDs and availability
   ckanban ticket create --title <t> [--kind <kind>] [--body <md> | --body-file <f>] [--status <s>] [--mode interview|auto] [--needs <r1,r2>] [--tags <t1,t2>] [--teammate <teammate-id>] [--provider claude|codex|gemini|grok]
   ckanban ticket update <id> [--title <t>] [--body <md> | --body-file <f>] [--status <s>] [--mode <m>] [--needs <r1,r2>] [--tags <t1,t2>] [--show-on-board true|false] [--tracking true|false] [--provider claude|codex|gemini|grok|default]
@@ -786,7 +786,7 @@ Automation check scripts get a clean env: only `HOME, USER, LOGNAME, LANG, LC_AL
 | `answer_review` | PATCH `{t}/{id}` body `{reviewAnswers}` | mark the user's sent line comments fixed or open |
 | `chat_ticket` | POST `{t}/{id}/chat` | send a chat message to a ticket (may start a run) |
 | `answer_ticket` | POST `/api/chat-page/chats/:bot/answer` body `{board, ticketId}` | give the user's own message of this turn to a ticket as their answer; refused anywhere but in a teammate's own chat (`CKANBAN_QUICK_CHAT` = `<board>/home<bot>`) |
-| `decide_ticket` | POST `/api/chat-page/chats/:bot/decide` body `{board, ticketId, answer}` | answer a ticket's question with the teammate's own decision, when the user allowed that; only in a teammate's own chat on the Chat page |
+| `decide_ticket` | POST `/api/chat-page/chats/:bot/decide` body `{board, ticketId, answer}` | answer a ticket's question with the teammate's own decision, when the user allowed that; only in a teammate's own chat on the Chat page. In a Look around round that may decide and do: POST `{p}/tickets/{id}/look-decide` body `{answer}` |
 | `go_to_board` | POST `/api/chat-page/chats/:bot/trips` body `{board, ask, visit}` or `{board, visit, stop}` | go to a board from a teammate's own chat, without a ticket; refused anywhere else, also on a visit |
 | `ask_teammate` | POST `/api/chat-page/ask` body `{teammate, message, board, exchange}` or `{exchange, stop}` | write to another teammate from a chat on the Chat page, or from a visit or exchange that began there; refused anywhere else |
 | `comment_ticket` | POST `{t}/{id}/comments` | add a comment |
@@ -850,7 +850,7 @@ Automation check scripts get a clean env: only `HOME, USER, LOGNAME, LANG, LC_AL
 | `huddle_hand_in` | POST `{h}/hand-ins` | hand in changes made in your own copy |
 | `huddle_review_changes` | POST `{h}/hand-ins/{id}/accept` or `/reject` | accept or reject a hand-in |
 | `huddle_allow_changes` | POST `{h}/participants/{handle}/allow-changes` | let a teammate change files in its own copy; a teammate may name itself, also in Planning |
-| `bot_routines` | POST `{p}/bot-homes/{id}/routines` | Owner views or manages background routines |
+| `bot_routines` | POST `{p}/bot-homes/{id}/routines` | View or pause Look around; the user's session outside the board also runs it |
 | `list_bots` | GET `{p}/teammates` | Saved bot IDs for tickets, tasks and schedules, with current Agent and availability |
 | `list_huddle_presets` | GET `{p}/huddle-presets`, GET `{p}/huddle-templates`, GET `{p}/teammate-gallery` | list the teammates (with AI, model, effort and gallery link), the gallery (the AI new ones get and why, who fills each entry), every AI with its models and efforts, and the squads |
 | `create_teammate` | POST `{p}/teammates/create` | create a shared teammate, with its instructions if given |
@@ -951,7 +951,7 @@ Each tool's `inputSchema` is `{"type": "object", "properties": {...}, "required"
 | `huddle_allow_changes` | `handle`* string, `huddle` string, `profile` string |  |
 | `propose_huddle` | `roster` object[], `squad` string, `template` string, `topic` string, `reason` string, `maxCostUsd` number | yes |
 | `start_huddle` | `trigger` string (user), `reason`* string, `squad` string, `template` string, `topic` string, `roster` object[], `maxCostUsd` number, `profile` string, `ticket` string |  |
-| `bot_routines` | `profile` string, `id`* string, `action` string (view\|check\|set\|run\|dismiss\|draft), `job` string (look), `key` string, `revision` integer, `settings` object |  |
+| `bot_routines` | `profile` string, `id`* string, `action` string (view\|check\|activity\|set\|run\|dismiss\|draft), `job` string (look), `before` integer, `key` string, `revision` integer, `settings` object |  |
 | `list_bots` | `profile` string |  |
 | `list_huddle_presets` | `profile` string | yes |
 | `create_teammate` | `name`* string, `provider`* string (claude\|codex\|gemini\|grok), `model` string, `effort` string, `profile` string, `does` string, `instructions` string, `label` string, `scope`* string (global), `homeBoard` string |  |

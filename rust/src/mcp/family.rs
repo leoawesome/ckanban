@@ -48,8 +48,13 @@ async fn answer_ticket(a: &Value, cx: &Ctx) -> R<String> {
 /// The teammate's own answer to a ticket's question, when the user told it to decide (`chatpage/decide.rs`).
 async fn decide_ticket(a: &Value, cx: &Ctx) -> R<String> {
     let (id, answer) = (req_str(a, "id")?, req_str(a, "answer")?);
-    let Some(bot) = cx.home_chat() else { return err("decide_ticket works in a teammate's chat on the Chat page") };
     let slug = cx.slug(a).await?;
+    // A Look around round of a teammate the user lets decide and do (`runloop/look.rs`); the board refuses any other run.
+    if cx.run_ticket().is_some() {
+        let r = cx.client.look_decide(&slug, id, answer).await?;
+        return Ok(format!("Answered {} (\"{}\") for the user; its question is closed and it works on.", sh(&r, "ticketId"), sh(&r, "title")));
+    }
+    let Some(bot) = cx.home_chat() else { return err("decide_ticket works in a teammate's chat on the Chat page, or in a Look around round") };
     let r = cx.client.decide_ticket(bot, &slug, id, answer).await?;
     Ok(format!("Told {} (\"{}\") your decision; its question is closed. The ticket's history says that you decided, not the user.", sh(&r, "ticketId"), sh(&r, "title")))
 }
