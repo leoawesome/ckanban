@@ -30,7 +30,7 @@ pub fn attachments_dir(root: &Path) -> PathBuf {
     root.join("attachments")
 }
 
-/// `opensInline`: images, PDF, audio and text open in the browser; Office files download.
+/// `opensInline`: images, PDF, audio, videos and text open in the browser; Office files download.
 pub fn opens_inline(name: &str) -> bool {
     !["docx", "xlsx", "pptx"].contains(&ext_of(name).as_str())
 }
@@ -39,7 +39,7 @@ pub fn opens_inline(name: &str) -> bool {
 pub fn upload_ext(content_type: &str, file_name: Option<&str>) -> Option<String> {
     let ext = file_name.filter(|n| n.contains('.')).map(ext_of).unwrap_or_default();
     if !ext.is_empty() {
-        if DOC_EXTS.contains(&ext.as_str()) || is_audio(&ext) || TEXT_EXTS.contains(&ext.as_str()) {
+        if DOC_EXTS.contains(&ext.as_str()) || is_audio(&ext) || is_video(&ext) || TEXT_EXTS.contains(&ext.as_str()) {
             return Some(ext);
         }
         if ext == "jpeg" {
@@ -65,11 +65,100 @@ pub fn save_attachment(dir: &Path, ext: Option<&str>, bytes: &[u8]) -> Result<St
         return Err(bad(format!("file is not a valid {} file", ext.to_uppercase())));
     }
     std::fs::create_dir_all(dir).map_err(|e| (500, e.to_string()))?;
-    let mut raw = [0u8; 16];
-    getrandom::fill(&mut raw).map_err(|e| (500, e.to_string()))?;
-    let name = format!("{}.{ext}", raw.iter().map(|b| format!("{b:02x}")).collect::<String>());
+    let name = new_name(ext)?;
     std::fs::write(dir.join(&name), bytes).map_err(|e| (500, e.to_string()))?;
     Ok(name)
+}
+
+fn new_name(ext: &str) -> Result<String, Refusal> {
+    let mut raw = [0u8; 16];
+    getrandom::fill(&mut raw).map_err(|e| (500, e.to_string()))?;
+    Ok(format!("{}.{ext}", raw.iter().map(|b| format!("{b:02x}")).collect::<String>()))
+}
+
+/// Where a large file stands while it is copied in; its own folder, so what a crash left behind is found without a look
+/// through every attachment.
+const ARRIVING: &str = ".arriving";
+const COPY_PIECE: usize = 1 << 20;
+
+/// Saves the open mp4 `file`, of any size, under a new name: checked by its headers, then copied piece by piece, never
+/// held whole in memory. Gives the name and the size. Nothing stays when the copy fails or the file changed meanwhile.
+/// Blocking, for as long as the disk needs.
+pub fn save_video(dir: &Path, file: &mut std::fs::File) -> Result<(String, u64), Refusal> {
+    use std::io::{Seek, SeekFrom};
+    let unread = |e: std::io::Error| (500, format!("couldn't read the video: {e}"));
+    let state = |f: &std::fs::File| f.metadata().and_then(|m| Ok((m.len(), m.modified()?))).map_err(unread);
+    let before = state(file)?;
+    if before.0 == 0 {
+        return Err(bad("file is empty"));
+    }
+    if !ckanban_board_base::tickets::video::is_mp4_video(file).map_err(unread)? {
+        return Err(bad("file is not a valid MP4 video (it has no picture track, or it isn't finished yet)"));
+    }
+    // Asked first, so a copy that can't fit never fills the disk the board itself writes to.
+    std::fs::create_dir_all(dir).map_err(not_saved)?;
+    if disk_free(dir).is_some_and(|free| free < before.0) {
+        return Err(no_room());
+    }
+    file.seek(SeekFrom::Start(0)).map_err(unread)?;
+    let part = copy_pieces(dir, file)?;
+    if state(file)? != before || std::fs::metadata(&part.0).map_err(not_saved)?.len() != before.0 {
+        return Err((409, "the file changed while it was copied; try again once it is finished".into()));
+    }
+    let name = new_name("mp4")?;
+    std::fs::rename(&part.0, dir.join(&name)).map_err(not_saved)?;
+    Ok((name, before.0))
+}
+
+/// A file that removes itself, unless it was moved to its own name by then.
+struct Arriving(PathBuf);
+impl Drop for Arriving {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+fn copy_pieces(dir: &Path, from: &mut impl std::io::Read) -> Result<Arriving, Refusal> {
+    use std::io::Write;
+    let arriving = dir.join(ARRIVING);
+    std::fs::create_dir_all(&arriving).map_err(not_saved)?;
+    // Left by a board that was cut off in the middle of a copy.
+    for old in std::fs::read_dir(&arriving).into_iter().flatten().flatten() {
+        let age = old.metadata().and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok());
+        if age.is_some_and(|a| a > std::time::Duration::from_secs(24 * 3600)) {
+            let _ = std::fs::remove_file(old.path());
+        }
+    }
+    let part = Arriving(arriving.join(new_name("part")?));
+    let mut to = std::fs::File::create_new(&part.0).map_err(not_saved)?;
+    let mut piece = vec![0u8; COPY_PIECE];
+    loop {
+        match from.read(&mut piece) {
+            Ok(0) => break,
+            Ok(n) => to.write_all(&piece[..n]).map_err(not_saved)?,
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(e) => return Err((500, format!("couldn't read the video: {e}"))),
+        }
+    }
+    Ok(part)
+}
+
+fn no_room() -> Refusal {
+    (507, "There isn't enough free space on the disk to copy the file into the chat".into())
+}
+
+fn not_saved(e: std::io::Error) -> Refusal {
+    if matches!(e.kind(), std::io::ErrorKind::StorageFull | std::io::ErrorKind::QuotaExceeded) { no_room() } else { (500, format!("couldn't save the file: {e}")) }
+}
+
+/// Bytes free where `dir` is; None when the system doesn't say.
+pub fn disk_free(dir: &Path) -> Option<u64> {
+    let path = std::ffi::CString::new(dir.to_str()?).ok()?;
+    let mut s = std::mem::MaybeUninit::<libc::statvfs>::uninit();
+    // SAFETY: `path` ends with a 0 byte and `s` has room for the answer, read only when the call says it filled it.
+    let s = unsafe { (libc::statvfs(path.as_ptr(), s.as_mut_ptr()) == 0).then(|| s.assume_init()) }?;
+    #[allow(clippy::unnecessary_cast)] // Their widths differ between systems.
+    Some((s.f_bavail as u64).saturating_mul(s.f_frsize as u64))
 }
 
 pub fn attachment_file(dir: &Path, name: &str) -> Option<PathBuf> {
@@ -738,6 +827,22 @@ mod tests {
             "content": [{"type": "text", "text": format!("Shown to the user as a form.\n{}", photo_saved_line("/Users/me/a.jpg", &jpg))}]}]}});
         let transcript = format!("{call}\n{result}\n");
         assert_eq!(referenced_attachments(&[transcript]), vec![png, jpg]);
+    }
+
+    #[test]
+    fn a_video_copy_that_fails_leaves_nothing() {
+        /// Gives some bytes, then fails.
+        struct Breaks(u8);
+        impl std::io::Read for Breaks {
+            fn read(&mut self, b: &mut [u8]) -> std::io::Result<usize> {
+                self.0 += 1;
+                if self.0 > 3 { Err(std::io::Error::other("unplugged")) } else { b.fill(7); Ok(b.len()) }
+            }
+        }
+        let tmp = tempfile::tempdir().unwrap();
+        assert_eq!(copy_pieces(tmp.path(), &mut Breaks(0)).err(), Some((500, "couldn't read the video: unplugged".into())));
+        assert_eq!(std::fs::read_dir(tmp.path().join(ARRIVING)).unwrap().count(), 0);
+        assert_eq!(not_saved(std::io::ErrorKind::StorageFull.into()).0, 507);
     }
 
     #[test]

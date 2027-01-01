@@ -5,7 +5,9 @@ use std::io::SeekFrom;
 use std::path::Path;
 
 use bytes::Bytes;
-use hyper::header::{ACCEPT_RANGES, CONTENT_RANGE, HeaderValue, IF_RANGE, RANGE};
+use http_body_util::{BodyExt, StreamBody};
+use hyper::body::Frame;
+use hyper::header::{ACCEPT_RANGES, CONTENT_LENGTH, CONTENT_RANGE, HeaderValue, IF_RANGE, RANGE};
 use hyper::{HeaderMap, Response, StatusCode};
 use tokio::io::{AsyncReadExt, AsyncSeekExt};
 
@@ -64,7 +66,24 @@ pub fn outside(len: u64) -> Response<Body> {
     r
 }
 
-/// An attachment, whole or the part the request asks for. It is read into memory: attachments are 25 MB at most.
+/// How much of a file is held in memory for one answer at a time.
+const PIECE: usize = 256 * 1024;
+
+/// The next `len` bytes of `f`, read piece by piece as the reader takes them, while `go` says so. A read that fails ends
+/// it early, which the reader sees: fewer bytes came than the answer said.
+pub fn pieces(f: tokio::fs::File, len: u64, go: impl Fn() -> bool + Send + Sync + 'static) -> Body {
+    let stream = futures_util::stream::unfold((f.take(len), go), |(mut f, go)| async move {
+        if !go() {
+            return None;
+        }
+        let mut buf = Vec::with_capacity(PIECE.min(f.limit() as usize));
+        f.read_buf(&mut buf).await.ok().filter(|n| *n > 0)?;
+        Some((Ok::<_, hyper::Error>(Frame::data(Bytes::from(buf))), (f, go)))
+    });
+    StreamBody::new(stream).boxed()
+}
+
+/// An attachment, whole or the part the request asks for, sent piece by piece: a video can be of any size.
 pub async fn file(path: &Path, h: &HeaderMap) -> std::io::Result<Response<Body>> {
     let mut f = tokio::fs::File::open(path).await?;
     let len = f.metadata().await?.len();
@@ -75,9 +94,8 @@ pub async fn file(path: &Path, h: &HeaderMap) -> std::io::Result<Response<Body>>
         Wanted::Outside => return Ok(outside(len)),
     };
     f.seek(SeekFrom::Start(from)).await?;
-    let mut bytes = Vec::with_capacity(size as usize);
-    f.take(size).read_to_end(&mut bytes).await?;
-    let mut r = Response::new(full(Bytes::from(bytes)));
+    let mut r = Response::new(pieces(f, size, || true));
+    r.headers_mut().insert(CONTENT_LENGTH, HeaderValue::from(size));
     mark(&mut r, want, len);
     Ok(r)
 }

@@ -128,6 +128,7 @@ export function notQuiet(now = Date.now()): string | null {
   if (inside) return inside;
   if (document.activeElement?.tagName === "IFRAME" && document.activeElement !== frame) return "a page inside this one is in use";
   if ([...document.querySelectorAll<HTMLMediaElement>("video, audio")].some((m) => !m.paused && !m.ended)) return "a video or sound plays";
+  if (document.fullscreenElement) return "something is full screen";
   // Held down (a drag); a release the page never heard doesn't count for ever.
   if (now - touchedAt < (held ? 60_000 : STILL_MS)) return "in use";
   return null;

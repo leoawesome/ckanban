@@ -2,6 +2,7 @@
 // (/api/profiles/:slug/tickets scopes, /api/tickets, /api/inbox) and the event stream messages these actions send.
 // Checks the answers, the files the daemon writes (contracts/data-files.md) and the errors. See contracts/api.md.
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { mp4 } from "./mp4";
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { type Daemon, until } from "./daemon";
@@ -183,8 +184,25 @@ describe("attachments", () => {
     }
   });
 
+  test("mp4 videos: checked, served as video, also in parts", async () => {
+    const put = (body: Uint8Array | string) => raw("POST", "/api/attachments", body as any, { "content-type": "application/octet-stream", "x-file-name": "film.mp4" });
+    const film = mp4("vide", 300_000);
+    const up = await put(film);
+    expect(up.status).toBe(201);
+    const at = json(up.bytes).url;
+    expect(at).toMatch(/\.mp4$/);
+    const whole = await raw("GET", at);
+    expect([whole.status, whole.headers.get("content-type"), whole.headers.get("content-length")]).toEqual([200, "video/mp4", String(film.length)]);
+    expect(film.equals(whole.bytes)).toBe(true);
+    // Longer than one piece the server reads at a time.
+    const part = await raw("GET", at, undefined, { range: "bytes=10-299999" });
+    expect([part.status, part.headers.get("content-range"), part.headers.get("content-length")]).toEqual([206, `bytes 10-299999/${film.length}`, "299990"]);
+    expect(film.subarray(10, 300_000).equals(part.bytes)).toBe(true);
+    for (const no of ["just words", mp4("soun")]) expect(json((await put(no)).bytes)).toEqual({ error: "file is not a valid MP4 file" });
+  });
+
   test("refused uploads: type, kind of file, empty, fake bytes, over 25 MB", async () => {
-    const unsupported = "this kind of file can't be attached (images, PDF, Word, Excel, PowerPoint, audio, text and code files can)";
+    const unsupported = "this kind of file can't be attached (images, PDF, Word, Excel, PowerPoint, audio, mp4 videos, text and code files can)";
     const plain = await raw("POST", "/api/attachments", "hi", { "content-type": "text/plain", "x-file-name": "x.txt" });
     expect([plain.status, json(plain.bytes)]).toEqual([415, { error: unsupported }]);
     const exe = await raw("POST", "/api/attachments", "MZ", { "content-type": "application/octet-stream", "x-file-name": "x.exe" });

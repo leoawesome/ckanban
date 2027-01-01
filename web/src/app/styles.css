@@ -3527,6 +3527,24 @@ textarea.drop-target { border-color: var(--accent); box-shadow: 0 0 0 1px var(--
 .audio-time { font-size: var(--fs-xs); color: var(--muted); font-variant-numeric: tabular-nums; }
 @media (prefers-reduced-motion: reduce) { .audio-play { transition: none; } .audio-play:active { transform: none; } }
 .chat-log .conv-msg.user .file-card.audio :focus-visible { outline-color: var(--accent); }
+/* A video (videoPlayer.ts): the picture as wide as the message, then its name and buttons. A tall one keeps its shape
+   between dark sides. One that can't play here is the small card with its tile. */
+.file-card.video { flex-wrap: wrap; gap: 0; width: 100%; padding: 0; overflow: hidden; }
+.file-card.video video { flex: 1 0 100%; width: 100%; min-width: 0; max-height: min(60vh, 480px); aspect-ratio: auto 16 / 9; object-fit: contain; background: var(--shade); }
+.file-card.video .file-meta { padding: var(--sp-3) 0 var(--sp-3) var(--sp-4); }
+.file-card.video .file-btn { width: var(--tap); height: var(--tap); }
+.video-full {
+  flex: none; display: flex; align-items: center; gap: var(--sp-2); min-height: var(--tap); padding: 0 var(--sp-3h); border: 0; border-radius: var(--r-sm);
+  background: none; color: inherit; font: inherit; font-size: var(--fs-sm); font-weight: 600; cursor: pointer; touch-action: manipulation;
+}
+/* The card cuts off what stands outside it. */
+.file-card.video :focus-visible { outline-offset: -2px; }
+.video-full:hover { background: var(--surface-2); }
+.video-full:active { background: var(--border); }
+.file-card.video:not(.bad) > .file-tile, .file-card.video.bad > :is(video, .video-full), .file-card.video.bad .file-size:not(.video-note) { display: none; }
+.file-card.video.bad { width: 300px; padding-left: var(--sp-3h); }
+.file-card.video.bad .file-meta { padding-left: var(--sp-3h); }
+.video-lot { position: fixed; width: 0; height: 0; overflow: hidden; }
 /* One row that slides sideways (AttachmentChips.tsx), so many files never push the box's button off the screen. The row runs
    to the box's edge (--row-in is the room inside it), which keeps focus rings and the ✕ on a photo's corner whole. */
 .draft-files { --row-in: var(--sp-3); container: draft-files / inline-size; min-width: 0; margin: 0 calc(-1 * var(--row-in)); padding: var(--sp-1) 0; }

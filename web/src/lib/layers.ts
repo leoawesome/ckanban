@@ -14,6 +14,8 @@ let opened = 0;
 
 function onKey(e: KeyboardEvent) {
   if (e.key !== "Escape" || e.isComposing || !stack.length) return;
+  // Esc leaves a video's full screen (videoPlayer.ts); what is open behind it stays.
+  if (document.fullscreenElement) return;
   const top = stack[stack.length - 1];
   const target = e.target as HTMLElement | null;
   if (top.skipInInputs && target?.closest?.("input, textarea, [contenteditable='true']")) return;

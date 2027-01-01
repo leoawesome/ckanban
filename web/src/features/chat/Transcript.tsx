@@ -2,7 +2,7 @@ import DOMPurify from "dompurify";
 import { Marked } from "marked";
 import { lazy, Suspense, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { api, copy, type ActivityEntry } from "../../lib/api";
-import { ATTACHMENT_SRC, fileHref, fileKind, formatSize, isAudio, isStoredName, opensInline, SENT_REPORT_MAX, sentAs } from "../../lib/attachText";
+import { ATTACHMENT_SRC, fileHref, fileKind, formatSize, isAudio, isStoredName, isVideo, opensInline, SENT_REPORT_MAX, sentAs } from "../../lib/attachText";
 import { keepInside } from "./outsideText";
 import { FileLinkContext, type FileLinks } from "../../lib/fileLinkContext";
 import { useLookOnly } from "../../lib/lookOnly";
@@ -11,6 +11,7 @@ import { ticketIdsIn } from "../board/ticketLinks";
 import { ticketChips } from "./ticketChips";
 import { shortAddresses, ticketsInAddresses } from "./shortAddress";
 import { audioLeft, paintAudio, seekAudio, toggleAudio } from "./audioPlayer";
+import { drawAround, fullScreen, parkVideos, watchVideos } from "./videoPlayer";
 import { diagramBlocks, drawDiagrams, endsInOpenFence, redrawOnTheme, toggleSource } from "./diagrams";
 import { DiagramZoom } from "./DiagramZoom";
 import { Modal } from "../../components/Modal";
@@ -356,10 +357,13 @@ function copied(bar: HTMLButtonElement, ok: boolean, idle: string) {
 const PLAYER_ICONS = '<svg class="icon play" width="18" height="18" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 3l8 5-8 5z" fill="currentColor"/></svg>'
   + '<svg class="icon pause" width="18" height="18" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5.5 3.5v9M10.5 3.5v9"/></svg>';
 
+const SMALL_ICON = (size: number, d: string) => `<svg class="icon" width="${size}" height="${size}" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${d}"/></svg>`;
+
 /**
  * Links to attached files become cards: type tile, name, "PDF · 2.4 MB" (the size is filled in after render)
  * and a Download button. Clicking shows a page or a report over the chat (SentFile.tsx), opens PDFs, images and other text
  * in a new tab and downloads Office files. A recording has a play button in the tile's place and, once played, a slider (audioPlayer.ts).
+ * A video plays in its card, as wide as the message (videoPlayer.ts).
  */
 function fileCards(doc: Document) {
   doc.querySelectorAll("a").forEach((a) => {
@@ -402,6 +406,26 @@ function fileCards(doc: Document) {
       seek.hidden = true;
       seek.append(slider, el("span", "audio-time"));
       card.append(play, words, dl, seek);
+      a.replaceWith(card);
+      return;
+    }
+    if (isVideo(stored)) {
+      card.classList.add("video");
+      card.dataset.type = "Video";
+      const video = el("video", "");
+      // The first moment as the picture: an iPhone shows none without a place to start from.
+      for (const [k, v] of [["controls", ""], ["playsinline", ""], ["preload", "metadata"], ["aria-label", name], ["src", `${fileHref(stored, name)}#t=0.001`]]) video.setAttribute(k, v);
+      const label = el("span", "file-name", name);
+      label.title = name;
+      const note = el("span", "file-size video-note");
+      note.setAttribute("role", "status");
+      const words = el("span", "file-meta");
+      words.append(label, el("span", "file-size", "Video"), note);
+      const full = el("button", "video-full") as HTMLButtonElement;
+      full.type = "button";
+      full.innerHTML = `${SMALL_ICON(16, "M2.5 6V2.5H6M10 2.5h3.5V6M13.5 10v3.5H10M6 13.5H2.5V10")}Full screen`;
+      dl.innerHTML = SMALL_ICON(18, "M8 2.5v7.5M4.8 7l3.2 3.2L11.2 7M3 13h10");
+      card.append(video, el("span", "file-tile", kind.tile), words, full, dl);
       a.replaceWith(card);
       return;
     }
@@ -540,6 +564,17 @@ export function Markdown({ text, commands, handles, drafts, guarded, tagsAsTyped
   const [photos, setPhotos] = useState<{ srcs: string[]; at: number } | null>(null);
   const [sent, setSent] = useState<{ stored: string; name: string } | null>(null);
   const ref = useRef<HTMLDivElement>(null);
+  // A message with a video is drawn by `drawAround`, not by React, which would take the playing video away.
+  const films = useMemo(() => html.includes('class="file-card video"'), [html]);
+  useLayoutEffect(() => {
+    if (films) drawAround(ref.current!, html);
+  }, [films, html]);
+  useLayoutEffect(() => {
+    if (!films) return;
+    watchVideos();
+    const root = ref.current!;
+    return () => parkVideos(root);
+  }, [films]);
   const linkMenu = useLinkMenu(ref, { links, look, html });
   useEffect(() => fillSizes(ref.current), [html]);
   // New cards show what already plays, before anyone sees them; the sound itself is never part of the page.
@@ -553,18 +588,19 @@ export function Markdown({ text, commands, handles, drafts, guarded, tagsAsTyped
   }, [html]);
   return (
     <>
-    <div ref={ref} className="md" dangerouslySetInnerHTML={{ __html: html }} {...linkMenu.handlers}
-      onDoubleClick={(e) => { if ((e.target as HTMLElement).closest(".file-card.audio, .code-copy, .draft-copy, .path-chip, .tk-link, .path-fold-btn, .diagram")) e.stopPropagation(); }}
+    <div key={films ? "films" : "text"} ref={ref} className="md" {...(films ? {} : { dangerouslySetInnerHTML: { __html: html } })} {...linkMenu.handlers}
+      onDoubleClick={(e) => { if ((e.target as HTMLElement).closest(".file-card.audio, .file-card.video, .code-copy, .draft-copy, .path-chip, .tk-link, .path-fold-btn, .diagram")) e.stopPropagation(); }}
       onInput={(e) => {
         const slider = e.target as HTMLInputElement;
         const card = slider.closest<HTMLElement>(".file-card.audio");
         if (isStoredName(card?.dataset.stored)) seekAudio(card!.dataset.stored!, Number(slider.value));
       }}
       onClick={(e) => {
-        const recording = (e.target as HTMLElement).closest<HTMLElement>(".file-card.audio");
+        const recording = (e.target as HTMLElement).closest<HTMLElement>(".file-card.audio, .file-card.video");
         if (recording) {
           e.stopPropagation(); // e.g. a click on the ticket description opens its editor
           if ((e.target as HTMLElement).closest(".audio-play") && isStoredName(recording.dataset.stored)) toggleAudio(recording.dataset.stored);
+          if ((e.target as HTMLElement).closest(".video-full")) fullScreen(recording);
           return;
         }
         const given = (e.target as HTMLElement).closest<HTMLElement>(".file-open");

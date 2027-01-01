@@ -45,10 +45,10 @@ export function boardDigit(code: string): number | null {
   return m ? Number(m[1]) - 1 : null;
 }
 
-/** Focus is in a text field (input, textarea, contenteditable) or a native dropdown (letters jump in it): single-letter and arrow shortcuts stay quiet. */
+/** Focus is in a text field (input, textarea, contenteditable) a native dropdown (letters jump in it) or a video (arrows are its volume and place): single-letter and arrow shortcuts stay quiet. */
 export function isTyping(e: { target: EventTarget | null }): boolean {
   const el = e.target as { tagName?: string; isContentEditable?: boolean } | null;
-  return !!el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.tagName === "SELECT" || !!el.isContentEditable);
+  return !!el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.tagName === "SELECT" || el.tagName === "VIDEO" || !!el.isContentEditable);
 }
 
 /** Plain ↑/K and ↓/J in the ticket panel: previous / next ticket. Null for other keys or with a modifier held. */

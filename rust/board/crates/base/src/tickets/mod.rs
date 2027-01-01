@@ -3,3 +3,4 @@
 
 pub mod audio;
 pub mod photos;
+pub mod video;

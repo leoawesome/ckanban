@@ -12,9 +12,7 @@ use std::time::Duration;
 
 use bytes::Bytes;
 use ckanban_board::git::files::{self, FileRoot};
-use http_body_util::{BodyExt, StreamBody};
 use hyper::{HeaderMap, Response};
-use hyper::body::Frame;
 use hyper::header::{CONTENT_LENGTH, HeaderName, HeaderValue};
 use serde_json::Value;
 use tokio::io::{AsyncReadExt, AsyncSeekExt};
@@ -122,7 +120,7 @@ impl Shares {
         }
         head.truncate(n);
         let kind = headers.iter().find(|(k, _)| k == "content-type").map(|(_, v)| v.as_str()).unwrap_or_default();
-        let binary = head.contains(&0) || kind.starts_with("application/pdf") || kind.starts_with("audio/") || (kind.starts_with("image/") && !kind.contains("svg"));
+        let binary = head.contains(&0) || kind.starts_with("application/pdf") || kind.starts_with("audio/") || kind.starts_with("video/") || (kind.starts_with("image/") && !kind.contains("svg"));
         let mut res = if binary {
             let (from, len) = match ranges::wanted(asked, meta.len()) {
                 Wanted::Whole => (0, meta.len()),
@@ -131,19 +129,7 @@ impl Shares {
             };
             f.seek(SeekFrom::Start(from)).await.ok()?;
             let (me, sid, pid) = (self.clone(), who.share.id.clone(), who.person.id.clone());
-            let stream = futures_util::stream::unfold(f.take(len), move |mut f| {
-                let still = me.is_in(&sid, &pid);
-                async move {
-                    if !still {
-                        return None;
-                    }
-                    let mut buf = vec![0u8; 64 * 1024];
-                    let n = f.read(&mut buf).await.ok().filter(|n| *n > 0)?;
-                    buf.truncate(n);
-                    Some((Ok::<_, hyper::Error>(Frame::data(Bytes::from(buf))), f))
-                }
-            });
-            let mut r = Response::new(StreamBody::new(stream).boxed());
+            let mut r = Response::new(ranges::pieces(f, len, move || me.is_in(&sid, &pid)));
             r.headers_mut().insert(CONTENT_LENGTH, HeaderValue::from(len));
             ranges::mark(&mut r, ranges::wanted(asked, meta.len()), meta.len());
             r

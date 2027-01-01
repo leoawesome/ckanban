@@ -7,6 +7,7 @@ import { mkdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { type Daemon } from "./daemon";
 import { startRoomDaemon as startDaemon } from "./huddle-bots";
+import { mp4 } from "./mp4";
 import { type Mcp, startMcp } from "./mcp";
 
 const SLUG = "sendfile";
@@ -51,6 +52,22 @@ afterAll(async () => {
 }, 30_000);
 
 describe("send_file from a ticket run", () => {
+  test("an mp4 over 25 MB is posted and comes back the same; words called .mp4 and a big PDF are refused", async () => {
+    const film = mp4("vide", 30 * 1024 * 1024);
+    writeFileSync(join(outputs, "order.mp4"), film);
+    const r = await run.call("send_file", { path: join(outputs, "order.mp4") });
+    expect(r.isError).toBe(false);
+    const got = await fetch(`${d.url}/api/attachments/${r.text.match(/([0-9a-f]{32}\.mp4)/)![1]}`);
+    expect(got.headers.get("content-type")).toBe("video/mp4");
+    expect(film.equals(Buffer.from(await got.arrayBuffer()))).toBe(true);
+    writeFileSync(join(outputs, "words.mp4"), "just words");
+    const words = await run.call("send_file", { path: join(outputs, "words.mp4") });
+    expect([words.isError, words.text]).toEqual([true, expect.stringContaining("file is not a valid MP4 video")]);
+    writeFileSync(join(outputs, "big.pdf"), Buffer.concat([PDF, Buffer.alloc(26 * 1024 * 1024)]));
+    const big = await run.call("send_file", { path: join(outputs, "big.pdf") });
+    expect([big.isError, big.text]).toEqual([true, expect.stringContaining("the chat takes 25 MB at most")]);
+  }, 30_000);
+
   test("a PDF in the outputs folder is posted as a board link with its caption", async () => {
     const r = await run.call("send_file", { path: join(outputs, "quote.pdf"), caption: "Quotation for Mrs Tan" });
     expect(r.isError).toBe(false);

@@ -40,3 +40,5 @@ A ticket shared by link: people's messages come from `features/share/useShareCha
 File cards (`fileCards` in `Transcript.tsx`): a plain click on a page or a report opens it over the chat (`features/files/SentFile.tsx`, loaded later because it imports from `Transcript.tsx`); other files, and a click with ⌘, Ctrl, Shift or the middle button, are the link's own: a new tab, or a download for Office files.
 
 Recordings (`audioPlayer.ts`): the sound of a file card with a play button is kept outside the page, so a redrawn chat goes on playing; it stops once no card shows it.
+
+Videos (`videoPlayer.ts`): a video stops when it leaves the page, so a message with one is drawn by `drawAround`, which keeps the card and changes what is around it; a message drawn as a new one hands its video over through `parkVideos`. `onePlays.ts` pauses everything else when a video or a recording starts, also in the board's other pages.

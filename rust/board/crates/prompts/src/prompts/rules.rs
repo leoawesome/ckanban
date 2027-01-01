@@ -818,7 +818,7 @@ pub const FILE_LINK_RULE: &str = concat!(
 
 /// send_file in a ticket's run or chat: the file shows in that ticket's own chat. Planners may write it into steps
 /// only for those places; elsewhere it is refused.
-pub const SEND_FILE_RULE: &str = "To show the user a file right in this ticket's chat (a PDF to check, a photo), call send_file with its path in the outputs folder or this ticket's folder: it shows there as a photo or a file card they open, also on a phone. send_file works only in a ticket's run and a ticket's chat, so only plan a step like \"show the file in the ticket chat (send_file)\" for those.";
+pub const SEND_FILE_RULE: &str = "To show the user a file right in this ticket's chat (a PDF to check, a photo, an mp4 video of any size), call send_file with its path in the outputs folder or this ticket's folder: it shows there as a photo, a video that plays or a file card they open, also on a phone. send_file works only in a ticket's run and a ticket's chat, so only plan a step like \"show the file in the ticket chat (send_file)\" for those.";
 
 /// Whose account it is: a Claude account's connections (Slack, mail, calendar) change with the account, so an AI looks
 /// before it sends, and before it looks up the user's own things. Every prompt an AI can do either from has it once: inside `MESSAGE_CARD_RULE`, or by itself where that

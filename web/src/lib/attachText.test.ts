@@ -11,7 +11,7 @@ const serverList = (name: string) => {
   const body = new RegExp(`pub const ${name}: [^=]*=\\s*\\[([\\s\\S]*?)\\];`).exec(SERVER)![1];
   return [...body.matchAll(/"([a-z0-9]+)"/g)].map((m) => m[1]);
 };
-const SERVER_EXTS = [...serverList("DOC_EXTS"), ...serverList("AUDIO_TYPES"), ...serverList("TEXT_EXTS")];
+const SERVER_EXTS = [...serverList("DOC_EXTS"), ...serverList("AUDIO_TYPES"), ...serverList("VIDEO_TYPES"), ...serverList("TEXT_EXTS")];
 // The name cleaner the server has (clean_file_name in rust/board/crates/data/src/tickets/files.rs).
 const SERVER_MAX = 25 * 1024 * 1024;
 function serverClean(name: string): string {
@@ -25,6 +25,7 @@ const PDF = "0123456789abcdef0123456789abcdef.pdf";
 test("the UI allows the same files as the server", () => {
   expect(FILE_EXTS).toEqual(SERVER_EXTS);
   for (const e of ["mp3", "m4a", "wav", "ogg", "opus"]) expect(SERVER_EXTS).toContain(e);
+  expect(SERVER_EXTS).toContain("mp4");
   expect(MAX_ATTACHMENT_BYTES).toBe(SERVER_MAX);
   for (const n of ["a[b]\nc.pdf", "<x>`y`\\z.md", "  ", `${"a".repeat(200)}.pdf`, "Q3 (final).docx"]) expect(cleanFileName(n)).toBe(serverClean(n));
   expect(ACCEPT).toContain(".pdf");
@@ -39,6 +40,8 @@ test("refusal explains files that can't be added", () => {
   expect(refusal({ name: "notes.md", type: "", size: 10 })).toBeNull();
   expect(refusal({ name: "image.png", type: "image/png", size: 10 })).toBeNull();
   expect(refusal({ name: "Voice 251226_091204.mp3", type: "audio/mpeg", size: 10 })).toBeNull();
+  expect(refusal({ name: "film.mp4", type: "video/mp4", size: 10 })).toBeNull();
+  expect(refusal({ name: "film.mp4", type: "video/mp4", size: 26 * 1024 * 1024 })).toBe("film.mp4: too large (max 25 MB)");
   expect(refusal({ name: "song.flac", type: "audio/flac", size: 10 })).toContain("audio");
   expect(refusal({ name: "setup.exe", type: "application/x-msdownload", size: 10 })).not.toBeNull();
 });
@@ -61,6 +64,8 @@ test("file cards: kinds, sizes and links", () => {
   // A page says what it is; its letters would say how it was made.
   for (const n of ["hours.html", "HOURS.HTM"]) expect(fileKind(n)).toEqual({ tile: "WEB", type: "Page", cls: "txt" });
   expect(fileKind("a.md")).toEqual({ tile: "MD", type: "Text", cls: "txt" });
+  expect(fileKind("a.mp4")).toEqual({ tile: "MP4", type: "Video", cls: "video" });
+  expect(formatSize(1.5 * 1024 ** 3)).toBe("1.5 GB");
   expect(fileKind("a.opus")).toEqual({ tile: "OPUS", type: "Audio", cls: "audio" });
   expect([0, 12.9, 305, 3725].map(formatTime)).toEqual(["0:00", "0:12", "5:05", "1:02:05"]);
   expect(formatSize(2.4 * 1024 * 1024)).toBe("2.4 MB");

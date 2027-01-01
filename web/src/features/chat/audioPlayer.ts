@@ -3,11 +3,13 @@
  * a chat update draws its cards anew, and `paintAudio` then shows on them what is playing. One plays at a time.
  */
 import { formatTime } from "../../lib/attachText";
+import { joinsIn, startsPlaying } from "./onePlays";
 
 type Recording = { sound: HTMLAudioElement; bad: boolean };
 
 /** Every recording that was played while its card shows, by the name it is stored under. */
 const played = new Map<string, Recording>();
+joinsIn((but) => { for (const r of played.values()) if (r.sound !== but) r.sound.pause(); });
 
 /** How long a card may be away (a chat redraws, a sent message takes its place in the list) before its sound ends. */
 const AWAY_MS = 1000;
@@ -57,11 +59,11 @@ export function toggleAudio(stored: string) {
     played.set(stored, rec);
     const show = () => { if (played.get(stored) === rec) paint(stored); };
     for (const e of ["play", "pause", "timeupdate", "seeking", "durationchange"]) rec.sound.addEventListener(e, show);
+    rec.sound.addEventListener("play", () => startsPlaying(rec.sound));
     rec.sound.addEventListener("ended", () => { rec.sound.currentTime = 0; show(); });
     rec.sound.addEventListener("error", () => { rec.bad = true; show(); });
   }
   if (!r.sound.paused) return r.sound.pause();
-  for (const other of played.values()) if (other !== r) other.sound.pause();
   // A refusal shows by itself: "error" for a type the browser can't play, "pause" for the rest.
   r.sound.play().catch(() => paint(stored));
   paint(stored);

@@ -69,12 +69,7 @@ fn disk_free(dir: &Path) -> Option<u64> {
     if let Some(n) = std::env::var("CKANBAN_SHARE_DISK_FREE").ok().and_then(|v| v.parse().ok()) {
         return Some(n);
     }
-    let path = std::ffi::CString::new(dir.to_str()?).ok()?;
-    let mut s = std::mem::MaybeUninit::<libc::statvfs>::uninit();
-    // SAFETY: `path` ends with a 0 byte and `s` has room for the answer, read only when the call says it filled it.
-    let s = unsafe { (libc::statvfs(path.as_ptr(), s.as_mut_ptr()) == 0).then(|| s.assume_init()) }?;
-    #[allow(clippy::unnecessary_cast)] // Their widths differ between systems.
-    Some((s.f_bavail as u64).saturating_mul(s.f_frsize as u64))
+    files::disk_free(dir)
 }
 
 impl Shares {

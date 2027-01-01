@@ -127,7 +127,7 @@ export function TicketFrame({ ticket, answer, around, handle, onShows, onClosed,
 
   return (
     <div className="chatp-frame" aria-busy={state === "loading" || undefined}>
-      <iframe key={load} ref={hold} src={src} title={title ? `Ticket: ${title}` : "Ticket"} {...{ [FRAME_ATTR]: "" }} />
+      <iframe key={load} ref={hold} src={src} title={title ? `Ticket: ${title}` : "Ticket"} {...{ [FRAME_ATTR]: "" }} allow="fullscreen" allowFullScreen />
       {state !== "ready" && (
         <div className="chatp-frame-wait">
           <LoadState error={state === "lost" ? "the ticket’s page didn’t load." : null} rows={4} onRetry={() => { onHead(false); setLoad((n) => n + 1); setState("loading"); }} />
