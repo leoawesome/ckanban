@@ -10760,7 +10760,8 @@ button.look-row:hover, button.look-row:active { background: var(--surface-2); }
 .chatp:is(.wide, .side-tickets) > .chatp-chat { border-right: 1px solid var(--border); }
 .chatp.web > .chatp-chat { border-inline: 0; }
 .chatp-body { flex: 1; min-height: 0; display: flex; flex-direction: column; }
-.chatp-body > .chat { flex: 1; min-height: 0; }
+/* What is placed inside the chat (the marks) is placed against it, not the whole page. */
+.chatp-body > .chat { position: relative; flex: 1; min-height: 0; }
 .chatp-who-text { flex: 1; min-width: 0; }
 .chatp-who-text h2, .chatp-who-text small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .chatp-who-text h2 { font-size: var(--fs-md); color: var(--text); }

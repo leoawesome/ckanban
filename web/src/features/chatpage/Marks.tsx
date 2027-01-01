@@ -8,8 +8,9 @@ import type { ChatRow } from "./chatRows";
 const MOST = 20;
 /** The message whose place is above this part of the window is the one the user reads on from. */
 const READ_AT = 0.6;
-/** A narrower chat has no room beside its words. */
-const ROOM = 800;
+/** A narrower chat has no room beside its words: they are 800px wide (--chat-max), and the marks end 36px from the edge,
+ *  12px of it the scroll bar's, which isn't counted here on either side. */
+const ROOM = 856;
 
 export function Marks({ log, rows, onJump }: { log: RefObject<HTMLElement | null>; rows: ChatRow[]; onJump: () => void }) {
   const mine = rows.flatMap((r) => (r.kind === "user" ? [{ id: r.uuid, text: plainPreview(r.e.text).slice(0, 160) }] : [])).slice(-MOST);
