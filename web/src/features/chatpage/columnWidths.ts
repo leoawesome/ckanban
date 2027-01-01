@@ -4,7 +4,8 @@ export type Widths = Record<Side, number>;
 
 export const LIMITS: Record<Side, { min: number; max: number; first: number }> = {
   mates: { min: 240, max: 480, first: 300 },
-  tickets: { min: 300, max: 720, first: 380 },
+  /* With 10px around the panel in it. */
+  tickets: { min: 320, max: 720, first: 400 },
 };
 /** The chat keeps this much. */
 export const CHAT_MIN = 600;

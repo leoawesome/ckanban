@@ -19,12 +19,12 @@ test("components use on-scale icon sizes, spacing and colours", () => {
   expect(problems).toEqual([]);
 });
 
-test("the stylesheet has at most 7 text sizes, 4 weights, 4 corners and 3 shadows, none under 11px", () => {
+test("the stylesheet has at most 7 text sizes, 4 weights, 6 corners and 3 shadows, none under 11px", () => {
   const css = readFileSync(join(WEB, "app", "styles.css"), "utf8");
   const tokens = (re: RegExp) => new Set([...css.matchAll(re)].map((m) => m[1]));
   expect(tokens(/^\s*(--fs-[\w-]+):/gm).size).toBe(7);
   expect(tokens(/(?<![-\w])font-weight:\s*(\d+)/g).size).toBeLessThanOrEqual(4);
-  expect(tokens(/^\s*(--r-[\w-]+):/gm).size).toBe(4);
+  expect(tokens(/^\s*(--r-[\w-]+):/gm).size).toBe(6);
   expect(tokens(/^\s*(--shadow-[\w-]+):/gm).size).toBe(3);
   const sizes = [...css.matchAll(/^\s*--fs-[\w-]+:\s*(\d+)px/gm)].map((m) => +m[1]);
   expect(Math.min(...sizes)).toBeGreaterThanOrEqual(11);
@@ -96,8 +96,8 @@ test("every field is 16px on a phone (iPhone zooms in below that)", () => {
   const css = readFileSync(join(WEB, "app", "styles.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
   // The one phone rule that sets every field to --fs-lg, winning over class rules.
   expect(css).toMatch(/@media \(max-width: 720px\)[\s\S]*?:is\(input:not\([^)]*\), select, textarea\) \{ font-size: var\(--fs-lg\) !important; \}/);
-  // Nothing else may force a field's text size.
-  const forced = [...css.matchAll(/([^{}]*)\{[^{}]*font-size:[^;}]*!important/g)]
+  // Nothing else may force a field's text size, except where there is a mouse.
+  const forced = [...css.replace(/@media \(pointer: fine\) \{[^{}]*\{[^{}]*\} \}/g, "").matchAll(/([^{}]*)\{[^{}]*font-size:[^;}]*!important/g)]
     .map((m) => m[1].trim()).filter((sel) => /\b(input|textarea|select)\b/.test(sel) && !sel.startsWith(":is(input:not("));
   expect(forced).toEqual([]);
 });

@@ -36,6 +36,7 @@ import { useChatSends } from "./useChatSends";
 import { useAtPicker } from "./useAtPicker";
 import { useHeldWords, useRefusal } from "./heldWords";
 import { MateFace } from "./TicketRows";
+import { useCovered } from "../../hooks/useCovered";
 import { useAside } from "./useAside";
 import type { PageChatData } from "./usePageChat";
 import type { ChatPlace, TicketToOpen } from "./place";
@@ -223,14 +224,20 @@ export function LiveChat({ chat, home, data, newFrom, phone, covered, current, o
     const row = (e.target as Element).closest<HTMLElement>(".tk.asking, .qcard:not(.answered)");
     if (row) inForm.current = { row, at: Date.now() };
   };
-  const { stickToBottom, lastGap, pressing, noteScroll, endOf } = useChatFollow(scroller, () => {}, () => {
+  /** How much of the log's bottom lies behind the message box and what stands over it. */
+  const under = useRef(0);
+  const { stickToBottom, lastGap, pressing, noteScroll, endOf, resized } = useChatFollow(scroller, () => {}, () => {
     const el = scroller.current;
     const mine = inForm.current;
     if (mine && el?.contains(mine.row) && mine.row.matches(".asking, .qcard:not(.answered)") && (mine.row.contains(document.activeElement) || Date.now() - mine.at < IN_FORM_MS)) return mine.row;
     const form = formLast.current ? openForm() : undefined;
     if (form) return form;
     return askLast.current ? [...el?.querySelectorAll(".turn") ?? []].at(-1)?.querySelector<HTMLElement>(".tk.asking") ?? undefined : undefined;
-  });
+  }, under);
+  const over = useRef<HTMLDivElement>(null);
+  const covers = useCovered(over, under, resized);
+  /** Without the room kept free for the box, which can change between two looks. */
+  const tall = (el: HTMLElement) => el.scrollHeight - under.current;
   const [jump, setJump] = useState<{ fresh: boolean } | null>(null);
   const [atEnd, setAtEnd] = useState(true);
   /** Where the log stood, to keep the same line in place when older messages come in above it. */
@@ -242,7 +249,7 @@ export function LiveChat({ chat, home, data, newFrom, phone, covered, current, o
     if (!el) return;
     const first = onPage[0]?.uuid ?? "";
     const { first: before, last: end, height, top } = stood.current;
-    if (before && first !== before && onPage.some((e) => e.uuid === before)) el.scrollTop = el.scrollHeight - height + top;
+    if (before && first !== before && onPage.some((e) => e.uuid === before)) el.scrollTop = tall(el) - height + top;
     else if (stickToBottom.current && !pressing.current) {
       el.scrollTop = endOf(el);
       // Held at a question, the new lines are below the window.
@@ -250,7 +257,7 @@ export function LiveChat({ chat, home, data, newFrom, phone, covered, current, o
     }
     else if (end && last && (last.uuid !== end || stream)) setJump({ fresh: true });
     lastGap.current = Math.max(0, endOf(el) - el.scrollTop);
-    stood.current = { first, last: last?.uuid ?? "", height: el.scrollHeight, top: el.scrollTop };
+    stood.current = { first, last: last?.uuid ?? "", height: tall(el), top: el.scrollTop };
   }, [onPage, shown, running, stream, waiting]);
   // A first page that doesn't fill the log has nothing to scroll: the messages above come at once.
   useEffect(() => {
@@ -279,7 +286,7 @@ export function LiveChat({ chat, home, data, newFrom, phone, covered, current, o
     if (el) {
       stickToBottom.current = false;
       // A long reply shows from its top.
-      el.scrollIntoView({ block: el.offsetHeight > scroller.current!.clientHeight / 2 ? "start" : "center" });
+      el.scrollIntoView({ block: el.offsetHeight > (scroller.current!.clientHeight - under.current) / 2 ? "start" : "center" });
       el.tabIndex = -1;
       el.focus({ preventScroll: true });
     }
@@ -468,17 +475,17 @@ export function LiveChat({ chat, home, data, newFrom, phone, covered, current, o
       back: () => api.takeBackWaiting(bot, id).then((r) => { setDraft((now) => (now.trim() ? now : r.text)); void reload(); }),
     };
   };
-  const aside = useAside(scroller, jump && (jump.fresh ? "new" : "arrow"), rows);
+  const aside = useAside(scroller, jump && (jump.fresh ? "new" : "arrow"), rows, covers);
   useWorkingRing(scroller, running || !!stream);
 
   return (
-    <div className="chat ticket-chat" {...images.zone}>
+    <div className="chat ticket-chat floats" {...images.zone}>
       <div className="chat-log" ref={scroller} data-conversation={rows.length ? "" : undefined} role="log" aria-live="off" aria-label={`Chat with ${label}`} tabIndex={0} onPointerDownCapture={touch} onKeyDownCapture={touch}
         onScroll={(e) => {
           const el = e.currentTarget;
           noteScroll(el);
           const gap = gapOf(el);
-          stood.current.height = el.scrollHeight;
+          stood.current.height = tall(el);
           stood.current.top = el.scrollTop;
           setAtEnd(gap < AT_END);
           if (gap < AT_END) setJump(null);
@@ -521,7 +528,8 @@ export function LiveChat({ chat, home, data, newFrom, phone, covered, current, o
         {shown.filter((p) => p.queued).map((p) => <Queued key={p.id} text={p.text} waitsFor={waitsFor} />)}
         {live?.error && !live.accountBlock && !running && !token && <ErrorTurn error={live.error} />}
       </div>
-      {!phone && <Marks log={scroller} rows={rows} onJump={() => { stickToBottom.current = false; }} />}
+      {!phone && <Marks log={scroller} rows={rows} covers={covers} onJump={() => { stickToBottom.current = false; }} />}
+      <div className="chat-over" ref={over}>
       <div className={`chat-jump${aside ? " aside" : ""}`}>{jump && <JumpLatest fresh={jump.fresh} onClick={toBottom} />}<AskAbout log={scroller} box={composer} setDraft={setDraft} /></div>
       {failed && (
         <div className="banner warn inline recovery qc-read-error" role="status">
@@ -557,6 +565,7 @@ export function LiveChat({ chat, home, data, newFrom, phone, covered, current, o
             void send();
           },
         }} />
+      </div>
     </div>
   );
 }

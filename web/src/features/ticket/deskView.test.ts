@@ -129,6 +129,9 @@ describe("the card", () => {
 test("the message box says what happens to the message", () => {
   const words = (t: DeskTicket, phone = false, x: Partial<DeskSeen> = {}) => boxWords(view(t, x), t.desk, phone, now);
   expect(words(working)).toBe("Message @claude, or @ someone");
+  // Beside a teammate's chat the box says which chat it answers, but never hides when the message is read.
+  expect(boxWords(view(working), working.desk, false, now, true)).toBe("Reply in this ticket");
+  expect(boxWords(view(rest()), rest().desk, false, now, true)).toBe("Message @claude, it reads this at 16:00");
   expect(words(rest())).toBe("Message @claude, it reads this at 16:00");
   expect(words(rest(), true)).toBe("@claude reads this at 16:00");
   expect(words(rest({ state: "pick" }), true)).toBe("Pick someone, or @ them");

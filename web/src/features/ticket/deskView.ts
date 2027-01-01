@@ -265,7 +265,7 @@ export function cardDesk(t: DeskTicket, ai: string, o: { now: number; works?: st
 }
 
 /** The message box's placeholder for the desk's state; null: the box's own words (a plan to shape, a form to fill). */
-export function boxWords(v: DeskView, d: Desk | undefined, phone: boolean, now: number): string | null {
+export function boxWords(v: DeskView, d: Desk | undefined, phone: boolean, now: number, quiet = false): string | null {
   if (v.act === "signin") return phone ? "Saved for your teammate" : "Saved here until someone sits down";
   if (!v.who) return "Choose a teammate";
   const name = v.unnamed ? "the teammate" : `@${v.who}`, start = v.unnamed ? "The teammate" : name;
@@ -275,6 +275,7 @@ export function boxWords(v: DeskView, d: Desk | undefined, phone: boolean, now: 
     return back ? (phone ? `${start} reads this at ${back}` : `Message ${name}, it reads this at ${back}`) : `${start} reads this when it is back`;
   }
   if (v.state === "needs" && !v.person) return "Or answer in your words";
+  if (quiet) return "Reply in this ticket";
   return phone ? `Message ${name}` : `Message ${name}, or @ someone`;
 }
 

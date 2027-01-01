@@ -41,8 +41,10 @@ export function revealPassage(log: HTMLElement, entry: HTMLElement, query: strin
   const rect = range?.getBoundingClientRect();
   if (!range || !rect?.height) return fallback(true);
 
+  // The middle of what the user sees: the message box may float over the log's bottom.
+  const seen = log.clientHeight - (parseFloat(log.ownerDocument.defaultView?.getComputedStyle(log).scrollPaddingBottom ?? "") || 0);
   // A single immediate scroll stays inside the chat and cannot outlast the user's next gesture.
-  log.scrollTop += rect.top - log.getBoundingClientRect().top + (rect.height - log.clientHeight) / 2;
+  log.scrollTop += rect.top - log.getBoundingClientRect().top + (rect.height - seen) / 2;
   if (typeof Highlight === "undefined" || !CSS.highlights) {
     fallback(false);
     return;

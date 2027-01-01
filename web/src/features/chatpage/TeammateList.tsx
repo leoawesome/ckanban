@@ -12,7 +12,7 @@ import { byBoard, newReply, oneLine, rowTime } from "./chatRows";
 import { makeMain } from "./makeMain";
 import { defaultTitle, modelWords } from "./modelWords";
 import { MateFace } from "./TicketRows";
-import { countGroups, needsText, pausedItself, STATE_WORDS, worksOn } from "./ticketWords";
+import { askWords, countGroups, countsFor, inGroup, needsText, pausedItself, STATE_WORDS, worksOn } from "./ticketWords";
 import type { ChatPageData } from "./useChatPage";
 import { asking, useQuestionList } from "./useQuestions";
 import { useSteady } from "./useSteady";
@@ -44,6 +44,15 @@ export function lastLine({ last, does }: PageChat, tickets: PageTicket[] | null)
   if (last.what === "reminder") return { text: last.text, status: { kind: "rest", words: "Reminder" } };
   const now = tickets?.find((x) => x.board === last.board && x.id === last.ticketId);
   return { text: last.text, status: now ? ticketStatus(now) : last.what === "done" ? DONE : null };
+}
+
+/** What the newest of the things that need the user asks: the row says it instead of the last message. Null: nothing waits. */
+function askNow(c: PageChat, tickets: PageTicket[] | null, questions: PageQuestion[], mates?: ReadonlySet<string>): string | null {
+  const all = [
+    ...questions.map((q) => ({ at: q.at, text: q.question })),
+    ...(tickets ?? []).filter((t) => inGroup(t) === "needs" && countsFor(t, c.bot, mates)).map((t) => ({ at: t.at ?? "", text: askWords(t) ?? t.title ?? "" })),
+  ];
+  return all.reduce<(typeof all)[number] | null>((a, b) => (a && a.at >= b.at ? a : b), null)?.text || null;
 }
 
 interface Mates {
@@ -89,24 +98,27 @@ function RowInside({ c, tickets, open, mates }: MateProps) {
   const questions = useQuestionList().list;
   const n = tickets ? countGroups(tickets, c.bot, mates) : null;
   const works = tickets ? worksOn(tickets, c.bot).length : 0;
+  const asked = asking(questions, c.bot), ask = askNow(c, tickets, asked, mates);
   const said = c.running ? { text: "Writing…", status: null } : lastLine(c, tickets);
-  const status = leadWords((n?.needs ?? 0) + asking(questions, c.bot).length, works) ?? said.status;
+  const status = leadWords((n?.needs ?? 0) + asked.length, works) ?? said.status;
+  const needs = status?.kind === "needs", text = needs && !c.running && ask ? oneLine(ask) : said.text;
   const model = modelWords(c.runsOn), replied = unread(c, open);
   return <>
     <span className="chatp-mate-face"><MateFace who={c.bot} size={40} />{works > 0 && <span className="chatp-works" />}</span>
     <span className="chatp-mate-text">
       <span className="chatp-mate-line">
-        <b>{c.label}</b>
-        {c.main && <span className="chatp-main" title="Main teammate"><StarIcon size={12} aria-hidden /><span className="sr-only">, Main teammate</span></span>}
+        <span className="chatp-mate-name"><b>{c.label}</b>{c.main && <span className="chatp-main" title="Main teammate"><StarIcon size={12} aria-hidden /><span className="sr-only">, Main teammate</span></span>}</span>
         {model && <span className="sr-only">, on {model}</span>}
         {works > 0 && <span className="sr-only">, working {onTickets(works)}</span>}
-        {c.fresh > 0 && <><span className="chatp-fresh" aria-hidden>{count(c.fresh)}</span><span className="sr-only">, {c.fresh} new</span></>}
-        {replied && <><span className="chatp-newreply" aria-hidden /><span className="sr-only">, new reply</span></>}
+        {c.fresh > 0 && <span className="sr-only">, {c.fresh} new</span>}
+        {replied && <span className="sr-only">, new reply</span>}
+        {c.last && <><span className="sr-only">, </span><time dateTime={c.last.at} title={fullTime(c.last.at)}>{rowTime(c.last.at)}</time></>}
       </span>
-      <span className="chatp-mate-line">
+      <span className={`chatp-mate-line${needs ? " asks" : ""}`}>
         <span className="sr-only">, </span>
-        <small>{status && <span aria-hidden={status.kind === "working" || undefined}><i className={status.kind}>{status.words}</i> · </span>}{said.text}</small>
-        {c.last && <time dateTime={c.last.at} title={fullTime(c.last.at)}>{rowTime(c.last.at)}</time>}
+        <small>{status && <span aria-hidden={status.kind === "working" || undefined}><i className={status.kind}>{status.words}</i> · </span>}{text}</small>
+        {c.fresh > 0 && <span className="chatp-fresh" aria-hidden>{count(c.fresh)}</span>}
+        {replied && <span className="chatp-newreply" aria-hidden />}
       </span>
     </span>
   </>;
@@ -262,7 +274,7 @@ export function TeammateButton(mates: Mates) {
         </span>
       </button>
       {shown === "list" && (
-        <Modal title="Teammates" onClose={close} focusDialog className="chatp-sheet"
+        <Modal title="Teammates" onClose={close} focusDialog className="chatp-sheet is-mates"
           beforeClose={<button type="button" className="btn ghost chatp-new" aria-label="New teammate" onClick={() => setShown("new")}><PlusIcon size={16} aria-hidden /> New</button>}>
           <MateRows {...mates} sheet onPick={(bot) => { close(); afterBackSteps(() => mates.onPick(bot)); }} />
         </Modal>

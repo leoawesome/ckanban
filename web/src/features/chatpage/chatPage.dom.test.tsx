@@ -99,7 +99,7 @@ test("the teammates: who is main, the last line, and what needs the user", async
   await open();
   const rows = () => [...document.querySelectorAll<HTMLElement>(".chatp-mate")];
   await until(() => rows()[0]?.textContent!.includes("Needs you"));
-  expect(rows()[0].textContent).toMatch(/^Pip, Main teammate, on Opus 5\.6.*, 2 new, Needs you · On it\.\d\d:\d\d$/);
+  expect(rows()[0].textContent).toMatch(/^Pip, Main teammate, on Opus 5\.6.*, 2 new, \d\d:\d\d, Needs you · Hours2$/);
   // Heard although the line says Needs you.
   expect(rows()[0].textContent).toContain(", working on 1 ticket");
   expect(rows()[1].textContent).toContain("Ready to check · Rose boxes");
@@ -159,10 +159,22 @@ test("the second line starts with what waits or runs: needing the user wins, and
   expect(await line([])).toEqual(["Two loaves left.", null]);
   expect(await line(["working"])).toEqual(["Working · Two loaves left.", "working"]);
   expect(await line(["working", "working"])).toEqual(["2 working · Two loaves left.", "working"]);
-  expect(await line(["asks", "working"])).toEqual(["Needs you · Two loaves left.", "needs"]);
+  expect(await line(["asks", "working"])).toEqual(["Needs you · T0", "needs"]);
   expect(await line(["asks", "stuck"], true)).toEqual(["2 need you · Writing…", "needs"]);
   expect(await line(["working"], true)).toEqual(["Working · Writing…", "working"]);
   expect(await line([], true)).toEqual(["Writing…", null]);
+});
+
+test("a row that needs the user shows its newest question, on two lines", async () => {
+  chats = [mate(PIP, "Pip", { last: { at, from: "teammate", text: "Handed it to Moss." } })];
+  all = [ticket("Hours", "asks", { ask: "Until when are we open on 24 December?" })];
+  await open();
+  await until(() => lead().querySelector(".chatp-mate-line.asks"));
+  expect(lead().querySelector(".asks > small")!.textContent).toBe("Needs you · Until when are we open on 24 December?");
+  all = [ticket("Hours", "done")];
+  await event({ type: "ticket.updated" });
+  await until(() => !lead().querySelector(".chatp-mate-line.asks"));
+  expect(lead().querySelector("small")!.textContent).toBe("Handed it to Moss.");
 });
 
 test("who works on a ticket has the dot and the word, not who handed it out; both go when its last ticket ends", async () => {
@@ -183,7 +195,7 @@ test("who works on a ticket has the dot and the word, not who handed it out; bot
   expect(others()[0].querySelector("small > [aria-hidden]")!.textContent).toBe("2 working · ");
   expect(others()[0].getAttribute("aria-description")).toBe("Moss\nOpus 5.6\nTwo loaves left.\nHours\nMenu");
   // A question of its own ticket stands in front; the dot stays.
-  await now([moss("Hours"), moss("Menu", "asks", { asksIn: MOSS })], [[false, "Two loaves left."], [true, "Needs you · Two loaves left."]]);
+  await now([moss("Hours"), moss("Menu", "asks", { asksIn: MOSS })], [[false, "Two loaves left."], [true, "Needs you · Menu"]]);
   await now([moss("Hours", "done")], [[false, "Two loaves left."], [false, "Two loaves left."]]);
   expect(others()[0].title).toBe("Moss\nOpus 5.6\nTwo loaves left.");
   expect(others()[0].hasAttribute("aria-description")).toBe(false);
@@ -1324,7 +1336,7 @@ test("a reply that came while he was in another chat has a dot, never the open c
   await open();
   expect(dots()).toEqual(["Moss"]);
   const row = document.querySelectorAll<HTMLElement>(".chatp-mate")[1];
-  expect(row.textContent).toMatch(/^Moss, on Opus 5\.6, new reply, Which one do you like\?/);
+  expect(row.textContent).toMatch(/^Moss, on Opus 5\.6, new reply, \d\d:\d\d, Which one do you like\?/);
   expect(row.classList.contains("unread")).toBe(true);
   expect(sent("/seen")).toEqual([]);
   row.click();

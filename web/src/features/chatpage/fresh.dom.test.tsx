@@ -221,7 +221,7 @@ async function drag(edge: HTMLElement, to: number, end = "pointerup") {
 
 test("the side columns: arrow keys, Shift, a drag and a double click; the widths hold after a reload", async () => {
   await open();
-  expect(widths()).toEqual(["300px", "380px"]);
+  expect(widths()).toEqual(["300px", "400px"]);
   expect(edges().map((e) => [e.getAttribute("role"), e.getAttribute("aria-label")])).toEqual([["separator", "Width of the teammates"], ["separator", "Width of the tickets"]]);
   await key(edges()[0], "ArrowRight");
   await key(edges()[1], "ArrowLeft", { shiftKey: true });
@@ -239,7 +239,7 @@ test("the side columns: arrow keys, Shift, a drag and a double click; the widths
   await open();
   expect(widths()).toEqual(["260px", "444px"]);
   edges()[1].dispatchEvent(new MouseEvent("dblclick", { bubbles: true })); await settled();
-  expect([widths(), localStorage.getItem("ckanban.chatpage.widths")]).toEqual([["260px", "380px"], '{"mates":260}']);
+  expect([widths(), localStorage.getItem("ckanban.chatpage.widths")]).toEqual([["260px", "400px"], '{"mates":260}']);
 });
 
 test("a narrow window drags the one side that shows, a phone none", async () => {

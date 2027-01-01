@@ -7,8 +7,8 @@ const BUTTONS = ".tk > .btn, .tk .qfoot, .tk-reply > .btn, .tk .quick-row";
 /** Space around the arrow. */
 const ROOM = 4;
 
-/** `shown`: the arrow stands there, by its look ("New" is wider); `rows`: changes with the chat's rows. The browser itself says what comes under it, so nothing is measured while the chat scrolls. */
-export function useAside(log: RefObject<HTMLElement | null>, shown: "arrow" | "new" | null, rows: unknown): boolean {
+/** `shown`: the arrow stands there, by its look ("New" is wider); `rows`: changes with the chat's rows; `covers`: what the message box covers, which moves the arrow. The browser itself says what comes under it, so nothing is measured while the chat scrolls. */
+export function useAside(log: RefObject<HTMLElement | null>, shown: "arrow" | "new" | null, rows: unknown, covers: number): boolean {
   const [under, setUnder] = useState(false);
   useEffect(() => {
     const el = log.current;
@@ -36,6 +36,6 @@ export function useAside(log: RefObject<HTMLElement | null>, shown: "arrow" | "n
     const size = new ResizeObserver(watch);
     size.observe(el, { box: "border-box" });
     return () => { io?.disconnect(); inRow.disconnect(); size.disconnect(); };
-  }, [log, shown, rows]);
+  }, [log, shown, rows, covers]);
   return under;
 }

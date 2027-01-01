@@ -91,7 +91,7 @@ import { FileLinksProvider, type OpenFile } from "../files/FileViewer";
 import { TicketWorkDetails } from "./TicketWorkDetails";
 import { TicketSheet, TicketExtras } from "./TicketSheet";
 import { WaitBanner, useGoalOnScreen, WhereWeAre, OldChatNote } from "./DrawerParts";
-import { frameBack, frameEscape, frameFull, inTicketFrame, useFrameHead } from "../../app/ticketFrame";
+import { besideChat, frameBack, frameEscape, frameFull, inTicketFrame, useFrameHead } from "../../app/ticketFrame";
 import { useWindowWidth } from "../../hooks/usePanels";
 import { asideFits, LINK_CHIPS, windowRoom, besideRoom, CHANGES_WIDTH, CHAT_ROOM, clampWidth, useSidebarWidth, usePanelWidth } from "./drawerLayout";
 import { namedStep } from "./toolTickets";
@@ -104,9 +104,11 @@ import { useDrawerTabs } from "./useDrawerTabs";
 import { timeAgo } from "../../lib/time";
 
 /** Ticket view: details on the left, the chat with Claude filling the right side. */
-export function TicketDrawer({ profile, ticket, tickets, familyHere = true, onOpenTicket, onClose: closeNow, backLabel, nested = false, nav, slideIn = true, beside = null, aside = null, tabRequest, huddleSeed, onOpenTeam, jobs, onOpenJobs, moveTo, onPin, onTrack, onMove, onWidth, onDirty, top, onWrite, onOpenShared }: {
+export function TicketDrawer({ profile, ticket, tickets, familyHere = true, onOpenTicket, onClose: closeNow, backLabel, nested = false, nav, slideIn = true, beside = null, aside = null, tabRequest, huddleSeed, onOpenTeam, jobs, onOpenJobs, moveTo, onPin, onTrack, onMove, onWidth, onDirty, top, onWrite, onOpenShared, fromChat = false }: {
   profile: Profile;
   ticket: Ticket;
+  /** A phone: it was opened from the Chat page and closes back to it. */
+  fromChat?: boolean;
   /** The board's tickets, for the planner/child links. */
   tickets: Ticket[];
   /** Its whole family is in `tickets`; false: some may still be loading. */
@@ -459,6 +461,10 @@ export function TicketDrawer({ profile, ticket, tickets, familyHere = true, onOp
   // Beside the Chat page's chat, also over the whole window: the header has that page's ‹ and full screen.
   const framed = inTicketFrame();
   const around = useFrameHead();
+  // Beside a teammate's chat that one leads, so this one is quieter. Over the whole window it is the only chat.
+  const quiet = framed ? (around ? !around.full : besideChat()) : fromChat;
+  /** Two short rows over the tabs: where ‹ leads and the status, then the title with ⋯. */
+  const twoRows = framed || fromChat;
   // Another width draws another header: the keyboard stays on the button that was pressed.
   const fullButton = useRef<HTMLButtonElement>(null);
   const fullPressed = useRef(false);
@@ -1105,6 +1111,8 @@ export function TicketDrawer({ profile, ticket, tickets, familyHere = true, onOp
     <button type="button" className="btn ghost head-back" onClick={nested ? onClose : frameBack} title={nested ? backLabel : undefined} aria-label={nested ? backLabel : undefined}>
       <ChevronLeftIcon size={16} /> <span>{nested ? "Back" : around.back}</span>
     </button>
+  ) : fromChat && !nested ? (
+    <button type="button" className="btn ghost head-back" onClick={onClose}><ChevronLeftIcon size={16} /> <span>Chat</span></button>
   ) : (phone || nested) && <button className="icon-btn phone-back" onClick={onClose} aria-label={backLabel ?? "Back to the board"}><ChevronLeftIcon size={20} /></button>;
   const headFull = inFrame && !around!.only && (
     <button ref={fullButton} type="button" className="icon-btn head-full" aria-label={around!.full ? "Back beside the chat" : "Full screen"} title={around!.full ? "Back beside the chat (Esc)" : "Full screen"}
@@ -1167,7 +1175,7 @@ export function TicketDrawer({ profile, ticket, tickets, familyHere = true, onOp
     <ChatTeammate.Provider value={settings.who ? { handle: settings.who, name: claude } : null}><DeskName.Provider value={unnamed ? UNNAMED : sits}>
     <FileLinksProvider slug={slug} ticketId={ticket.id} ticket={ticket} back={tab === "chat" && !sheet ? "Chat" : undefined}
       ticketWidth={phone ? undefined : width} view={tab} panel={panelRef} onOpen={closeDetails} onDirty={onFileDirty} fileRef={openFile}>
-    <div ref={wrapRef} className={`drawer-wrap${slideIn ? "" : " no-fade"}${leaving ? " leaving" : ""}${beside ? " beside-panels" : ""}${!beside && top ? " below-top" : ""}`}
+    <div ref={wrapRef} className={`drawer-wrap${quiet ? " quiet-chat" : ""}${slideIn ? "" : " no-fade"}${leaving ? " leaving" : ""}${beside ? " beside-panels" : ""}${!beside && top ? " below-top" : ""}`}
       // A custom property, not an inline top: useKeyboardFit clears the wrap's inline top when it mounts.
       style={beside ? { right: beside.right, top: beside.top } : top ? ({ "--drawer-top": `${top}px` } as CSSProperties) : undefined} onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
       <aside ref={panelRef} className={`panel ${aside && phone ? "aside-full " : ""}${dragging ? "resizing" : ""} ${slideIn ? "" : "no-slide"}${leaving ? " leaving" : ""}`} role="dialog" aria-modal="true" aria-label={ticket.title} style={{ width }} tabIndex={-1}>
@@ -1220,7 +1228,7 @@ export function TicketDrawer({ profile, ticket, tickets, familyHere = true, onOp
                 </div>}
               </div>
             )}
-            {phone && framed ? headFull : <>
+            {phone && twoRows ? headFull : <>
               {jobChip}
               {!phone && <ShareButton slug={slug} ticket={ticket} ai={claude} />}
               {menu}
@@ -1235,7 +1243,7 @@ export function TicketDrawer({ profile, ticket, tickets, familyHere = true, onOp
               <button ref={headerTitle} type="button" className="ticket-title" onClick={() => setSheet("open")} aria-haspopup="dialog"
                 aria-label={`Ticket details: ${title || ticket.title}`}><b className="pw-title">{title || ticket.title}</b></button>
             </div>
-            {framed && <>{jobChip}{menu}</>}
+            {twoRows && <>{jobChip}{menu}</>}
           </div>}
           {/* Phones: the "Same files" warning gets its own slim line under the title (desktop: in the status line). */}
           {phone && (sameFilesOthers(ticket).length > 0 || !!bigChangeOf(ticket)) && (
@@ -1320,7 +1328,7 @@ export function TicketDrawer({ profile, ticket, tickets, familyHere = true, onOp
                 inDrawer
                 onOpenTasks={tabs.includes("family") ? () => openTab("family") : undefined}
                 huddle={huddle} meetingResult={meetingResult} onOpenHuddle={() => setTab("huddle")} onOpenTeam={onOpenTeam}
-                onOpenOutput={openOutput} formRequest={formRequest} onFormCount={onFormCount} onNeed={setNeed} askRequest={askRequest} turnBar={turnBar} onWrite={onWrite} />
+                onOpenOutput={openOutput} formRequest={formRequest} onFormCount={onFormCount} onNeed={setNeed} askRequest={askRequest} turnBar={turnBar} onWrite={onWrite} quiet={quiet} />
               </>
             )}
           </div>

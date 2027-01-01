@@ -1,6 +1,6 @@
 # rail
 
-The computer's page buttons (`Rail.tsx`): a column of icons over the full height at the window's left edge, on every page. From the top: Board, Chat (while the Chat page is on), Schedules, Team, Memory, Dreaming, a short line, New ticket as an outlined +; Board settings at the bottom. The page showing has a soft tint. Phones don't show it: they use the labelled bottom bar (`app/PhoneNav.tsx`).
+The computer's page buttons (`Rail.tsx`): a column of icons over the full height at the window's left edge, on every page. From the top: Board, Chat (while the Chat page is on), Schedules, Team, Memory, Dreaming, a short line, New ticket as an outlined +; Board settings at the bottom. The column is one step darker than every page (`--rail-bg`); the page showing is a light tile in it. Phones don't show it: they use the labelled bottom bar (`app/PhoneNav.tsx`).
 
 - **Counts:** `badge` is the number on the icon, `says` what it means. On the Chat page Board and Chat have no number and on the board Board has none, since the page shows them; `says` stays in the name.
 - **Names:** hover or keyboard focus shows the name, the key and `says` to the right of the icon. The column scrolls in a low window, so a tip is fixed to the window at its icon's height (`--tip-y`).

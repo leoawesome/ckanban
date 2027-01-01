@@ -84,6 +84,7 @@ import { namedCard } from "../board/needMe";
 import { failedLine } from "../../lib/failedLine";
 import { FORM_GAP, jumpAfterScroll, SHOW_JUMP, stickAfterScroll } from "./chatFollow";
 import { useChatFollow } from "../../hooks/useChatFollow";
+import { useCovered } from "../../hooks/useCovered";
 import { FileLinkContext } from "../../lib/fileLinkContext";
 import { StallActions, stallWait } from "../../components/StallActions";
 import { useSnippetPicker } from "../board/SnippetPicker";
@@ -144,7 +145,9 @@ const OutsideAvatar = () => <span className="turn-av outside-av" aria-hidden><Te
 /** How long the typing bubble stays out of view before the docked fox row stands in for it. */
 const DOCK_AFTER_MS = 250;
 
-export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenOutput, onError, onDeleted, onPendingProposal, huddle = null, meetingResult = null, onOpenHuddle, onOpenTeam, onFilesChanged, contextRequest = 0, formRequest = 0, onFormCount, inDrawer, turnBar, boardAi = null, onNeed, askRequest, onWrite }: {
+export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenOutput, onError, onDeleted, onPendingProposal, huddle = null, meetingResult = null, onOpenHuddle, onOpenTeam, onFilesChanged, contextRequest = 0, formRequest = 0, onFormCount, inDrawer, turnBar, boardAi = null, onNeed, askRequest, onWrite, quiet = false }: {
+  /** It stands beside a teammate's chat or was opened from it: the quieter look (`.quiet-chat`), and the box says what it answers. */
+  quiet?: boolean;
   /** The board's AI, for a ticket that inherits it (its chat's AI wins once there is one). */
   boardAi?: ProviderId | null;
   /** A Date.now() stamp: a new one opens the Context panel (the ticket ⋯ menu's Context item). */
@@ -334,13 +337,19 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
   const formEnds = useRef(false);
   /** Kept at the place he was reading for a moment (below): cards loading there are no new messages. */
   const holding = useRef(false);
-  const { stickToBottom, lastGap, pressing, noteScroll, endOf, gapOf } = useChatFollow(scroller, () => { if (!holding.current) setJump((j) => (j?.fresh ? j : { fresh: true })); },
+  /** How much of the log's bottom lies behind the message box and what stands over it. */
+  const under = useRef(0);
+  const { stickToBottom, lastGap, pressing, noteScroll, endOf, gapOf, resized } = useChatFollow(scroller, () => { if (!holding.current) setJump((j) => (j?.fresh ? j : { fresh: true })); },
     () => {
       if (formEnds.current) return openFormEl();
       // Nor past the card whose text he is typing in.
       const card = document.activeElement?.closest<HTMLElement>(".send-edit")?.closest<HTMLElement>(".send-card");
       return card && scroller.current?.contains(card) ? card : undefined;
-    });
+    }, under);
+  const over = useRef<HTMLDivElement>(null);
+  const covers = useCovered(over, under, resized);
+  /** Out of sight counts from 40px of a card on; what is behind the box is out of sight too. */
+  const inSight = `-40px 0px ${-(40 + covers)}px`;
   const keepOffset = useRef<number | null>(null);
   const refreshTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   // When the run last ended (null while it runs): finished replies wait for their saved copy until a little after.
@@ -430,6 +439,19 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
     }
   }, [phone]);
   useLayoutEffect(growDraft, [draft, growDraft]);
+  // At another width the text takes other lines: full screen, a dragged edge. Measured half way, an empty box stayed tall.
+  useEffect(() => {
+    const el = composer.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    let width = el.clientWidth;
+    const observer = new ResizeObserver(() => {
+      if (el.clientWidth === width) return;
+      width = el.clientWidth;
+      growDraft();
+    });
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [growDraft]);
 
   // When the keyboard or draft changes height, bring the recipients back above the
   // pinned composer. Leave manual scrolling alone between size changes.
@@ -663,7 +685,7 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
       card.focus({ preventScroll: true });
     }
     holding.current = true;
-    holdAt(el, card, Math.max(FORM_GAP, (el.clientHeight - card.offsetHeight) / 2), () => false, () => { holding.current = false; });
+    holdAt(el, card, Math.max(FORM_GAP, (el.clientHeight - under.current - card.offsetHeight) / 2), () => false, () => { holding.current = false; });
   };
   useLayoutEffect(() => {
     const key = `${slug}/${ticket.id}`;
@@ -711,7 +733,7 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
       return;
     }
     if (keepOffset.current !== null) {
-      el.scrollTop = el.scrollHeight - keepOffset.current;
+      el.scrollTop = el.scrollHeight - under.current - keepOffset.current;
       keepOffset.current = null;
     } else if (stickToBottom.current && !pressing.current) el.scrollTop = endOf(el);
     else if (newReply && !stickToBottom.current) {
@@ -882,7 +904,7 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
     setLoadingEarlier(true);
     try {
       const r = await api.conversation(slug, ticket.id, page.start);
-      keepOffset.current = scroller.current ? scroller.current.scrollHeight - scroller.current.scrollTop : null;
+      keepOffset.current = scroller.current ? scroller.current.scrollHeight - under.current - scroller.current.scrollTop : null;
       setPage((prev) => ({ entries: [...r.entries, ...(prev?.entries ?? [])], start: r.start }));
     } finally {
       setLoadingEarlier(false);
@@ -921,10 +943,10 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
     const form = openCount ? openFormEl() : undefined;
     if (!root || !form || typeof IntersectionObserver === "undefined") return setFormOnScreen(true);
     // On screen while at least 40px of it shows inside the log (a sliver at an edge doesn't count).
-    const io = new IntersectionObserver(([e]) => setFormOnScreen(e.isIntersecting), { root, rootMargin: "-40px 0px" });
+    const io = new IntersectionObserver(([e]) => setFormOnScreen(e.isIntersecting), { root, rootMargin: inSight });
     io.observe(form);
     return () => io.disconnect();
-  }, [openAt, openCount, page === null, entries.length]);
+  }, [openAt, openCount, page === null, entries.length, inSight]);
   const [resultOnScreen, setResultOnScreen] = useState(true);
   // Whether Claude's typing bubble shows in the log (the docked fox row stands in for it when it doesn't).
   const [liveInView, setLiveInView] = useState(true);
@@ -1460,10 +1482,10 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
       : boxKind ? [...(root?.querySelectorAll(OPEN_BOX[boxKind]) ?? [])].at(-1) : null;
     if (phone && page && boxKind && !el) return setSendOnScreen(false);
     if (!root || !el || typeof IntersectionObserver === "undefined") return setSendOnScreen(true);
-    const io = new IntersectionObserver((l) => setSendOnScreen(l.at(-1)!.isIntersecting), { root, rootMargin: "-40px 0px" });
+    const io = new IntersectionObserver((l) => setSendOnScreen(l.at(-1)!.isIntersecting), { root, rootMargin: inSight });
     io.observe(el);
     return () => io.disconnect();
-  }, [phone, toSend, boxKind, sendPlace, blocks.length, entries.length, page === null]);
+  }, [phone, toSend, boxKind, sendPlace, blocks.length, entries.length, page === null, inSight]);
   const needNow: Omit<ChatNeed, "answer"> | null = need
     ? { detail: need.detail, label: needGoal?.button === REPLY ? "Answer" : needGoal?.button ?? "Answer", onScreen: need.to === "form" ? formOnScreen : !(toSend || boxKind) || sendOnScreen, found: null }
     : onNeed && found ? { detail: "", label: "See them", onScreen: resultOnScreen, found } : null;
@@ -1493,7 +1515,7 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
     const onScreen = () => {
       const a = line.getBoundingClientRect();
       const b = root.getBoundingClientRect();
-      return a.bottom > b.top && a.top < b.bottom;
+      return a.bottom > b.top && a.top < b.bottom - covers;
     };
     const io = new IntersectionObserver((list) => {
       const e = list.at(-1);
@@ -1505,13 +1527,13 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
       later = setTimeout(() => {
         if (line.isConnected && !onScreen()) setLiveInView(false);
       }, DOCK_AFTER_MS);
-    }, { root });
+    }, { root, rootMargin: `0px 0px ${-covers}px` });
     io.observe(line);
     return () => {
       clearTimeout(later);
       io.disconnect();
     };
-  }, [!!dockLine, stepsLive, workingRow, blocks.length, pending.length, queued.length, page === null]);
+  }, [!!dockLine, stepsLive, workingRow, blocks.length, pending.length, queued.length, page === null, covers]);
   // A tap on the docked row: back to the live bubble. When the typing bubble's step list is open, the bubble heads that
   // list, so the bottom of the chat is the end of the list, not the bubble: fold the list first, then the bubble is
   // the last thing in the chat again and the row goes away.
@@ -1614,7 +1636,7 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
   const nowView = deskView(ticket, ai.id, { phone, now: Date.now(), need: asks, handle: botName });
   // Who the box talks to, by its handle (a teammate, or the AI itself).
   const sitter = nowView.who && !nowView.unnamed ? `@${nowView.who}` : claude;
-  const boxSays = refine || (running && caps.steer) || (formWaiting && !running && !restsHere) ? null : boxWords(nowView, ticket.desk, phone, Date.now());
+  const boxSays = refine || (running && caps.steer) || (formWaiting && !running && !restsHere) ? null : boxWords(nowView, ticket.desk, phone, Date.now(), quiet);
   const toolNoteMore = withYouTool(ticket)
     ? "This step talks to you in its feature's chat too; what you say here or there goes straight to it."
     : "What you say here is passed to it.";
@@ -1665,7 +1687,7 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
 
   return (
     <ChatTeammate.Provider value={ownerId ? { handle: ownerId, name: claude } : null}>
-    <div className="chat ticket-chat">
+    <div className="chat ticket-chat floats">
       {/* Another AI than Claude: one line on what this ticket can't do; a tap opens the reason for each. */}
       {!inDrawer && ai.id !== "claude" && <AiNote name={aiName} caps={caps} />}
       {/* A log for screen readers, but quiet: replies are announced once by ReplyAnnouncer, not chunk by chunk. */}
@@ -1886,6 +1908,7 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
           </button>
         )}
       </div>
+      <div className="chat-over" ref={over}>
       <div className="chat-jump">
         {waiting.length > 0 && <WaitingButton items={waiting} onPick={pickWaiting} />}
         {jump && !docked && <JumpLatest fresh={jump.fresh} onClick={() => toBottom()} />}
@@ -1940,7 +1963,7 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
           "aria-label": aside ? `Ask ${sitter} a side question` : running && caps.steer ? `Steer ${sitter}` : `Message ${sitter}`,
           onFocus: () => setBoxFocus(true),
           placeholder: aside ? "Ask about this ticket" : boxSays ? boxSays : formWaiting && !running ? (phone ? "Or reply here…" : `Or reply to ${sitter} here instead…`)
-            : running && caps.steer ? `Steer ${sitter}…` : refine && !running && newestReply < 0 ? "Describe your idea…" : `Message ${sitter}${personChat.people.length === 1 ? ` or @${personChat.people[0].name}` : ""}`,
+            : running && caps.steer ? `Steer ${sitter}…` : refine && !running && newestReply < 0 ? "Describe your idea…" : quiet ? "Reply in this ticket" : `Message ${sitter}${personChat.people.length === 1 ? ` or @${personChat.people[0].name}` : ""}`,
           ...(slash.aria ?? snippets.aria ?? {}),
           onSelect: () => { snippets.handlers.onSelect(); slash.handlers.onSelect(); },
           onBlur: () => { setBoxFocus(false); snippets.handlers.onBlur(); slash.handlers.onBlur(); },
@@ -1979,9 +2002,10 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
         context={(caps.contextPanel || caps.contextTotal) && <ContextChip slug={slug} kind="ticket" id={ticket.id} ai={claude}
           openRequest={Math.max(contextRequest, contextLocal)} />}
       />
+      </div>
       {sheetTask && (
         <TaskSheet slug={slug} task={sheetTask} onClose={sheet.close} onOpenFull={() => onOpenTicket(sheetTask.id)}>
-          <Chat key={sheetTask.id} slug={slug} ticket={sheetTask} tickets={tickets} onOpenTicket={onOpenTicket} onError={onError} boardAi={boardAi} />
+          <Chat key={sheetTask.id} slug={slug} ticket={sheetTask} tickets={tickets} onOpenTicket={onOpenTicket} onError={onError} boardAi={boardAi} quiet={quiet} />
         </TaskSheet>
       )}
     </div>
