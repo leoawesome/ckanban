@@ -1,5 +1,7 @@
 # chatpage
 
+Before finishing, walk the [Chat page checklist](../../../screen-checklists.md#chat-page).
+
 The Chat page: the user talks to one main teammate for all boards and opens and answers every ticket beside the chat. It is there from the start, also without any board (without a teammate it offers to add one), until the user switches "Chat page" off (Team, Defaults, All boards). The server's side is `rust/board/src/chatpage/`; the contract is `contracts/api.md`, section "Chat page".
 
 - `ChatPage.tsx`: puts the parts in place, for a computer (teammates, chat, tickets) and a phone (chat, with one row on top: who is open, the tickets that need something, ⋯).

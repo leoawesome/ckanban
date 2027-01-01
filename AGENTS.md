@@ -35,6 +35,7 @@ Many users don't know git. Their project may be a plain folder, a git repo with 
 ## Every UI change
 
 Details and commands for each rule are in [web/README.md](web/README.md).
+- Finish changes to the Chat page, ticket chat or any shared style or part by walking [the screen checklists](web/screen-checklists.md). A new bug there adds or sharpens a line with its fix.
 - It works on desktop and phone (about 390px, touch). Before landing, take and look at screenshots of every changed screen at both sizes, in light and dark, and with the keyboard open where a phone screen has a text field.
 - It follows the design system: the UI UX Pro Max skill with its pre-delivery checklist, `design-system/kanban/MASTER.md`, existing components and tokens.
 - Design options and mockups show phone and desktop, and start from the real screen.

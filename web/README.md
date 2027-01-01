@@ -47,6 +47,10 @@ The board is used on phones as much as on a Mac.
 - If a phone screen has a text field, also look at it with the keyboard open: open the practice board with `size: "390x465"`.
 - Phone basics: tap targets at least 40-44px, 16px text in fields (no iPhone zoom), no sideways scroll, nothing hidden behind the keyboard. Dialogs use `Modal.tsx`, which already gives the phone sheet, keyboard fit and swipe to close; long settings windows follow the Automations window (list then detail on phone).
 
+## Chat checks
+
+For either chat or a shared part, follow the [screen checklists](screen-checklists.md).
+
 ## The practice board
 
 To look at a screen or try a change, start `bun run practice-board <mixed|feature|chat|cards|new|huddle|usage|ais>` in the background: a safe trial board with sample tickets and stand-in AIs. It needs a built page (`bun run build:web`) and gets its own server, so a ticket that changes nothing in `rust/` needs no `cargo build`. It prints its address and removes everything when you stop it. Don't write your own script, and never start a trial server on a real project folder or `~/.claude-kanban`.
