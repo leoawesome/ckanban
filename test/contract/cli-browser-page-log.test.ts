@@ -3,7 +3,7 @@
 // tools reach Chrome through a small go-between, which writes down when listening goes on and off and which page is there.
 // Without Chrome the tests are skipped.
 import { afterAll, beforeAll, beforeEach, describe, expect, setDefaultTimeout, test } from "bun:test";
-import { existsSync, mkdirSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Subprocess } from "bun";
 import { CLI_CMD } from "./daemon";
@@ -28,6 +28,8 @@ const last = (s: string) => s.split("\n").at(-1)!;
 const SWITCHES = /^(Runtime|Network|Log)\.(enable|disable)$/;
 
 let sb: Sandbox;
+/** Where this Chrome saves files. */
+let saved: string;
 let chrome: Subprocess;
 let site: ReturnType<typeof Bun.serve>;
 let between: ReturnType<typeof Bun.serve>;
@@ -68,7 +70,10 @@ describe.skipIf(!CHROME)("the page log and hover of a board browser", () => {
     sb = sandbox("ck-page-log-");
     const dir = join(sb.root, "chrome");
     const via = join(sb.root, "between");
-    for (const d of [dir, via]) mkdirSync(d, { recursive: true });
+    saved = join(sb.root, "downloads");
+    for (const d of [join(dir, "Default"), via, saved]) mkdirSync(d, { recursive: true });
+    // Without this Chrome saves in the user's own Downloads, also with a profile of its own.
+    writeFileSync(join(dir, "Default", "Preferences"), JSON.stringify({ download: { default_directory: saved, prompt_for_download: false } }));
     site = Bun.serve({
       hostname: "127.0.0.1", port: 0,
       async fetch(req) {
@@ -372,6 +377,10 @@ describe.skipIf(!CHROME)("the page log and hover of a board browser", () => {
       expect(seen).toEqual(["Runtime.disable", "Log.disable", "Network.disable", "Runtime.enable", "Log.enable", "Network.enable"]);
       await js("() => { console.error('still heard'); return 1 }");
       expect(await log("errors")).toContain("still heard");
+      // Both files are in the test's own folder, so not in the user's Downloads. Chrome may leave one as "Unconfirmed ....crdownload".
+      const files = () => readdirSync(saved).filter((f) => /\.(bin|crdownload)$/.test(f)).length;
+      for (let i = 0; i < 100 && files() < 2; i++) await Bun.sleep(100);
+      expect(files()).toBe(2);
     });
   });
 
