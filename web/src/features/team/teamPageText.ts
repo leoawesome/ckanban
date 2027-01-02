@@ -1,5 +1,8 @@
 // Words and small rules of the Team screen: the list's order, filters and "where" line, a place's words on a teammate's
 // page, and the hand-over's defaults. Pure: no DOM, no React, no api import (the root typecheck reaches it via tests).
+import type { Attention } from "../../lib/api/types/helper";
+import { needAction, needKind } from "../board/needMe";
+import { resultBadge } from "../files/taskResults";
 import type { DeskState } from "../desk/desk";
 
 /** The parts of a teammate (GET /teammates) these rules read. */
@@ -158,8 +161,17 @@ export function everyoneResting(list: MateFacts[], clock: (iso: string) => strin
 /** Nobody can work and nobody is resting with a time: no AI is signed in (the design's "Nobody can work yet"). */
 export const nobodyCanWork = (list: MateFacts[]): boolean => list.length > 0 && list.every((m) => !m.canWork && !m.restsTill);
 
+/** What the row uses to explain why a ticket needs attention. */
+interface DeskReason {
+  kind?: string;
+  state?: string;
+  attention?: Attention | null;
+  outcome?: string | null;
+  note?: string | null;
+}
+
 /** A place on a teammate's page (GET teammates/:name/now). */
-export interface PlaceFacts {
+export interface PlaceFacts extends DeskReason {
   kind: "desk" | "task" | "visit" | "meeting" | "chat";
   state: string;
   note: string | null;
@@ -169,7 +181,22 @@ export interface PlaceFacts {
   since?: string | null;
 }
 
-/** A place needs the user's answer. */
+/** The same reason on Right now and in both handovers. Only the row has a button. */
+export function placeNeed({ kind, state, attention, outcome, note }: DeskReason) {
+  if (state === "pick") return { text: "Resting. Pick who carries on", button: "Pick" };
+  if (state === "back") return { text: "Huddle", button: "Open huddle" };
+  if (kind === "meeting") return { text: note || "Needs you", button: "Open" };
+  if (kind === "task" && (outcome === "needs_input" || outcome === "blocked" || outcome === "failed")) {
+    return { text: resultBadge({ outcome }).text, button: outcome === "needs_input" ? "Open" : "See why" };
+  }
+  if (!attention) return { text: "Needs you", button: "Open" };
+  // Unlike a failed card, this line doesn't print the error, so keep the "See why" action.
+  const button = needAction({ attention }).label;
+  const question = attention.kind === "questions" && (button === "Answer" || button === "Reply");
+  return { text: question ? "Needs your answer" : needKind({ attention }).text, button };
+}
+
+/** A place needs the user. */
 export const placeNeeds = (p: Pick<PlaceFacts, "state">) => p.state === "need" || p.state === "pick" || p.state === "back";
 
 /** The face's state for a place. */
@@ -194,19 +221,18 @@ const minutes = (since: string | null | undefined, now: number): string | null =
 
 /** The grey line under a place's title: "Working, 12 min", "Needs your answer", "Resting, carries on by itself at 17:30". */
 export function placeNote(p: PlaceFacts, clock: (iso: string) => string, now = Date.now()): string {
+  if (placeNeeds(p)) return placeNeed(p).text;
+  if (p.state === "working" && p.attention?.kind === "stalled") return p.attention.label;
   const till = tillText(p.restsTill, clock, now);
   const took = minutes(p.since, now);
   if (p.kind === "visit") return p.state === "rest" ? `Visiting, rests till ${till ?? "later"}` : `Visiting${took ? `, asked ${took === "just now" ? took : `${took} ago`}` : ""}`;
   if (p.kind === "meeting") {
     const how = p.steps ? `${p.step ?? 0} of ${p.steps} done` : p.note ?? "Just started";
-    return p.state === "rest" ? `Resting, answers at ${till ?? "its reset"}` : p.state === "need" ? "Needs your answer" : `${p.note && p.steps ? `${p.note}, ` : ""}${how}`;
+    return p.state === "rest" ? `Resting, answers at ${till ?? "its reset"}` : `${p.note && p.steps ? `${p.note}, ` : ""}${how}`;
   }
   if (p.kind === "chat") return `Chatting with you${took ? `, ${took}` : ""}`;
   switch (p.state) {
     case "working": return `${p.kind === "task" ? "A task, working" : "Working"}${took && took !== "just now" ? `, ${took}` : ""}`;
-    case "need": return "Needs your answer";
-    case "pick": return "Resting. Pick who carries on";
-    case "back": return "Back. Say when to start";
     case "rest": return till ? `Resting, carries on by itself at ${till}` : "Resting";
     case "done": return p.note ?? "Done";
     default: return p.note ?? "Waiting";
@@ -276,10 +302,14 @@ export function handleHint(handle: string, problem: string | null): string {
 }
 
 /** Where a desk being handed over stands. */
-export function deskStepText(i: { status?: string; state?: string; outcome?: string | null; running?: boolean; step?: number | null; steps?: number | null }): string {
+export function deskStepText(i: DeskReason & { status?: string; running?: boolean; step?: number | null; steps?: number | null }): string {
+  if (i.state && placeNeeds({ state: i.state })) {
+    const steps = stepText({ step: i.step ?? 1, steps: i.steps ?? null });
+    return placeNeed(i).text + (steps ? `, step ${steps}` : "");
+  }
+  if (i.attention?.kind === "stalled") return i.attention.label;
   if (i.steps) return `From step ${Math.min(i.steps, i.step ?? 1)} of ${i.steps}`;
   if (i.running) return "Working now";
-  if (i.state === "need") return "Needs your answer";
   if (i.status === "review" && i.outcome === "stopped") return "Stopped";
   if (i.status === "review" || i.state === "done") return "Ready for review";
   if (i.status === "planning") return "Planning";

@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import type { AiRemoval, RemovalTeammate } from "../../lib/api/types/providers";
 import type { HandoverItem } from "../../lib/api/types/huddle";
-import { choices, NO_PICKS, removalBody, teammateNote, undoneText, unused } from "./aiRemovalText";
+import { choices, NO_PICKS, removalBody, takeNote, teammateNote, undoneText, unused } from "./aiRemovalText";
 
 const item = (key: string, over: Partial<HandoverItem> = {}) => ({ key, title: key, board: "shop", boardName: "Shop", takers: ["cody", "mira", "pip"], suggested: "pip", ...over }) as unknown as HandoverItem;
 const mate = (id: string, over: Partial<RemovalTeammate> = {}): RemovalTeammate =>
@@ -42,4 +42,17 @@ test("nothing uses it, and what Undo left as it is", () => {
   expect(unused(view([mate("cody")]))).toBe(false);
   expect(undoneText("Codex", 0, [])).toBeNull();
   expect(undoneText("Codex", 1, ["cody"])).toBe("Codex is back. 1 ticket stays with who has it now, and @cody stays deleted.");
+});
+
+test("AI removal shows the reason for a desk and a task", () => {
+  const desk = item("one", { kind: "desk", state: "need", attention: { kind: "blocked", label: "Blocked", since: "" } });
+  const task = item("two", { kind: "task", state: "need", outcome: "needs_input" });
+  expect(takeNote({ ...desk, desk: true }, [desk, task], null).text).toBe("Blocked");
+  expect(takeNote({ ...task, desk: true }, [desk, task], null).text).toBe("Has a question");
+});
+
+test("a stalled handover still warns that the run stops", () => {
+  const label = "Stalled · no output for 12 min";
+  const i = item("one", { kind: "desk", state: "working", running: true, attention: { kind: "stalled", label, since: "" } });
+  expect(takeNote({ ...i, desk: true }, [i], "pip")).toEqual({ text: `${label}: it stops, then @pip carries on`, warn: true });
 });

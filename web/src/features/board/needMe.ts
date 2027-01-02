@@ -2,7 +2,7 @@
 import type { SendCard } from "../../lib/api";
 import { CHECK, attentionGoal, runFailed } from "./attentionGoal";
 
-interface Waiting { status: string; outcome?: string | null; error?: string | null; recovery?: string | null; attention?: { kind: string; label: string; step?: string } | null;
+interface Waiting { status?: string; outcome?: string | null; error?: string | null; recovery?: string | null; attention?: { kind: string; label: string; step?: string } | null;
   cardWrite?: { uuid?: string; before?: unknown } | null; session?: { pendingProposalId?: string } | null; }
 
 /**
@@ -61,7 +61,11 @@ export function messageLine(t: Waiting & { sendCards?: Pick<SendCard, "state" | 
 }
 
 /** Shorter words than the open ticket's button, so the button fits beside the teammate and the status. */
-const SHORT: Record<string, string> = { "Answer questions": "Answer", "See what went wrong": "See why", "See what is needed": "See why" };
+const SHORT: Record<string, string> = {
+  "Answer questions": "Answer", "See what went wrong": "See why", "See what is needed": "See why",
+  "Review proposal": "Review", "Review proposed teammate": "Review", "Review proposed squad": "Review",
+  "Review proposed automation": "Review", "Confirm deleting a schedule": "Review", "Review a suggestion for your alerts": "Review",
+};
 
 /**
  * The card's one button: Mark done for work that is ready to check (a row click opens it), else what attentionGoal()

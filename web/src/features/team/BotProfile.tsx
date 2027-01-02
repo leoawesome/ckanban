@@ -497,7 +497,7 @@ export function BotProfile({ slug, id, ais, refreshTeam, onAccounts, layout, job
             onClick={open("agent")} />
           <Line lead={<BoardIcon size={16} />} title="Home board" value={home.homeBoard?.name ?? "None"} onClick={open("home")} />
           {page && mate && <Line lead={<StarIcon size={16} />} title="Main teammate on Chat"
-            sub={mate.main ? "Your main teammate on Chat" : "Your first chat, on all boards"}
+            sub={mate.main ? undefined : "Your first chat, on all boards"}
             right={!mate.main && <button className="btn" onClick={() => void makeMain(page, mate)}>Make main</button>} />}
         </>,
         knowledge: home && <>

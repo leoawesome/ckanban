@@ -1,3 +1,4 @@
+import type { Attention } from "./helper";
 import { copy } from "../request";
 import type { PlanUsed } from "./usage";
 import type { ProviderModel } from "./providers";
@@ -550,6 +551,8 @@ export interface Teammates {
 
 /** One place a teammate is now (GET teammates/:name/now). */
 export interface TeammatePlace {
+  attention?: Attention | null;
+  outcome?: string | null;
   kind: "desk" | "task" | "visit" | "meeting" | "chat";
   ticketId: string | null;
   huddleId: string | null;
@@ -587,6 +590,7 @@ export interface HandoverPerson {
 }
 
 export interface HandoverItem {
+  attention?: Attention | null;
   key: string;
   kind: string;
   title: string;

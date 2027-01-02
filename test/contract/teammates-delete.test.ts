@@ -127,6 +127,22 @@ describe("jobs", () => {
 });
 
 describe("right now", () => {
+  test("blocked desk keeps its reason in both views and sorts before finished work", async () => {
+    await add("three", "scout");
+    const tag = s.set("locked", [{ status: "blocked", summary: "No access." }]);
+    const t = await ticket("three", { body: tag, status: "ready", teammate: "scout" });
+    const { attention } = await settled(d, "three", t.id, row => row.outcome === "blocked");
+    expect(attention.kind).toBe("blocked");
+    const w = await working("three", "scout", "checking");
+    w.gate.release();
+    await settled(d, "three", w.id);
+    const v = await ok("GET", `${P("three")}/teammates/scout/now`);
+    expect(v.places.map((p: any) => [p.ticketId, p.state])).toEqual([[t.id, "need"], [w.id, "done"]]);
+    expect(v.counts).toMatchObject({ desks: 2, needsYou: 1 });
+    expect(v.places[0]).toMatchObject({ attention, outcome: "blocked", note: attention.label });
+    expect((await handover("three", "scout")).desks.find((p: any) => p.ticketId === t.id)).toMatchObject({ attention, outcome: "blocked", state: "need" });
+  }, 60_000);
+
   test("a desk at work, one that waits and the counts", async () => {
     await add("three", "walker");
     const w = await working("three", "walker", "walks");

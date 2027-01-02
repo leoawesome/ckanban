@@ -54,6 +54,12 @@ impl Teammates {
                     }
                     // What it does, or what it waits for.
                     p.insert("note".into(), b.get("doing").or_else(|| attention.get("label")).cloned().unwrap_or(Value::Null));
+                    if !attention.is_null() {
+                        p.insert("attention".into(), attention);
+                    }
+                    if let Some(outcome) = t.s("outcome") {
+                        p.insert("outcome".into(), outcome.into());
+                    }
                     out.push((who.to_string(), Value::Object(p)));
                 }
             }

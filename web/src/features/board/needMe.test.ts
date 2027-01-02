@@ -96,3 +96,9 @@ test("a written plan that waits for a word says Plan ready and leads to it; any 
   expect(needKind({ ...plan, attention: { kind: "questions", label: "3 questions" } }).text).toBe("Questions");
   expect(needAction({ ...plan, status: "review", attention: { kind: "review", label: "Ready" } }).label).toBe("Mark done");
 });
+
+test("all six proposal actions fit on the card", () => {
+  for (const label of ["Review proposal", "Review proposed teammate", "Review proposed squad", "Review proposed automation", "Confirm deleting a schedule", "Review a suggestion for your alerts"]) {
+    expect(needAction({ attention: { kind: "proposal", label } })).toEqual({ label: "Review", done: false });
+  }
+});

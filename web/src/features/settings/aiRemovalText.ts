@@ -1,7 +1,7 @@
 // What the window that removes an AI says and sends (RemoveAi.tsx). Plain helpers, no React.
 import type { AiRemoval, RemovalTeammate } from "../../lib/api/types/providers";
 import type { HandoverItem } from "../../lib/api/types/huddle";
-import { handoverNote, plural, startTakers } from "../team/teamPageText";
+import { deskStepText, handoverNote, plural, startTakers } from "../team/teamPageText";
 import { andList } from "../update/aiUpdateText";
 
 export type Fate = "delete" | "move";
@@ -56,7 +56,11 @@ export function teammateNote(m: RemovalTeammate, fate: Fate, next: string): { te
 
 /** A job or ticket's line in "Who takes over their work". */
 export function takeNote(i: HandoverItem & { desk: boolean }, all: HandoverItem[], who: string | null): { text: string; warn: boolean } {
-  if (i.desk && i.running) return { text: `Working now: it stops, then ${who ? `@${who}` : "someone"} carries on${i.boardName && all.some((x) => x.board !== i.board) ? ` · ${i.boardName}` : ""}`, warn: true };
+  if (i.desk && i.running) {
+    const now = deskStepText({ running: true, attention: i.attention });
+    const board = i.boardName && all.some((x) => x.board !== i.board) ? ` · ${i.boardName}` : "";
+    return { text: `${now}: it stops, then ${who ? `@${who}` : "someone"} carries on${board}`, warn: true };
+  }
   return { text: handoverNote(i, all, i.desk), warn: false };
 }
 

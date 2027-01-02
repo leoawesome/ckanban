@@ -85,7 +85,7 @@ describe("the list", () => {
 describe("a teammate's page", () => {
   test("places say what they are doing", () => {
     expect(placeNote(place({ since: "2026-12-17T09:48:00Z" }), clock, NOW)).toBe("Working, 12 min");
-    expect(placeNote(place({ state: "need" }), clock, NOW)).toBe("Needs your answer");
+    expect(placeNote(place({ state: "need" }), clock, NOW)).toBe("Needs you");
     expect(placeNote(place({ state: "done", note: "Ready for review" }), clock, NOW)).toBe("Ready for review");
     expect(placeState(place({ state: "pick" }))).toBe("choose");
   });
@@ -130,7 +130,7 @@ describe("the hand-over", () => {
   });
   test("a desk says where it stands", () => {
     expect(deskStepText({ status: "review", state: "done", running: false })).toBe("Ready for review");
-    expect(deskStepText({ status: "review", state: "need", running: false })).toBe("Needs your answer");
+    expect(deskStepText({ status: "review", state: "need", running: false })).toBe("Needs you");
     expect(deskStepText({ status: "in_progress", running: true })).toBe("Working now");
     expect(deskStepText({ status: "in_progress", running: false, step: 2, steps: 5 })).toBe("From step 2 of 5");
     expect(deskStepText({ status: "planning", running: false })).toBe("Planning");
@@ -184,5 +184,13 @@ test("the new default is the one picked while it can be, else the suggested one"
 test("a stopped ticket says Stopped on the page and in Who takes over", () => {
   expect(placeNote(place({ state: "done", note: "Stopped" }), clock, NOW)).toBe("Stopped");
   expect(deskStepText({ status: "review", state: "done", outcome: "stopped" })).toBe("Stopped");
-  expect(deskStepText({ status: "review", state: "need", outcome: "stopped" })).toBe("Needs your answer");
+  expect(deskStepText({ status: "review", state: "need", outcome: "stopped" })).toBe("Needs you");
+});
+
+test("Who takes over keeps the reason even on a numbered step", () => {
+  const i = { board: "shop", boardName: "Shop", state: "need", step: 2, steps: 3 };
+  expect(handoverNote({ ...i, attention: { kind: "blocked", label: "Blocked", since: "" } }, [i], true)).toBe("Blocked, step 2 of 3");
+  expect(deskStepText({ state: "need", kind: "task", outcome: "failed" })).toBe("Failed");
+  expect(deskStepText({ state: "back" })).toBe("Huddle");
+  expect(deskStepText({ state: "pick" })).toBe("Resting. Pick who carries on");
 });

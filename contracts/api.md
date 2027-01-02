@@ -2085,6 +2085,8 @@ first, and each teammate's own in its `jobs`. `who` null: nobody does it, and `o
   meeting seat `working`, `idle`, `rest`, `need` or `done` (`step` of `steps`: how far the meeting is). `note`: what it does or waits for. Work
   going on comes first. `counts` counts the places by kind; `needsYou` the desks in `need`, `pick` or `back`. The list's
   `counts` are the same numbers.
+- Desk and task places include the ticket's `attention` and `outcome` when present. Tasks use their outcome alone
+  for a question, block or failure. A meeting seat in `need` gives its reason in `note`.
 
 ### Deleting a teammate
 
@@ -2115,6 +2117,7 @@ Its jobs and desks get somebody else first, in one step with the deletion. `GET 
   every board that loses it. `default` is null unless it is the default somewhere; then the call needs `default`.
 - **Desks**: where work goes on, rests or waits, and tickets not started yet that name it or its AI. What only follows
   the default goes with the new one; Done tickets keep the name.
+  Each desk or task can include the ticket’s `attention` (null when absent) alongside `outcome`, as in Right now.
 - **`suggested`**: the default teammate, for `alerts` and `small` when it may do them, else the first who can. `takers`:
   everybody who may take it. A resting one may take a desk; the work goes on after its reset. A job that nobody else may
   do has no takers, isn't asked about, and goes off.

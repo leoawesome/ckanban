@@ -12,7 +12,7 @@ import { DeskFace } from "../desk/DeskFace";
 import { deskMate } from "../desk/desk";
 import { SOFTWARE } from "../joining/joinText";
 import { BotProfile } from "./BotProfile";
-import { jobNote, nowhereText, placeNeeds, placeNote, placesNote, placeState, runsOnText, stepText } from "./teamPageText";
+import { jobNote, nowhereText, placeNeed, placeNeeds, placeNote, placesNote, placeState, runsOnText, stepText } from "./teamPageText";
 
 const clock = (iso: string) => clockTime(iso);
 /** The page asks again where the teammate is this often while it is open (a cheap read from memory on the server). */
@@ -229,11 +229,11 @@ function JobIcon({ kind }: { kind: TeammateJob["kind"] }) {
   return <span className="tp-ico" aria-hidden="true">{kind === "alerts" ? <BellIcon size={16} /> : kind === "small" ? <PenIcon size={16} /> : <ClockIcon size={16} />}</span>;
 }
 
-function PlaceRow({ p, now, actions: a }: { p: TeammatePlace; now: number; actions: PageActions }) {
+export function PlaceRow({ p, now, actions: a }: { p: TeammatePlace; now: number; actions: PageActions }) {
   const needs = placeNeeds(p);
   const open = p.kind === "meeting" && p.ticketId && a.onOpenHuddle ? () => a.onOpenHuddle!(p.ticketId!, p.huddleId ?? undefined)
     : p.ticketId && a.onOpenTicket ? () => a.onOpenTicket!(p.ticketId!) : undefined;
-  const steps = stepText(p);
+  const steps = p.kind === "meeting" && needs ? null : stepText(p);
   const state = placeState(p);
   const tone = needs ? "needs" : state === "done" ? "done" : p.state === "working" ? "working" : "waiting";
   const detail = placeNote(p, clock, now);
@@ -242,7 +242,7 @@ function PlaceRow({ p, now, actions: a }: { p: TeammatePlace; now: number; actio
   return (
     <Line lead={<span aria-hidden className={"tp-dot " + tone} />} title={p.title}
       sub={steps && !note.includes(steps) ? `${note}, step ${steps}` : note} warn={needs}
-      right={needs && open ? <button type="button" className="btn primary" onClick={open}>Answer</button> : undefined}
+      right={needs && open ? <button type="button" className="btn primary" onClick={open}>{placeNeed(p).button}</button> : undefined}
       onClick={needs ? undefined : open} />
   );
 }
