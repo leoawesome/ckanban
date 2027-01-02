@@ -26,13 +26,13 @@ async function save(page: ChatPageData, state: ChatPageState, bot: string): Prom
   }
 }
 
-/** Another main teammate, by a drop on the main one's tile or from the ⋯ menu. For this page only: the default teammate,
+/** Another main teammate, by a drop on the main one's tile or from its page in Team. For this page only: the default teammate,
  *  who gets new tickets, stays. */
 export async function makeMain(page: ChatPageData, { bot, label }: PageChat): Promise<void> {
   const { state } = page;
   const before = state?.chats.find((c) => c.main)?.bot;
   if (!state || before === bot || !await save(page, state, bot)) return;
-  toast(`${label} is your main teammate on this page`, {
+  toast(`${label} is your main teammate on Chat`, {
     same: "chat-page-main",
     action: before ? { label: "Undo", run: () => void undo(page, before) } : undefined,
   });

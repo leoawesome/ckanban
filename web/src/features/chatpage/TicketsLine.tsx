@@ -1,4 +1,5 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { ChevronRightIcon, TicketIcon } from "../../components/icons";
+import { createContext, useContext, type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { afterBackSteps } from "../../app/backEntry";
 import { Modal } from "../../components/Modal";
 import type { PageQuestion, PageTicket } from "../../lib/api";
@@ -9,11 +10,33 @@ import type { AllTickets } from "./useAllTickets";
 import type { TicketToOpen } from "./place";
 import { asking, useQuestionList } from "./useQuestions";
 
-/**
- * Phones: what matters most of all tickets ("1 needs you") in the row on top; a tap opens the list as a sheet. A ticket
- * opened from the sheet returns to it, at the same place.
- */
-export function TicketsLine({ all, view, covered, onOpen }: {
+const PhoneTickets = createContext<{ needs: number; summary: string; open: () => void } | null>(null);
+
+export function NeedsPill() {
+  const tickets = useContext(PhoneTickets);
+  if (!tickets?.needs) return null;
+  return (
+    <div className="waiting-wrap chatp-waiting">
+      <button type="button" className="waiting-btn" aria-haspopup="dialog" onClick={tickets.open}>{needsText(tickets.needs)}</button>
+    </div>
+  );
+}
+
+export function AllTicketsRow({ close }: { close: () => void }) {
+  const tickets = useContext(PhoneTickets);
+  if (!tickets) return null;
+  return (
+    <button type="button" className="tp-ln chatp-tickets" aria-haspopup="dialog" onClick={() => { close(); afterBackSteps(tickets.open); }}>
+      <TicketIcon size={20} aria-hidden />
+      <span className="tp-ln-n"><b>All tickets</b> <small>{tickets.summary}</small></span>
+      <ChevronRightIcon size={16} aria-hidden />
+    </button>
+  );
+}
+
+/** Both phone buttons open the same sheet. A ticket opened here returns to the same place. */
+export function TicketsLine({ all, view, covered, onOpen, children }: {
+  children: ReactNode;
   all: AllTickets;
   /** The open teammate has a home board: the sheet starts with its own list. The button counts every board. */
   view?: HomeView | null;
@@ -45,30 +68,22 @@ export function TicketsLine({ all, view, covered, onOpen }: {
   // The sheet's Back step goes first here too. The user stays in the chat then: the sheet doesn't come back.
   const show = (q: PageQuestion) => { back.current = null; setOpen(false); afterBackSteps(() => questions.show(q)); };
   const parts = [
-    { id: "needs", n: n.needs, text: needsText(n.needs) },
-    { id: "check", n: n.check, text: `${n.check} to check` },
-    { id: "working", n: n.working, text: `${n.working} working` },
-  ].filter((p) => p.n);
-  // Nothing else is open: without this the paused ones couldn't be reached. They have no count.
-  if (!parts.length && all.tickets?.some(pausedItself)) parts.push({ id: "paused", n: 0, text: "Paused" });
-  // Nor could the ones that wait for their next check or are snoozed, when they are all there is.
-  if (!parts.length && n.waiting) parts.push({ id: "waiting", n: n.waiting, text: `${n.waiting} waiting` });
-  if (!parts.length && n.snoozed) parts.push({ id: "snoozed", n: n.snoozed, text: `${n.snoozed} snoozed` });
+    n.needs && needsText(n.needs),
+    n.check && `${n.check} to check`,
+    n.working && `${n.working} working`,
+  ].filter(Boolean);
+  if (!parts.length && all.tickets?.some(pausedItself)) parts.push("Paused");
+  if (!parts.length && n.waiting) parts.push(`${n.waiting} waiting`);
+  if (!parts.length && n.snoozed) parts.push(`${n.snoozed} snoozed`);
   return (
-    <>
-      {parts.length > 0 && (
-        <button type="button" className="chatp-line" aria-haspopup="dialog" onClick={() => setOpen(true)}>
-          <span className="sr-only">All tickets: </span>
-          <span className={`is-${parts[0].id}`}><i aria-hidden />{parts[0].text}</span>
-          {parts.slice(1).map((p) => <span key={p.id} className="sr-only">, {p.text}</span>)}
-        </button>
-      )}
+    <PhoneTickets.Provider value={{ needs: n.needs, summary: parts.join(", "), open: () => setOpen(true) }}>
+      {children}
       {open && (
         <Modal title={listTitle(view)} subtitle={view && !view.all ? startedElsewhere(all.tickets, view) : "Every board"} onClose={() => setOpen(false)} focusDialog className="chatp-sheet">
           {/* The sheet's Back step goes first, so the ticket opens over the chat. */}
           <div ref={list}><TicketList all={all} view={view} onShow={show} onOpen={(t, asked) => { back.current = scroller()?.scrollTop ?? 0; setOpen(false); afterBackSteps(() => onOpen({ board: t.board, id: t.id, asked })); }} /></div>
         </Modal>
       )}
-    </>
+    </PhoneTickets.Provider>
   );
 }

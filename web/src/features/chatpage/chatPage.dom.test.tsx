@@ -218,9 +218,11 @@ test("the model is heard in the list and stands in the header; a quiet teammate 
   expect(rows[2].textContent).toContain("No messages yet");
   expect(document.querySelector(".chatp-who small")!.textContent).toBe("Opus 5.6 · your main teammate, on all boards");
   rows[1].click();
-  (await until(() => button("More for Moss"))).click(); await settled();
+  await until(() => button("Moss's settings"));
   expect(document.querySelector(".chatp-who small")!.textContent).toBe("Codex default · Sorts customer mail");
-  expect([...document.querySelectorAll("[role=menuitem]")].map((e) => e.textContent)).toEqual(["Edit name and face", "Start freshSame as /clear", "What Moss keeps in mind", "Open Moss in Team", "Make main"]);
+  expect([...document.querySelectorAll(".chatp-who .icon-btn")].map((e) => e.getAttribute("aria-label"))).toEqual(["Search older messages", "Start fresh", "Moss's settings"]);
+  button("Moss's settings").click();
+  expect(opened).toEqual([MOSS]);
 });
 
 test("a home board is a heading in the list and stands in the header, on a phone after the model; its changes are read", async () => {
@@ -251,21 +253,6 @@ test("a model nobody chose is named in the header, with a title that says it is 
   chats = [mate(PIP, "Pip", { runsOn: runs }), mate(MOSS, "Moss")];
   await open();
   expect(document.querySelector<HTMLElement>(".chatp-who small b")!.title).toBe("The default now");
-});
-
-test("Make main puts that teammate on top, keeps its chat open, and isn't there on the main one", async () => {
-  chats.push(mate(MOSS, "Moss"));
-  answers["PATCH "] = () => { chats = [mate(MOSS, "Moss", { main: true }), mate(PIP, "Pip", { main: false })]; return Response.json({ on: true, home: "shop", homeName: "", chats, fresh: 0 }); };
-  await open();
-  button("More for Pip").click(); await settled();
-  expect(button("Make main")).toBeUndefined();
-  document.querySelectorAll<HTMLElement>(".chatp-mate")[1].click();
-  (await until(() => button("More for Moss"))).click();
-  (await until(() => button("Make main"))).click();
-  await until(() => document.querySelector(".chatp-mate b")!.textContent === "Moss");
-  expect(sent("/api/chat-page")).toEqual([{ main: MOSS }]);
-  expect(document.querySelector(".chatp-chat")!.getAttribute("aria-label")).toBe("Chat with Moss");
-  expect(document.querySelector(".chatp-who small")!.textContent).toContain("your main teammate");
 });
 
 /** A board that takes the change, and how it stands after it. */
@@ -320,7 +307,7 @@ test("a teammate dragged onto the tile is main at once, also under the pointer; 
   await until(() => leads() === "Moss");
   expect(document.querySelector(".chatp-drop")).toBeNull();
   // One fading out is an earlier test's.
-  const undo = await until(() => [...document.querySelectorAll<HTMLElement>(".toast:not(.leaving)")].find((t) => t.textContent!.includes("Moss is your main teammate on this page"))?.querySelector<HTMLElement>(".toast-action"));
+  const undo = await until(() => [...document.querySelectorAll<HTMLElement>(".toast:not(.leaving)")].find((t) => t.textContent!.includes("Moss is your main teammate on Chat"))?.querySelector<HTMLElement>(".toast-action"));
   expect(document.querySelector(".chatp-chat")!.getAttribute("aria-label")).toBe("Chat with Pip");
   await settled(60); // The drag takes the clicks of its first 50 ms after the drop.
   undo.click();
@@ -2003,4 +1990,38 @@ test("text that isn't saved is asked about before the browser takes the file's p
   await until(() => document.querySelector(".chatp-web-box"));
   expect(filePane()).toBeNull();
   expect(dirty).toBe(false);
+});
+
+test("phone shows the waiting pill until typing, then brings it back to open tickets", async () => {
+  all = [ticket("Hours", "asks"), ticket("Menu", "working")];
+  await open({ phone: true });
+  const pill = () => document.querySelector<HTMLButtonElement>(".chat-jump .waiting-btn");
+  expect(pill()?.textContent).toBe("1 needs you");
+  box().focus(); await settled();
+  expect(pill()).toBeNull();
+  box().blur(); await settled();
+  pill()!.click();
+  await until(() => document.querySelector(".chatp-sheet .chatp-go"));
+});
+
+test("phone keeps All tickets reachable with only work in progress", async () => {
+  all = [ticket("Menu", "working")];
+  await open({ phone: true });
+  expect(document.querySelector(".waiting-btn")).toBeNull();
+  document.querySelector<HTMLButtonElement>(".chatp-open")!.click(); await settled();
+  const row = document.querySelector<HTMLButtonElement>(".chatp-sheet .chatp-tickets")!;
+  expect(row.textContent).toContain("1 working");
+  row.click();
+  await until(() => document.querySelector(".chatp-sheet .chatp-go"));
+});
+
+test("settings follows the open teammate in the phone list", async () => {
+  chats.push(mate(MOSS, "Moss"));
+  await open({ phone: true });
+  document.querySelector<HTMLButtonElement>(".chatp-open")!.click(); await settled();
+  const row = document.querySelector<HTMLButtonElement>(".chatp-mate[aria-current] + button")!;
+  expect(row.textContent).toContain("Pip's settings");
+  row.click();
+  await until(() => opened.length);
+  expect(opened).toEqual([PIP]);
 });

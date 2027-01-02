@@ -3,10 +3,8 @@ import { createPortal } from "react-dom";
 import { PhoneChatHeader } from "./ChatTools";
 import { ChatName } from "../ticket/DeskName";
 import { useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { HeaderMenu, type MenuItem } from "../../app/HeaderMenu";
-import { MoreSheet } from "../../app/PhoneNav";
 import { EditAppearance } from "../team/EditAppearance";
-import { PenIcon, MemoryIcon, MoreIcon, RefreshIcon, SearchIcon, StarIcon, TeamIcon } from "../../components/icons";
+import { PenIcon, GearIcon, RefreshIcon, SearchIcon } from "../../components/icons";
 import type { ChatEntry, ChatSearchHit, PageChat, PageTicket } from "../../lib/api";
 import { TicketLinkContext, type TicketLinks } from "../../lib/ticketLinkContext";
 import { NO_BOARD } from "../../lib/ownBoard";
@@ -15,7 +13,6 @@ import { FirstTeammate } from "../joining/FirstTeammate";
 import { ChatRulesDialog } from "./ChatRulesDialog";
 import { ChatSearch } from "./ChatSearch";
 import { LiveChat } from "./LiveChat";
-import { makeMain } from "./makeMain";
 import { PastChat } from "./PastChat";
 import type { AskedAt, ChatPlace } from "./place";
 import { sinceFresh } from "./chatRows";
@@ -31,7 +28,7 @@ export interface ChatPaneProps {
   /** Null: there is no teammate yet. */
   chat: PageChat | null;
   phone: boolean;
-  /** Phones: who is open and the tickets' line, in one row above the chat. */
+  /** Phones: who is open, in one row above the chat. */
   top: ReactNode;
   /** A narrow window: the button for the side that isn't showing. */
   side?: ReactNode;
@@ -87,7 +84,7 @@ function MateChat({ page, chat, home, phone, top, side, ticket, covered, onOpenT
   const data = usePageChat(chat.bot, home);
   // Kept here, so the "New" line is still there after a look at a found message.
   const newFrom = useNewFrom(chat);
-  const [dialog, setDialog] = useState<"edit" | "search" | "rules" | "menu" | null>(null);
+  const [dialog, setDialog] = useState<"edit" | "search" | "rules" | null>(null);
   const [hit, setHit] = useState<ChatSearchHit | null>(null);
   // The question stands in the chat as it goes on.
   useEffect(() => { if (asks) setHit(null); }, [asks]);
@@ -112,20 +109,19 @@ function MateChat({ page, chat, home, phone, top, side, ticket, covered, onOpenT
   const freshen = useRef(() => {});
   const model = modelWords(chat.runsOn);
   const edit = () => setDialog("edit");
-  const items: MenuItem[] = [
-    { label: "Edit name and face", icon: <PenIcon size={16} />, onSelect: edit },
-    ...(phone ? [{ label: "Search older messages", icon: <SearchIcon size={16} />, onSelect: () => setDialog("search") }] : []),
-    // Around a search's hit the live chat isn't there.
-    ...(hit ? [] : [{ label: "Start fresh", sub: "Same as /clear", icon: <RefreshIcon size={16} />, onSelect: () => freshen.current() }]),
-    { label: `What ${chat.label} keeps in mind`, icon: <MemoryIcon size={16} />, onSelect: change },
-    { label: `Open ${chat.label} in Team`, icon: <TeamIcon size={16} />, onSelect: () => onOpenTeammate(chat.bot) },
-    ...(chat.main ? [] : [{ label: "Make main", icon: <StarIcon size={16} />, onSelect: () => void makeMain(page, chat) }]),
-  ];
+  const settings = `${chat.label}'s settings`;
+  const size = phone ? 20 : 16;
+  const actions = (
+    <>
+      <button type="button" className="icon-btn" aria-label="Search older messages" title="Search older messages" onClick={() => setDialog("search")}><SearchIcon size={size} aria-hidden /></button>
+      {!hit && <button type="button" className="icon-btn" aria-label="Start fresh" title="Start fresh" onClick={() => freshen.current()}><RefreshIcon size={size} aria-hidden /></button>}
+    </>
+  );
   return (
     <section className="chatp-chat" aria-label={`Chat with ${chat.label}`}>
       <ChatTeammate.Provider value={{ handle: chat.bot, name: chat.label }}>
         {phone ? (
-          <PhoneTop>{top}<button type="button" className="icon-btn chatp-more" aria-label={`More for ${chat.label}`} aria-haspopup="dialog" onClick={() => setDialog("menu")}><MoreIcon size={20} /></button></PhoneTop>
+          <PhoneTop>{top}{actions}</PhoneTop>
         ) : (
           <header className="chatp-head chatp-who">
             <div className="chatp-who-text">
@@ -138,8 +134,8 @@ function MateChat({ page, chat, home, phone, top, side, ticket, covered, onOpenT
               </button></h2>
             </div>
             {side}
-            <button type="button" className="icon-btn" aria-label="Search older messages" title="Search older messages" onClick={() => setDialog("search")}><SearchIcon size={16} /></button>
-            <HeaderMenu label={`More for ${chat.label}`} items={items} theme={false} />
+            {actions}
+            <button type="button" className="icon-btn" title={settings} aria-label={settings} onClick={() => onOpenTeammate(chat.bot)}><GearIcon size={16} aria-hidden /></button>
           </header>
         )}
         <ChatName.Provider value={chat.label}><TicketLinkContext.Provider value={links}><div className="chatp-body">
@@ -148,7 +144,6 @@ function MateChat({ page, chat, home, phone, top, side, ticket, covered, onOpenT
         </div></TicketLinkContext.Provider></ChatName.Provider>
       </ChatTeammate.Provider>
       {dialog === "edit" && <EditAppearance key={chat.bot} slug={home} id={chat.bot} onSaved={page.reload} onClose={() => setDialog(null)} />}
-      {dialog === "menu" && <MoreSheet label={chat.label} items={items} onClose={() => setDialog(null)} />}
       {dialog === "search" && <ChatSearch chat={chat} onClose={() => setDialog(null)} onPick={(h) => { setDialog(null); setHit(h); }} />}
       {dialog === "rules" && <ChatRulesDialog chat={chat} onClose={() => setDialog(null)} />}
     </section>

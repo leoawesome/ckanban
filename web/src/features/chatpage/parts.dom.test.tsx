@@ -1,4 +1,4 @@
-// The list of all tickets, the phone's line and the undo of a row marked done, against a made-up server.
+// The list of all tickets, the phone's All tickets row and the undo of a row marked done, against a made-up server.
 import { GlobalRegistrator } from "@happy-dom/global-registrator";
 import { afterAll, afterEach, beforeEach, expect, mock, test } from "bun:test";
 import { settled, until as wait } from "../../lib/pageWait";
@@ -14,7 +14,7 @@ mock.module("pdfjs-dist/build/pdf.worker.min.mjs?url", () => ({ default: "/pdf.w
 const { createElement, useEffect, useState } = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { TicketsSide } = await import("./TicketsSide");
-const { TicketsLine } = await import("./TicketsLine");
+const { TicketsLine, AllTicketsRow, NeedsPill } = await import("./TicketsLine");
 const { TicketRows } = await import("./TicketRows");
 const { useAllTickets } = await import("./useAllTickets");
 const { LEAVE_MS, SETTLE_MS } = await import("../../hooks/useSafeClear");
@@ -106,8 +106,9 @@ function Side() {
   useEffect(() => { window.addEventListener("test:reload", tickets.reload); return () => window.removeEventListener("test:reload", tickets.reload); }, []);
   return createElement("div", null, here && createElement(TicketsSide, { all: tickets, ticket, onOpen: (x) => setTicket({ board: x.board, id: x.id }), onBack: () => setTicket(null) }), createElement(Toaster));
 }
+const loadedRow = () => get(".chatp-tickets small")?.textContent ? get(".chatp-tickets") : null;
 function Line() {
-  return createElement(TicketsLine, { all: useAllTickets(), onOpen: (x) => { opened.push(`${x.board}/${x.id}`); } });
+  return createElement(TicketsLine, { all: useAllTickets(), covered: false, children: [createElement(AllTicketsRow, { key: "row", close() {} }), createElement(NeedsPill, { key: "pill" })], onOpen: (x) => { opened.push(`${x.board}/${x.id}`); } });
 }
 const start = (what: () => ReturnType<typeof createElement>) => {
   opened.length = 0;
@@ -166,11 +167,11 @@ test("the row of a ready plan says what the plan says above its request; the lis
   await wait(() => lines().length === 1);
 });
 
-test("with nothing but paused tickets the phone's line still opens the list, and counts none", async () => {
+test("with nothing but paused tickets the phone's All tickets row still opens the list, and counts none", async () => {
   tickets = [{ ...t("east", "t_rest", "waiting", "Rose page"), rests: { until: null, auto: true } }];
   start(Line);
-  const line = await wait(() => get(".chatp-line"));
-  expect(line.textContent).toBe("All tickets: Paused");
+  const line = await wait(loadedRow);
+  expect(line.textContent).toBe("All tickets Paused");
   line.click();
   await wait(() => row("east/t_rest"));
   expect(words()).toEqual(["Working", "Rose page"]);
@@ -303,13 +304,13 @@ test("on a touch screen a swipe left snoozes for a day; a short one, or one to t
   } finally { finger = false; }
 });
 
-test("with nothing but snoozed tickets the phone's line still opens the list; one more that waits is what it says", async () => {
+test("with nothing but snoozed tickets the phone's All tickets row still opens the list; one more that waits is what it says", async () => {
   window.happyDOM.setInnerWidth(390);
   try {
     tickets = [nap("east", "t_nap", "Rose page"), nap("west", "t_nap", "Tulips")];
     start(Line);
-    const line = await wait(() => get(".chatp-line"));
-    expect(line.textContent).toBe("All tickets: 2 snoozed");
+    const line = await wait(loadedRow);
+    expect(line.textContent).toBe("All tickets 2 snoozed");
     line.click();
     (await wait(() => get(".chatp-fold"))).click();
     await wait(() => row("east/t_nap"));
@@ -341,11 +342,11 @@ test("Waiting stands between Working and Snoozed, folded, the soonest check firs
   await wait(beside);
 });
 
-test("with nothing but waiting tickets the phone's line still opens the list", async () => {
+test("with nothing but waiting tickets the phone's All tickets row still opens the list", async () => {
   tickets = [checks("east", "t_soon", "Gift wrap", 2)];
   start(Line);
-  const line = await wait(() => get(".chatp-line"));
-  expect(line.textContent).toBe("All tickets: 1 waiting");
+  const line = await wait(loadedRow);
+  expect(line.textContent).toBe("All tickets 1 waiting");
   line.click();
   expect((await wait(() => get(".chatp-fold"))).textContent).toBe("Waiting 1");
 });
@@ -432,12 +433,12 @@ test("a long group draws 30 rows, then 30 more", async () => {
   await wait(() => all(".chatp-go").length === 60);
 });
 
-test("the phone's line counts what matters, opens the sheet, and a ticket opens after the sheet closed", async () => {
+test("the phone's All tickets row counts what matters, opens the sheet, and a ticket opens after the sheet closed", async () => {
   window.happyDOM.setInnerWidth(390);
   try {
     start(Line);
-    const line = await wait(() => get(".chatp-line"));
-    expect(line.textContent).toBe("All tickets: 1 needs you, 2 to check, 1 working");
+    const line = await wait(loadedRow);
+    expect(line.textContent).toBe("All tickets 1 needs you, 2 to check, 1 working");
     line.click();
     (await wait(() => row("west/t_one"))).click();
     await wait(() => opened.length);
@@ -447,11 +448,12 @@ test("the phone's line counts what matters, opens the sheet, and a ticket opens 
   }
 });
 
-test("the phone's line hides when only finished tickets are left", async () => {
+test("the phone's waiting pill hides when only finished tickets are left", async () => {
   tickets = [t("west", "t_old", "done", "Bigger sign")];
   start(Line);
   await settled(50);
-  expect(get(".chatp-line")).toBeNull();
+  expect(get(".waiting-btn")).toBeNull();
+  expect(get(".chatp-tickets")!.textContent!.trim()).toBe("All tickets");
 });
 
 test("a row opens the ticket in the frame, the next one goes to the same frame, and an old answer changes nothing", async () => {

@@ -9,6 +9,8 @@ Team uses the grey page ground and outlined Add teammate. The Team page has thre
 
 "Home board" under "How it works" opens `HomeBoardSheet.tsx`: the board the teammate's chat on the Chat page happens on, or none. Its message has Undo.
 
+With Chat enabled, How it works also opens the teammate’s chat rules and lets you make it main on Chat with Undo. The ticket default stays separate.
+
 A teammate on Claude has an Accounts row under "How it works": it opens Defaults for all boards at the Claude card with the accounts open, and Back returns to the teammate (`accounts` in `TeamRequest`).
 
 The Memory page (`MemoryPage.tsx`) is the one memory all teammates share, on one page: Find and Add, a switch with two big buttons, **This board** and **All boards** (each with its counts), then the open side in two columns (one on phones). Find looks on both sides: its count takes the switch's place and each match sits under its side's name. Add starts with the open side's scope. After Add, Edit or Undo the page opens the side the line is on and puts the keyboard on it (`reveal`); an Undo in the list of changes says where the line went, with Show.
@@ -31,4 +33,4 @@ Words on screen: teammate, desk, visiting, resting, carry on, meeting, huddle, s
 
 Components are PascalCase `.tsx`, the rest camelCase. Unit tests sit next to their source (`*.test.ts`).
 
-`EditAppearance.tsx` opens from Edit beside Chat, the face, or the Chat header and menu. It stages a label and face, keeping the handle. Shared teammates use BotEditor for creation with an optional face. Older boards use AddTeammate.
+`EditAppearance.tsx` opens from Edit beside Chat, the face, or the desktop Chat header. It stages a label and face, keeping the handle. Shared teammates use BotEditor for creation with an optional face. Older boards use AddTeammate.

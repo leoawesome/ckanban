@@ -119,12 +119,11 @@ test("Esc closes the choice for this /, other words never open it, and a click r
   await until(() => posts("/fresh").length === 1);
 });
 
-test("Start fresh in the ⋯ menu keeps what is typed; nothing to clear says so", async () => {
+test("Start fresh in the header keeps what is typed; nothing to clear says so", async () => {
   answers["POST fresh"] = () => Response.json({ done: "nothing" });
   await open();
   await type("Half a thought");
-  button("More for Pip").click(); await settled();
-  [...document.querySelectorAll<HTMLElement>("[role=menuitem]")].find((e) => e.textContent!.startsWith("Start fresh"))!.click();
+  button("Start fresh").click();
   await until(() => document.body.textContent!.includes("There is nothing to clear yet."));
   expect([box().value, text().includes("Fresh start")]).toEqual(["Half a thought", false]);
 });

@@ -279,7 +279,7 @@ test("phone: a ticket found from the page opens over it, and Back returns to the
 test("phone: Back from a ticket of the sheet is the sheet at its place, then the chat, then the board", async () => {
   window.happyDOM.setInnerWidth(390);
   await openChat();
-  (await wait(() => get(".chatp-line"))).click();
+  (await wait(() => get(".chat-jump .waiting-btn"))).click();
   (await wait(sheet)).scrollTop = 120;
   get(".chatp-sheet .chatp-go")!.click();
   await address("#/west/t_two");
@@ -299,7 +299,7 @@ test("phone: Back from a ticket of the sheet is the sheet at its place, then the
 test("phone: a ticket opened from the chat returns to the chat, also after one from the sheet", async () => {
   window.happyDOM.setInnerWidth(390);
   await openChat();
-  (await wait(() => get(".chatp-line"))).click();
+  (await wait(() => get(".chat-jump .waiting-btn"))).click();
   (await wait(() => get(".chatp-sheet .chatp-go"))).click();
   await wait(panel);
   history.back();
@@ -312,4 +312,42 @@ test("phone: a ticket opened from the chat returns to the chat, also after one f
   await wait(() => !panel());
   await settled(50);
   expect([location.hash, sheet()]).toEqual(["#/~chat", null]);
+});
+
+test("phone: Back from settings returns to the chat opened by a direct link over #/", async () => {
+  window.happyDOM.setInnerWidth(390);
+  await start(`#/~chat/${MOSS}`);
+  await shows("Moss");
+  get(".chatp-open")!.click();
+  (await wait(() => get(".chatp-mates-list .tp-ln"))).click();
+  await address("#/east");
+  history.back();
+  await address(`#/~chat/${MOSS}`);
+  await shows("Moss");
+});
+
+test("phone: first visit to a teammate's own board keeps the ticket sheet's return place", async () => {
+  window.happyDOM.setInnerWidth(390);
+  const own = `teammate-${PIP}`;
+  const read = globalThis.fetch;
+  globalThis.fetch = (async (path: string) => {
+    const url = new URL(path, location.href);
+    if (url.pathname === "/api/chat-page/tickets") return Response.json({ tickets: [{ ...named, board: own }] });
+    if (url.pathname === "/api/profiles" && url.searchParams.has("teammates")) {
+      const boards = await (await read(path)).json();
+      return Response.json([...boards, { slug: own, name: "Pip's board", path: "/own", ofTeammate: PIP }]);
+    }
+    if (url.pathname === `/api/profiles/${own}/tickets`) return Response.json({ tickets: [garnet], doneTotal: 0 });
+    return read(path);
+  }) as typeof fetch;
+  await openChat();
+  (await wait(() => get(".chat-jump .waiting-btn"))).click();
+  (await wait(sheet)).scrollTop = 60;
+  get(".chatp-sheet .chatp-go")!.click();
+  await address(`#/${own}/t_two`);
+  await wait(panel, 3000);
+  history.back();
+  await address("#/~chat");
+  await wait(sheet, 2000, "the list after the first visit");
+  expect(sheet()!.scrollTop).toBe(60);
 });

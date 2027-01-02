@@ -14,6 +14,8 @@ import { KeysBox } from "../connections/KeysBox";
 import { api, subscribe, type TeamAi, type SessionEntry } from "../../lib/api";
 import { AI_NAMES } from "../../lib/models";
 import { RunsOnPicker, type RunsOn } from "./RunsOnSheet";
+import { ChatRulesDialog } from "../chatpage/ChatRulesDialog";
+import { makeMain } from "../chatpage/makeMain";
 import { Line, AccountsLine, MemoryLine, Section } from "./TeammatePage";
 import {
   BotNavigation,
@@ -445,10 +447,12 @@ export function BotProfile({ slug, id, ais, refreshTeam, onMemory, onAccounts, h
 }) {
   const path = homePath(slug, id);
   const nav = useContext(BotNavigation);
+  const page = nav?.chatPage;
+  const mate = page?.state?.on && page.state.chats.find((c) => c.bot === id);
   const [home, setHome] = useState<Home>(),
     [error, setError] = useState(""),
     [tick, setTick] = useState(0);
-  const [panel, setPanel] = useState<"agent" | "chat" | "soul" | "home">(),
+  const [panel, setPanel] = useState<"agent" | "chat" | "soul" | "home" | "rules">(),
     [notice, setNotice] = useState("");
   const flashes = { soul: useSavedFlash(), boardSoul: useSavedFlash() };
   const reload = useCallback(() => setTick((t) => t + 1), []);
@@ -489,6 +493,7 @@ export function BotProfile({ slug, id, ais, refreshTeam, onMemory, onAccounts, h
           </button>
         </p>
       )}
+      {panel === "rules" && mate && <ChatRulesDialog chat={mate} onClose={close} />}
       {notice && <p role="status" className="tp-note">{notice}</p>}
       {now}
       {home ? (
@@ -500,6 +505,11 @@ export function BotProfile({ slug, id, ais, refreshTeam, onMemory, onAccounts, h
               onClick={open("agent")}
             />
             <Line title="Home board" sub={home.homeBoard?.name ?? "None"} onClick={open("home")} />
+            {page && mate && <>
+              <Line title="What it keeps in mind" sub="From your chat, for every board" onClick={() => setPanel("rules")} />
+              <Line title="Main teammate on Chat" sub={mate.main ? "Your main teammate on Chat" : "Not the main one. Tap to make it main."}
+                onClick={mate.main ? undefined : () => void makeMain(page, mate)} />
+            </>}
             {home.profile.agent.provider === "claude" && <AccountsLine onClick={onAccounts} />}
             <div className="bot-own">
               <b>Instructions only @{home.profile.name} gets</b>

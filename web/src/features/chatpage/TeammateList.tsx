@@ -1,12 +1,14 @@
 import { DndContext, DragOverlay, MouseSensor, useDraggable, useDroppable, useSensor, useSensors, type CollisionDetection } from "@dnd-kit/core";
 import { Fragment, useState, type ReactNode } from "react";
 import { afterBackSteps } from "../../app/backEntry";
-import { ChevronDownIcon, PlusIcon, StarIcon } from "../../components/icons";
+import { ChevronDownIcon, GearIcon, PlusIcon, StarIcon } from "../../components/icons";
 import { Modal } from "../../components/Modal";
 import { toast } from "../../components/toast";
 import { api, type PageChat, type PageQuestion, type PageTicket } from "../../lib/api";
 import { reducedMotion } from "../../lib/motion";
 import { fullTime, plainPreview } from "../../lib/time";
+import { AllTicketsRow } from "./TicketsLine";
+import { Line } from "../team/TeammatePage";
 import { BotEditor } from "../team/BotProfile";
 import { byBoard, newReply, oneLine, rowTime } from "./chatRows";
 import { makeMain } from "./makeMain";
@@ -145,7 +147,7 @@ const rowClass = (c: PageChat, open: boolean) => `chatp-mate${!c.last && !c.runn
 
 /** One of the others. In the computer's column it can be dragged onto the main one's tile. */
 function MateRow({ c, tickets, open, onPick }: MateProps & { onPick: (bot: string) => void }) {
-  // Without its attributes: for the keyboard and for touch there is "Make main" in the chat's menu.
+  // Without its attributes: for the keyboard and for touch there is "Make main" on the teammate’s page.
   const { setNodeRef, listeners, isDragging } = useDraggable({ id: c.bot });
   return (
     <button ref={setNodeRef} type="button" className={`${rowClass(c, open)}${isDragging ? " lifted" : ""}`} aria-current={open ? "true" : undefined} {...rowTip(c, tickets)} onClick={() => onPick(c.bot)} {...listeners}>
@@ -185,11 +187,11 @@ function skipClick() {
   window.addEventListener("mousedown", off, { once: true, capture: true });
 }
 
-/** The main teammate's tile, then the others under their home boards. `sheet`: the phone's, where the order stays as long as it shows and nothing
+/** The main teammate's tile, then the others under their home boards. `settings`: the phone's, where the order stays as long as it shows and nothing
  *  is dragged. */
-function MateRows({ page, chat, tickets, onPick, sheet }: Mates & { sheet?: boolean }) {
+function MateRows({ page, chat, tickets, onPick, settings }: Mates & { settings?: ReactNode }) {
   const [drag, setDrag] = useState<string | null>(null);
-  const { list, hold } = useSteady(page.state?.chats ?? [], sheet || drag !== null);
+  const { list, hold } = useSteady(page.state?.chats ?? [], !!settings || drag !== null);
   const sensors = useSensors(useSensor(MouseSensor, ON_MOVE));
   // Who is main shows at once, also while the order holds still.
   const main = list.find((c) => c.main);
@@ -198,15 +200,21 @@ function MateRows({ page, chat, tickets, onPick, sheet }: Mates & { sheet?: bool
   const rows = (
     <div className={`chatp-mates-list${dragged ? " dragging" : ""}`} {...hold}>
       {main && <MainTile c={main} tickets={tickets} mates={new Set(list.map((c) => c.bot))} open={main.bot === chat?.bot} onPick={onPick} dragged={dragged} />}
+      {main && main.bot === chat?.bot && settings}
       {byBoard(others).map(({ slug, name, chats }) => (
         <Fragment key={slug ?? ""}>
           {name !== null && <h3 className="chatp-others">{name}</h3>}
-          {chats.map((c) => <MateRow key={c.bot} c={c} tickets={tickets} open={c.bot === chat?.bot} onPick={onPick} />)}
+          {chats.map((c) => (
+            <Fragment key={c.bot}>
+              <MateRow c={c} tickets={tickets} open={c.bot === chat?.bot} onPick={onPick} />
+              {c.bot === chat?.bot && settings}
+            </Fragment>
+          ))}
         </Fragment>
       ))}
     </div>
   );
-  if (sheet) return rows;
+  if (settings) return rows;
   return (
     <DndContext accessibility={SILENT} sensors={sensors} collisionDetection={underPointer} autoScroll={false}
       onDragStart={(e) => setDrag(String(e.active.id))}
@@ -253,7 +261,7 @@ export function TeammateList({ foot, ...mates }: Mates & { /** What stands under
 }
 
 /** Phones: who is open, whether it is the main one, its model, its home board, and how much news the others have or that one of them answered. A tap opens all teammates as a sheet. */
-export function TeammateButton(mates: Mates) {
+export function TeammateButton(mates: Mates & { onSettings: (bot: string) => void }) {
   const [shown, setShown] = useState<"list" | "new" | null>(null);
   const { page, chat } = mates;
   if (!chat) return null;
@@ -276,7 +284,10 @@ export function TeammateButton(mates: Mates) {
       {shown === "list" && (
         <Modal title="Teammates" onClose={close} focusDialog className="chatp-sheet is-mates"
           beforeClose={<button type="button" className="btn ghost chatp-new" aria-label="New teammate" onClick={() => setShown("new")}><PlusIcon size={16} aria-hidden /> New</button>}>
-          <MateRows {...mates} sheet onPick={(bot) => { close(); afterBackSteps(() => mates.onPick(bot)); }} />
+          <MateRows {...mates} onPick={(bot) => { close(); afterBackSteps(() => mates.onPick(bot)); }}
+            settings={<Line lead={<GearIcon size={20} aria-hidden />} title={`${chat.label}'s settings`} sub="Name, face, memory, main teammate"
+              onClick={() => { close(); afterBackSteps(() => mates.onSettings(chat.bot)); }} />} />
+          <AllTicketsRow close={close} />
         </Modal>
       )}
       {shown === "new" && <NewTeammate page={page} onMade={mates.onPick} onClose={close} />}

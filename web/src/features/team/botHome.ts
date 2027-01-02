@@ -1,3 +1,4 @@
+import type { ChatPageData } from "../chatpage/useChatPage";
 import { createContext, useState, useEffect } from "react";
 import { api, type QuickChat } from "../../lib/api";
 import { req } from "../../lib/api/request";
@@ -32,6 +33,7 @@ export const BotNavigation = createContext<{
   /** Opens a ticket, also one of another board. */
   ticket?: (id: string, board: string) => void;
   /** The teammate's chat on the Chat page, while that page is on. */
+  chatPage?: ChatPageData;
   chat?: (bot: string) => void;
 } | null>(null);
 export function homePath(slug: string, id?: string) {

@@ -80,7 +80,7 @@ async function open(phone = false) {
     return createElement("div", null, createElement(ChatPage, { page, phone, web: false, onWeb: () => {}, covered: false, place: p, onPlace: setPlace, onOpenTicket: () => {}, onOpenTeammate: () => {} }), createElement(Toaster));
   }
   root.render(createElement(Host));
-  await until(() => get(phone ? ".chatp-line" : '[data-ticket^="question:"]'), 5000);
+  await until(() => get(phone ? ".chat-jump .waiting-btn" : '[data-ticket^="question:"]'), 5000);
   await settled();
 }
 
@@ -178,8 +178,8 @@ test("a teammate with a home board has its own questions; the line counts the ot
 
 test("on a phone the button counts them, and Show in chat closes the sheet and marks the message", async () => {
   await open(true);
-  expect(get(".chatp-line")!.textContent).toContain("3 need you");
-  get(".chatp-line")!.click();
+  expect(get(".chat-jump .waiting-btn")!.textContent).toContain("3 need you");
+  get(".chat-jump .waiting-btn")!.click();
   await until(() => titles().length === 3);
   await click("Answer: Reply to Nora");
   await click("Show in Pip's chat");

@@ -55,7 +55,7 @@ async function open(phone = false) {
     return createElement(ChatPage, { page, phone, web: false, onWeb: () => {}, covered, place: p, onPlace: setPlace, onOpenTicket: () => setCovered(true), onOpenTeammate: () => {} });
   }
   root.render(createElement(Host));
-  await until(() => get(phone ? ".chatp-line" : ".chatp-list"), 5000);
+  await until(() => get(phone ? ".chat-jump .waiting-btn" : ".chatp-list"), 5000);
   await settled();
 }
 let cover: (on: boolean) => void;
@@ -163,8 +163,8 @@ test("the arrow keys reach the line above the first row", async () => {
 
 test("on a phone the button counts every board, the sheet starts with the own list, and a ticket comes back to the list it was opened from", async () => {
   await open(true);
-  expect(get(".chatp-line")!.textContent).toContain("4 need you");
-  await click(get(".chatp-line"));
+  expect(get(".chat-jump .waiting-btn")!.textContent).toContain("4 need you");
+  await click(get(".chat-jump .waiting-btn"));
   expect(get(".modal-title")!.textContent).toBe("Corner bakeryand what Pip started on other boards");
   expect([titles(), line()!.textContent]).toEqual([["Hours", "Roses", "Tags"], "2 more on other boards need you"]);
   await click(line());
@@ -180,7 +180,7 @@ test("on a phone the button counts every board, the sheet starts with the own li
 test("on a phone the button stays when only other boards have tickets, and leads to them", async () => {
   all = [ticket(SHOP, "Vases", "asks", MOSS)];
   await open(true);
-  await click(get(".chatp-line"));
+  await click(get(".chat-jump .waiting-btn"));
   expect([get(".modal h3")!.textContent, line()!.textContent]).toEqual(["Corner bakery", "1 on other boards needs you"]);
   await click(line());
   expect(titles()).toEqual(["Vases"]);

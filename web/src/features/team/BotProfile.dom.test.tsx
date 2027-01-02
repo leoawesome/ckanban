@@ -272,3 +272,47 @@ test("matching derived faces include the user, exclude self and require both par
   expect(takenBy(state, "pip", { animal: "frog", tile: "sky" })).toBe("");
   expect(takenBy(state, "pip", { animal: "penguin", tile: "sky" })).toBe("You have this same face.");
 });
+
+test("Chat settings open this teammate's rules and make it main only on Chat", async () => {
+  const original = globalThis.fetch;
+  const root = createRoot(document.body.appendChild(document.createElement("div")));
+  const agent = { provider: "claude", effort: null, model: null };
+  const page = { text: "", revision: 0 };
+  const mate = { bot: "bot1", label: "Pip", main: false };
+  const previous = { bot: "bot2", label: "Moss", main: true };
+  const state = { on: true, chats: [previous, mate] };
+  const saves: unknown[] = [];
+  globalThis.fetch = (async (path: string, init: RequestInit) => {
+    if (path.endsWith("/bot1/rules")) return Response.json({ ...page, text: "Ask first", undo: null });
+    if (path.endsWith("/api/chat-page")) {
+      saves.push(JSON.parse(String(init.body)));
+      return Response.json({ ...state, chats: [{ ...mate, main: true }, { ...previous, main: false }] });
+    }
+    if (path.endsWith("/routines")) return Response.json({ look: {}, sources: { details: [] }, suggestions: [] });
+    return Response.json({
+      profile: { name: "pip", label: "Pip", agent, does: "" },
+      snapshot: { soul: page, boardSoul: page }, access: { agent, connections: [] }, activity: { idle: true, cursor: 0 },
+    });
+  }) as any;
+  const render = (next: any) => root.render(
+    <BotNavigation.Provider value={{ draft() {}, connections() {}, schedules() {}, chatPage: { state: next, put: render, reload() {} } }}>
+      <BotProfile slug="red" id="bot1" ais={[]} refreshTeam={() => {}} onMemory={() => {}} onAccounts={() => {}} head={(chat) => chat} now={null}>{null}</BotProfile>
+      <Toaster />
+    </BotNavigation.Provider>
+  );
+  const row = (title: string) => [...document.querySelectorAll<HTMLElement>(".tp-ln")].find((el) => el.textContent!.startsWith(title));
+  try {
+    render(state);
+    (await until(() => row("Main teammate on Chat"))).click();
+    await until(() => saves.length);
+    expect(saves).toEqual([{ main: "bot1" }]);
+    await until(() => document.querySelector(".toast-action"));
+    expect(row("Main teammate on Chat")?.tagName).toBe("DIV");
+    row("What it keeps in mind")!.click();
+    await until(() => document.querySelector('[data-saved="Ask first"]'));
+    expect(document.body.innerText).toContain("What Pip keeps in mind");
+  } finally {
+    root.unmount();
+    globalThis.fetch = original;
+  }
+});

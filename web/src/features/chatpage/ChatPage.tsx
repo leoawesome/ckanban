@@ -158,17 +158,20 @@ function Page({ page, state, phone, tools, onMates, web, onWeb, onDirty, covered
     foot={matesShown && tools && <>{tools.note && <div className="chatp-note">{tools.note}</div>}<div className="chatp-foot">{tools.row}</div></>} />;
   const tickets = !phone && (wide || side === "tickets");
   const elsewhere = othersNews(state.chats, chat);
+  const sideLabel = tickets ? "Teammates" : view && !view.all ? "Tickets" : "All tickets";
   const other = !phone && !wide && (
-    <button type="button" className="btn chatp-other" aria-label={tickets && elsewhere.words ? `Teammates${elsewhere.words}` : undefined} onClick={() => setSide(tickets ? "mates" : "tickets")}>
-      {tickets ? <><TeamIcon size={16} aria-hidden />Teammates{elsewhere.mark}</> : <><TicketIcon size={16} aria-hidden />{view && !view.all ? "Tickets" : "All tickets"}</>}
+    <button type="button" className="btn chatp-other" title={sideLabel} aria-label={tickets && elsewhere.words ? `Teammates${elsewhere.words}` : undefined} onClick={() => setSide(tickets ? "mates" : "tickets")}>
+      {tickets ? <TeamIcon size={16} aria-hidden /> : <TicketIcon size={16} aria-hidden />}
+      <span className="chatp-side-label">{sideLabel}</span>{tickets && elsewhere.mark}
     </button>
   );
+  const conversation = <ChatPane key={chat?.bot ?? ""} page={page} chat={chat} phone={phone} top={phone && <TeammateButton {...mates} onSettings={onOpenTeammate} />} side={other} ticket={place.ticket} covered={covered || hidden}
+    onOpenTicket={open} asks={place.asks} onAsked={() => onPlace({ ...place, asks: undefined })} onAsks={toAsks} askedAt={askedAt} onAskedAt={() => setAskedAt(null)} onOpenTeammate={onOpenTeammate} />;
   return (
     <MatesContext.Provider value={state.chats}><OpenPageContext.Provider value={onOpenPage}><QuestionsContext.Provider value={questions}><div ref={ref} className={`chatp${phone ? "" : wide ? " wide" : ` narrow side-${side}`}${web || (file && !phone) ? " web" : ""}`}>
       <FileLinksProvider slug={chat?.homeBoard?.slug ?? state.home ?? ""} back={phone ? "Chat" : undefined} pane={pane} fileRef={openFile} onDirty={onDirty} onOpen={() => { if (web) onWeb(false); }}>
       {!phone && (wide || side === "mates") && list}
-      <ChatPane key={chat?.bot ?? ""} page={page} chat={chat} phone={phone} top={phone && <><TeammateButton {...mates} /><TicketsLine all={all} view={view} covered={covered} onOpen={open} /></>} side={other} ticket={place.ticket} covered={covered || hidden}
-        onOpenTicket={open} asks={place.asks} onAsked={() => onPlace({ ...place, asks: undefined })} onAsks={toAsks} askedAt={askedAt} onAskedAt={() => setAskedAt(null)} onOpenTeammate={onOpenTeammate} />
+      {phone ? <TicketsLine all={all} view={view} covered={covered} onOpen={open}>{conversation}</TicketsLine> : conversation}
       {!phone && <TicketsSide all={all} view={view} ticket={place.ticket} asked={asked} away={!tickets} onOpen={open} onBack={() => onPlace({ ...place, ticket: null })} />}
       {!phone && !web && !file && <ColumnEdges page={ref} only={wide ? null : side} />}
       {web && !phone && <BrowserPane full={webFull} onFull={setWebFull} start={webAt} onClose={() => onWeb(false)} />}

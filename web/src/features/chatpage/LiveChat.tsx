@@ -1,5 +1,6 @@
 // The chat as it goes on: what was said, the reply being written, and the message box. It is the ticket chat's look and
 // parts (features/chat) over the Chat page's own address, which also carries the board's lines.
+import { NeedsPill } from "./TicketsLine";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { CloseIcon } from "../../components/icons";
 import { KeyHint } from "../../components/KeyHint";
@@ -242,6 +243,7 @@ export function LiveChat({ chat, home, data, newFrom, phone, covered, current, o
   const covers = useCovered(over, under, resized);
   /** Without the room kept free for the box, which can change between two looks. */
   const tall = (el: HTMLElement) => el.scrollHeight - under.current;
+  const [typing, setTyping] = useState(false);
   const [jump, setJump] = useState<{ fresh: boolean } | null>(null);
   const [atEnd, setAtEnd] = useState(true);
   /** Where the log stood, to keep the same line in place when older messages come in above it. */
@@ -534,7 +536,9 @@ export function LiveChat({ chat, home, data, newFrom, phone, covered, current, o
       </div>
       {!phone && <Marks log={scroller} rows={rows} covers={covers} onJump={() => { stickToBottom.current = false; }} />}
       <div className="chat-over" ref={over}>
-      <div className={`chat-jump${aside ? " aside" : ""}`}>{jump && <JumpLatest fresh={jump.fresh} onClick={toBottom} />}<AskAbout log={scroller} box={composer} setDraft={setDraft} /></div>
+      <div className={`chat-jump${aside ? " aside" : ""}`}>{jump && <JumpLatest fresh={jump.fresh} onClick={toBottom} />}
+        {phone && !typing && !undoable && !picker.open && !at.popup && <NeedsPill />}
+        <AskAbout log={scroller} box={composer} setDraft={setDraft} /></div>
       {failed && (
         <div className="banner warn inline recovery qc-read-error" role="status">
           <span>{view ? "Couldn't refresh messages." : "Couldn't load messages."}</span>
@@ -562,6 +566,8 @@ export function LiveChat({ chat, home, data, newFrom, phone, covered, current, o
           "aria-label": `Message to ${label}`,
           ...(picker.aria ?? at.aria ?? {}),
           ...at.handlers,
+          onFocus: () => setTyping(true),
+          onBlur: () => { at.handlers.onBlur(); setTyping(false); },
           onKeyDown: (e) => {
             if (picker.onKeyDown(e) || at.onKeyDown(e)) return;
             if (!enterSends(e)) return;

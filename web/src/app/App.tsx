@@ -491,7 +491,9 @@ export function App() {
     if (routine && phoneTab === "ask") return setPhoneTab("board");
     const from = cameFrom.current;
     // Another address replaced the page's own (a link to an alert): that is no Back, so only leave the page.
-    if (!from || location.hash !== hashFor(slugRef.current)) {
+    // A direct Chat link starts above #/ before the board name is known.
+    const fromChatSettings = phoneTab === "team" && from?.tab === "chat" && location.hash === hashFor(null);
+    if (!from || (!fromChatSettings && location.hash !== hashFor(slugRef.current))) {
       cameFrom.current = null;
       changeRoutine(null);
       return setPhoneTab("board");
@@ -1922,6 +1924,7 @@ export function App() {
       connections: () => showPhoneTab("connections"),
       ticket: (id, board) => openTicket(id, board, true, true),
       schedules: id => { if (framed) return frameGo({ page: "schedules", bot: id }); setRoutineBot(id); openSchedules(); },
+      chatPage,
       chat: chatPage.state?.on ? (bot) => void openMateChat(bot) : undefined,
     }}>
     <BotNames.Provider value={names}>
@@ -2080,6 +2083,11 @@ export function App() {
             setPhoneTab("board");
             runInTerminal(cmd);
           }) : undefined} />
+      // Keep the chat and its sheet return position mounted while the first teammate board loads.
+      ) : phoneTab === "chat" && !routine && (chatAlone || (ownBoard && !profile && !ownBoards)) ? (
+        <main className="team-page chat-page" aria-label={PHONE_TAB_NAMES.chat}>
+          <Suspense fallback={<div className="empty"><span className="spinner" /> Loading Chat…</div>}>{chatShownPage()}</Suspense>
+        </main>
       ) : ownBoard && !profile && !ownBoards ? (
         <div className="empty"><span className="spinner" /> Loading the ticket…</div>
       ) : !profile && profiles.length ? (
@@ -2090,10 +2098,6 @@ export function App() {
             Choose a board
           </button>
         </div>
-      ) : chatAlone && !routine && phoneTab === "chat" ? (
-        <main className="team-page chat-page" aria-label={PHONE_TAB_NAMES.chat}>
-          <Suspense fallback={<div className="empty"><span className="spinner" /> Loading Chat…</div>}>{chatShownPage()}</Suspense>
-        </main>
       ) : chatAlone && !routine && inboxOpen ? (
         <InboxPage {...inboxProps} onSetupPush={() => setNotifications(true)} focusRequest={inboxFocus} onFocusTaken={() => setInboxFocus(0)} onLeave={() => showPhoneTab("board")} />
       ) : chatAlone && !routine && phoneTab === "team" && chatPage.state?.home ? (
