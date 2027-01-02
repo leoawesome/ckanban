@@ -325,7 +325,7 @@ export function CommentEditor(props: EditorProps) {
   );
 }
 
-function DiscardDraft({ onCancel, onConfirm }: { onCancel: () => void; onConfirm: () => void }) {
+export function DiscardDraft({ onCancel, onConfirm }: { onCancel: () => void; onConfirm: () => void }) {
   return (
     <ConfirmDialog title="Discard draft?" confirmLabel="Discard" onCancel={onCancel} onConfirm={onConfirm}>
       <p>What you typed here will be lost.</p>

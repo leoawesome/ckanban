@@ -9,6 +9,8 @@ afterAll(() => GlobalRegistrator.unregister());
 const { createElement } = await import("react");
 const { act } = await import("react");
 const { createRoot } = await import("react-dom/client");
+const media = window.matchMedia.bind(window);
+window.matchMedia = ((q: string) => q === "(pointer: coarse)" ? { matches: true, addEventListener() {}, removeEventListener() {} } : media(q)) as typeof window.matchMedia;
 const { FileDiff } = await import("./Changes");
 
 const file: DiffFile = {
@@ -30,5 +32,28 @@ test("the comment editor shows which line it is for", async () => {
   await act(async () => plus.click());
   const editor = document.querySelector(".cbox.editing")!;
   expect(editor.querySelector(".cbox-who")?.textContent).toBe("Comment on line 2");
+  await act(async () => root.unmount());
+});
+
+test("touch hint only appears with a commentable line", async () => {
+  const root = createRoot(document.body.appendChild(document.createElement("div")));
+  const show = (file: DiffFile) => act(async () => root.render(createElement(FileDiff, {
+    file, comments: [], setComments() {}, sent: [], running: false, onMark() {}, onRemoveSent() {},
+  })));
+  await show(file);
+  expect(document.querySelector(".diff-tap-hint")).toBeTruthy();
+  const tap = (n: number) => act(async () => document.querySelectorAll<HTMLElement>(".dl:not(.dl-hunk)")[n].click());
+  await tap(0);
+  const box = document.querySelector("textarea")!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(box, "Keep");
+    box.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await act(async () => box.blur());
+  await tap(1);
+  expect(document.activeElement === box).toBe(true);
+  expect(box.value).toBe("Keep");
+  await show({ ...file, status: "D", hunks: [{ header: "@@", lines: [{ type: "del", old: 1, new: null, text: "gone" }] }] });
+  expect(!!document.querySelector(".diff-tap-hint")).toBe(false);
   await act(async () => root.unmount());
 });

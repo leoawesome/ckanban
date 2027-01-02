@@ -56,3 +56,56 @@ for (const width of [390, 1280]) {
     expect(tries).toBe(1);
   });
 }
+
+const { api } = await import("../../lib/api");
+const { useTicketDiff } = await import("./Changes");
+const ticket = { id: "one", worktree: "/copy" } as Ticket;
+function LiveChanges() {
+  const state = useTicketDiff("red", ticket);
+  return createElement(Changes, { slug: "red", ticket, state, onSent() {}, onError() {} });
+}
+const press = (selector: string) => act(async () => document.querySelector<HTMLButtonElement>(selector)!.click());
+const toggle = async () => {
+  await press('.changes-more button');
+  await press('[role="menuitemcheckbox"]');
+};
+for (const width of [390, 1280]) {
+  test(`${width}px: hiding spaces keeps the open file until it is really gone`, async () => {
+    window.happyDOM.setInnerWidth(width);
+    const original = api.diff;
+    let paths = ["amber.ts", "blue.ts"];
+    const path = width === 390 ? "blue.ts" : "amber.ts";
+    api.diff = async (_, __, hide) => ({ ...loaded.diff!, files: paths.filter(p => !hide || p !== path).map(file) });
+    try {
+      await act(async () => root.render(createElement(LiveChanges)));
+      if (width === 390) await press('[title="blue.ts"]');
+      const name = () => document.querySelector(".diff-file-path")?.textContent;
+      expect(name()).toBe(path);
+      await toggle();
+      expect(name()).toBe(path);
+      expect(document.body.textContent).toContain("Only whitespace changes, hidden now.");
+      await toggle();
+      expect(name()).toBe(path);
+      expect(document.body.textContent).not.toContain("hidden now");
+      await toggle();
+      paths = paths.filter(p => p !== path);
+      await press('[aria-label="Refresh"]');
+      expect(document.body.textContent).not.toContain("hidden now");
+    } finally { api.diff = original; }
+  });
+}
+
+test("all whitespace differs from a truly empty refresh", async () => {
+  const original = api.diff;
+  let empty = false;
+  api.diff = async (_, __, hide) => hide || empty ? { ...loaded.diff!, files: [] } : loaded.diff!;
+  try {
+    await act(async () => root.render(createElement(LiveChanges)));
+    await toggle();
+    expect(document.body.textContent).toContain("Only whitespace changes");
+    expect(document.body.textContent).not.toContain("No changes yet.");
+    empty = true;
+    await press('[aria-label="Refresh"]');
+    expect(document.body.textContent).toContain("No changes yet.");
+  } finally { api.diff = original; }
+});

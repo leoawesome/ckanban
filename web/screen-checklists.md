@@ -2,6 +2,7 @@
 
 Before finishing a change, walk the whole list for each screen you touched, including the parts you left alone.
 
+- For Changes, its styles or line comments, use Changes tab.
 - For `src/features/chatpage`, use Chat page. For `src/features/chat` or `src/features/ticket`, use Ticket chat.
 - For `src/app/` (including `styles.css`), `src/components/`, `src/hooks/` or anything both chats use, such as a message box or row, do both lists.
 
@@ -47,6 +48,17 @@ Start in `chat`. Expand Done if folded and open “Bigger text on the opening ho
 10. Close the ticket. Open plan usage from “2 working” on the computer or Menu on the phone. Bars, percentages and reset times line up in columns. The 5h highlight has room on both sides. Open it and read a long title in full. (Fixed in 01241011b)
 11. In `huddle`, open “New order page: is it ready for customers?” In Huddle at 390×465 and 360×340, focus the box and type several lines. The tabs, latest message, box and Send stay above the keyboard. Scroll up and close and reopen the keyboard. The same line stays in view. At 844×390 scroll down to reach the box. Then send `@main Check the Pay button.` once. Return to Chat after the reply. On both devices, expand the single Huddle box. It contains the earlier messages and yours. (Fixed in dfc2ae391)
 12. In a fresh `mixed` per device, open “Cakes for the shop window in January”. In ⌘K type “window” then “zqxv” at keyboard height. The box stays still, the spinner replaces the lens and Retry stays below results while retrying. Then use ⌘K to open “Plan the shop window” from In chats. The marked words stay between header and box even after the form loads. Repeat with “three things” and with the ticket already open. Open the ticket normally and scroll the form at keyboard height too. All choices and buttons are reachable above the box. Here, in Inbox and on the Chat page, move between questions with Next and Enter. No square surrounds the form. Tab still marks choices, fields, buttons and the folded answer. Choose Prices on the second question, review and send. The chat shows all three answers.
+
+## Changes tab
+
+Use invented files on the mixed practice board, in both themes.
+
+1. Type a comment and switch files, tabs and tickets. Reopen the file. The pen marks the draft, the box scrolls into view without focus and Send excludes it. Escape outside leaves it intact. Inside, Escape asks before discarding. Add and discard both clear the pen.
+2. At 390×465 and 360×465, add a comment and start another. The line, field and both buttons fit above the keyboard, also for Edit. Both send bars hide until the box closes, then each fits one row even with a long teammate name.
+3. At 1280×800 scroll a long line sideways. The name, numbers, signs and comments stay readable. Hover and keyboard + still work. Check a draft whose line disappeared.
+4. At 360×800 and 390×844 open a long renamed path. The name comes first, then the folder and old name. Counts stay visible. A deleted file offers no tap hint or comment action.
+5. Hide whitespace changes on a file with only those changes. Its name stays over the explanation. Show them again and the same file returns.
+6. On the shared page, read the same changes. No pen, draft, comment controls or tap hint appear.
 
 ## Activity
 

@@ -4454,15 +4454,15 @@ button.device-ticket { min-height: var(--sp-6); }
 .diff-st.st-M { color: var(--info); }
 .diff-st.st-D { color: var(--err); }
 .diff-st.st-R { color: var(--warn); }
-.changes-diff { flex: 1; min-width: 0; overflow: auto; }
+.changes-diff { container-type: inline-size; flex: 1; min-width: 0; overflow: auto; }
 /* An opened file on a phone or in the side column: "Files" and under it the file's name stay on top of the scrolled lines. */
-.changes-body.reading .changes-diff { scroll-padding-top: calc(var(--tap) + var(--sp-7)); }
+.changes-body.reading .changes-diff { scroll-padding-top: calc(var(--tap) + var(--sp-7) + var(--sp-5)); }
 .changes-body.reading .diff-file-head { top: var(--tap); }
 .diff-file-head {
-  position: sticky; top: 0; z-index: var(--z-raised); display: flex; gap: var(--sp-3h); align-items: center; padding: var(--sp-2h) var(--sp-5);
+  position: sticky; top: 0; z-index: var(--z-raised); display: flex; gap: var(--sp-3h); align-items: flex-start; padding: var(--sp-2h) var(--sp-5);
   background: var(--surface-2); border-bottom: 1px solid var(--border); font-family: var(--mono); font-size: var(--fs-xs);
 }
-.diff-file-path { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.diff-file-path { min-width: 0; overflow: hidden; flex: 1; line-height: 1.4; }
 .diff-note { padding: var(--sp-5); }
 .diff-orphans { padding: var(--sp-3h) var(--sp-5); display: flex; flex-direction: column; gap: var(--sp-3); border-bottom: 1px solid var(--border); }
 .diff-table { border-collapse: collapse; min-width: 100%; font-family: var(--mono); font-size: var(--fs-xs); }
@@ -4528,7 +4528,71 @@ button.device-ticket { min-height: var(--sp-6); }
   /* A comment box under a long line stays on screen (the diff scrolls sideways under it), so Add comment is reachable. */
   .dl-cmt td { padding: var(--sp-3); }
   .dl-cmt td > .cbox { position: sticky; left: 8px; box-sizing: border-box; width: calc(100vw - 24px); max-width: calc(100vw - 24px); }
-  .changes-tray { flex-wrap: wrap; padding: var(--sp-3) var(--sp-4) max(var(--sp-3), env(safe-area-inset-bottom)); }
+  .changes-tray { gap: var(--sp-3); padding: var(--sp-3) var(--sp-4) max(var(--sp-3), env(safe-area-inset-bottom)); }
+}
+/* As wide as the longest line, so the parts that stay have room to stay. */
+.diff-wide { min-width: 100%; }
+.diff-wide:has(> .diff-table:not(.narrow)) { width: max-content; }
+.diff-wide > .diff-file-head, .diff-wide > .diff-orphans, .diff-wide > .diff-note, .diff-wide > .diff-tap-hint { box-sizing: border-box; width: 100cqw; left: 0; }
+.diff-wide > .diff-orphans, .diff-wide > .diff-note, .diff-wide > .diff-tap-hint { position: sticky; }
+.diff-table:not(.narrow) {
+  --ln-old: max(44px, calc(var(--digits, 4) * 1ch + 2 * var(--sp-2h)));
+  --ln-new: calc(var(--ln-old) + var(--comment-size) + var(--sp-1) - var(--sp-2h));
+}
+.diff-table:not(.narrow) .dl td { background-color: var(--line-bg, var(--surface)); }
+.dl-add { --line-bg: var(--ok-soft); }
+.dl-del { --line-bg: var(--err-soft); }
+.dl-hunk { --line-bg: var(--info-soft); }
+.diff-table:not(.narrow) td.ln { position: sticky; left: 0; box-sizing: border-box; width: var(--ln-old); min-width: var(--ln-old); max-width: var(--ln-old); }
+.diff-table:not(.narrow) td.ln + td.ln { left: var(--ln-old); width: var(--ln-new); min-width: var(--ln-new); max-width: var(--ln-new); }
+.diff-table:not(.narrow) td.code { padding-left: 0; }
+.diff-table:not(.narrow) .dl:not(.dl-hunk) .sign {
+  position: sticky; left: calc(var(--ln-old) + var(--ln-new)); box-sizing: content-box; padding-left: var(--sp-3h); background: var(--line-bg, var(--surface));
+}
+.diff-table:not(.narrow) .dl-hunk td.code { padding-left: var(--sp-3h); }
+@media (min-width: 721px) {
+  .diff-table:not(.narrow) .dl-cmt td > .cbox { position: sticky; left: var(--sp-5); box-sizing: border-box; width: min(640px, calc(100cqw - 2 * var(--sp-5))); }
+}
+
+/* Name first, then the folder in grey, at most two lines. */
+.diff-file-path > :is(.changes-file-name, .diff-file-was) {
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; white-space: normal; overflow-wrap: anywhere;
+}
+.diff-file-was, .diff-file-was .changes-file-name { color: var(--muted); white-space: normal; }
+.diff-file-head > :is(.diff-add, .diff-del) { flex: none; line-height: 1.4; }
+
+/* Unfinished comment, separate from the count. */
+.changes-draft { flex: none; display: inline-flex; color: var(--text); }
+
+/* Leave space for the sticky name (up to four rows with a rename) and editor buttons. */
+@media (min-width: 721px) {
+  .changes-diff { scroll-padding-top: calc(2 * var(--sp-7) + var(--sp-5)); }
+  .cbox.editing textarea { scroll-margin: var(--tap) 0 calc(var(--tap) + var(--sp-6)); }
+}
+.tray-short { display: none; }
+/* A phone turned sideways can be wider than 720px. */
+@media (max-width: 720px), (max-height: 480px) and (pointer: coarse) {
+  /* While a comment is being written, its box gets the room: no send bars, no count row, no old name. */
+  .changes:has(.cbox.editing) :is(.changes-tray, .changes-bar, .diff-file-was) { display: none; }
+  .changes-diff { scroll-padding-top: calc(var(--sp-7) + var(--sp-5)); }
+}
+@media (pointer: coarse) {
+  .cbox.editing textarea { font-size: var(--fs-lg); }
+}
+@media (max-width: 720px) {
+  /* The keyboard's scroll to the field (useKeyboardFit) brings the line above and the buttons below with it. */
+  .cbox.editing textarea { scroll-margin: calc(var(--tap) + var(--sp-7) + var(--sp-3)) 0 calc(var(--tap) + var(--sp-6)); }
+  /* The box keeps the same room left and right (it had 8 and 6). */
+  .diff-table.narrow .dl-cmt td { padding-right: var(--sp-3); }
+  /* One row. Send takes what is left and only the name in it shortens. */
+  .changes-tray .btn { flex: none; white-space: nowrap; }
+  .changes-tray:not(.sent) > span { display: none; }
+  .changes-tray:not(.sent) .btn.primary { flex: 1; min-width: 0; display: flex; align-items: center; justify-content: center; gap: var(--sp-2); }
+  .tray-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  .changes-tray.sent .tray-long { display: none; }
+  .changes-tray.sent .tray-short { display: block; }
+  .changes-tray.sent > [role="status"] { flex: 1; min-width: 0; font-size: var(--fs-xs); line-height: 1.4; color: var(--muted); }
+  .changes-tray.sent > .spacer { display: none; }
 }
 /* chat: worktree setup row (files copied + setup command before Claude started) */
 .setup-row { align-self: center; max-width: 92%; font-size: var(--fs-xs); color: var(--muted); }
