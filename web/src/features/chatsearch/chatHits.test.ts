@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { queryWords, wordHits } from "./chatHits";
+import { fromHit, queryWords, wordHits } from "./chatHits";
 
 describe("chat search highlight", () => {
   test("query words: lower case, no repeats, quotes trimmed", () => {
@@ -13,4 +13,8 @@ describe("chat search highlight", () => {
     expect(wordHits("PR#12 here", "#12")).toEqual([2, 3, 4]);
     expect(wordHits("nothing", "")).toEqual([]);
   });
+});
+
+test("phone excerpts start near the complete match", () => {
+  expect(fromHit("It takes time to learn how other bakeries do it.", "bakeries do it")).toBe("…how other bakeries do it.");
 });

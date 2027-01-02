@@ -651,12 +651,14 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
     sentTo.current = ticket.id;
     backTo.current = null;
   }
+  const scrollHolds = useRef(new Set<() => void>());
   /** Keeps `target` this far under the top of the view while cards around it load, until he scrolls or touches the chat. */
   const holdAt = (el: HTMLElement, target: HTMLElement, offset: number, stuck: () => boolean, onEnd?: () => void) => {
     const until = Date.now() + FORM_HOLD_MS;
     const events = ["wheel", "touchstart", "mousedown", "keydown"];
     let stop = false;
     const end = () => {
+      scrollHolds.current.delete(quit);
       for (const t of events) el.removeEventListener(t, quit);
       onEnd?.();
     };
@@ -670,6 +672,7 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
       requestAnimationFrame(hold);
     };
     for (const t of events) el.addEventListener(t, quit, { passive: true });
+    scrollHolds.current.add(quit);
     hold();
   };
   /**
@@ -765,6 +768,14 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
   const formShown = useRef(0);
   useLayoutEffect(() => {
     const el = scroller.current;
+    // Consume even a request whose form hasn't been drawn yet. A later Answer
+    // click or return from preview has its own stamp and can still show the form.
+    if (hitJump?.board === slug && hitJump.ticket === ticket.id && hitJump.uuid !== null) {
+      formShown.current = formRequest;
+      // The saved reading position can still be settling in an already open ticket.
+      for (const release of scrollHolds.current) release();
+      return;
+    }
     if (!el || !formRequest || formShown.current === formRequest) return;
     const form = [...el.querySelectorAll<HTMLElement>(".qcard:not(.answered)")].at(-1);
     if (!form) return;

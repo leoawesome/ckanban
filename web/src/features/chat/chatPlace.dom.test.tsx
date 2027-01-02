@@ -212,3 +212,69 @@ test("the page loads a new version by itself: the open chat's place goes along, 
   await show("t_load");
   expect(log().scrollTop).toBe(END(20));
 });
+
+for (const when of ["opening", "already open", "older page"]) {
+  test(`a message jump beats the form hold when ${when}`, async () => {
+    entries = [...talk(20), say("f", 21, "assistant", { text: "", questions: [{ question: "Which?", options: [{ label: "A" }, { label: "B" }] }] })];
+    const id = "t_jump_" + when;
+    const jump = () => requestChatJump({ board: "board", ticket: id, openIn: when === "older page" ? "parent" : id, uuid: "m3", query: "m3" });
+    const rect = Range.prototype.getBoundingClientRect;
+    Range.prototype.getBoundingClientRect = () => box(3 * ROW - log().scrollTop, 20);
+    try {
+      tail = when === "older page" ? 5 : Infinity;
+      if (when !== "already open") jump();
+      await show(id, {}, { formRequest: 1 });
+      expect(log().querySelector(".qcard:not(.answered)")).not.toBeNull();
+      if (when === "already open") {
+        expect(log().scrollTop).toBeGreaterThan(3000);
+        await act(async () => jump());
+      }
+      await act(async () => { await new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))); });
+      expect(pendingJump()).toBeNull();
+      expect(topMessage()).toBe("m1");
+    } finally {
+      tail = Infinity;
+      Range.prototype.getBoundingClientRect = rect;
+    }
+  });
+}
+
+test("a form drawn after the jump waits for a new request to show it", async () => {
+  entries = talk(20);
+  const id = "t_late";
+  const ticket = { id, title: "Test", status: "review", sessionId: "s", body: "" } as Ticket;
+  const draw = (formRequest: number) => act(async () => root!.render(createElement(Chat, {
+    slug: "board", ticket, tickets: [ticket], onOpenTicket: () => {}, onError: () => {}, formRequest,
+  })));
+  requestChatJump({ board: "board", ticket: id, openIn: id, uuid: "m3", query: "m3" });
+  const rect = Range.prototype.getBoundingClientRect;
+  Range.prototype.getBoundingClientRect = () => box(3 * ROW - log().scrollTop, 20);
+  try {
+    await show(id, {}, { formRequest: 1 });
+    expect(pendingJump()).toBeNull();
+    const form = log().appendChild(document.createElement("div"));
+    form.className = "qcard";
+    await draw(1);
+    expect(topMessage()).toBe("m1");
+    await draw(2);
+    expect(log().scrollTop).toBeGreaterThan(3000);
+  } finally { Range.prototype.getBoundingClientRect = rect; }
+});
+
+test("picking a result in a reopened ticket releases the saved scroll position", async () => {
+  entries = talk(20);
+  const id = "t_reopened";
+  await show(id);
+  await scrollTo(1050);
+  leave();
+  await show(id);
+  expect(log().scrollTop).toBe(1050);
+  const rect = Range.prototype.getBoundingClientRect;
+  Range.prototype.getBoundingClientRect = () => box(3 * ROW - log().scrollTop, 20);
+  try {
+    await act(async () => requestChatJump({ board: "board", ticket: id, openIn: id, uuid: "m3", query: "m3" }));
+    await act(async () => { await new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))); });
+    expect(pendingJump()).toBeNull();
+    expect(topMessage()).toBe("m1");
+  } finally { Range.prototype.getBoundingClientRect = rect; }
+});

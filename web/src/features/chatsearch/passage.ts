@@ -2,7 +2,7 @@ import { wordHits } from "./chatHits";
 
 // Only visit this message's body. Keep inline Markdown together, but separate adjacent
 // blocks so a paragraph ending in a letter doesn't hide the next word start.
-function firstMatch(body: HTMLElement, query: string): Range | null {
+function matchPassage(body: HTMLElement, query: string) {
   const parts: { node: Text; offset: number }[] = [];
   let text = "";
   function visit(el: Element) {
@@ -19,37 +19,42 @@ function firstMatch(body: HTMLElement, query: string): Range | null {
     if (block) text += "\n";
   }
   visit(body);
-  // The server builds the snippet around the earliest hit of any query word.
-  const hits = wordHits(text, query);
+  const hits = wordHits(text, query, true);
   if (!hits.length) return null;
-  let last = hits[0];
-  for (const hit of hits) {
-    if (hit > last + 1) break;
-    last = hit;
+  let part = 0;
+  const ranges: Range[] = [];
+  for (let i = 0; i < hits.length;) {
+    const start = hits[i++];
+    while (i < hits.length && hits[i] === hits[i - 1] + 1) i++;
+    const last = hits[i - 1];
+    const range = body.ownerDocument.createRange();
+    while (parts[part + 1]?.offset <= start) part++;
+    range.setStart(parts[part].node, start - parts[part].offset);
+    while (parts[part + 1]?.offset <= last) part++;
+    range.setEnd(parts[part].node, last - parts[part].offset + 1);
+    ranges.push(range);
   }
-  const start = parts.findLast(p => p.offset <= hits[0])!;
-  const end = parts.findLast(p => p.offset <= last)!;
-  const range = body.ownerDocument.createRange();
-  range.setStart(start.node, hits[0] - start.offset);
-  range.setEnd(end.node, last - end.offset + 1);
-  return range;
+  return ranges;
 }
 
 export function revealPassage(log: HTMLElement, entry: HTMLElement, query: string, fallback: (center: boolean) => void) {
   const body = entry.querySelector<HTMLElement>(".reply-text, .conv-msg.user");
-  const range = body && firstMatch(body, query);
-  const rect = range?.getBoundingClientRect();
-  if (!range || !rect?.height) return fallback(true);
+  const ranges = body && matchPassage(body, query);
+  if (!ranges) return fallback(true);
+  const span = ranges[0].cloneRange();
+  const last = ranges[ranges.length - 1];
+  span.setEnd(last.endContainer, last.endOffset);
+  const rect = span.getBoundingClientRect();
+  if (!rect.height) return fallback(true);
 
-  // The middle of what the user sees: the message box may float over the log's bottom.
+  // Center the passage above the floating box. A taller passage starts at the top.
   const seen = log.clientHeight - (parseFloat(log.ownerDocument.defaultView?.getComputedStyle(log).scrollPaddingBottom ?? "") || 0);
-  // A single immediate scroll stays inside the chat and cannot outlast the user's next gesture.
-  log.scrollTop += rect.top - log.getBoundingClientRect().top + (rect.height - seen) / 2;
+  log.scrollTop += rect.top - log.getBoundingClientRect().top + Math.min(0, (rect.height - seen) / 2);
   if (typeof Highlight === "undefined" || !CSS.highlights) {
     fallback(false);
     return;
   }
-  const highlight = new Highlight(range);
+  const highlight = new Highlight(...ranges);
   CSS.highlights.set("chat-match", highlight);
   setTimeout(() => {
     if (CSS.highlights.get("chat-match") === highlight) CSS.highlights.delete("chat-match");

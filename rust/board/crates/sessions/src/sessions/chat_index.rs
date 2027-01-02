@@ -42,7 +42,7 @@ const DONE_EVERY_MS: f64 = 10.0 * 60_000.0;
 const PER_TICKET: usize = 2;
 pub const DEFAULT_LIMIT: usize = 8;
 const MAX_LIMIT: usize = 50;
-/// The snippet: about this many characters around the first hit.
+/// The snippet: about this many characters around the tightest group of hits.
 const SNIPPET_CHARS: usize = 160;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -174,7 +174,10 @@ impl Word {
 
     /// Byte offset of the first place the word starts a word of `text`.
     fn find(&self, text: &str) -> Option<usize> {
-        let mut from = 0;
+        self.next(text, 0).map(|m| m.start())
+    }
+
+    fn next<'a>(&self, text: &'a str, mut from: usize) -> Option<regex::Match<'a>> {
         while from <= text.len() {
             let m = self.0.find_at(text, from)?;
             let first = text[m.start()..].chars().next();
@@ -183,7 +186,7 @@ impl Word {
             // punctuation, e.g. "#123" or ".rs", or with a Chinese character: no spaces between words there).
             let starts = first.is_none_or(|c| !c.is_alphanumeric() || is_chinese(c)) || before.is_none_or(|c| !(c.is_alphanumeric() || c == '_'));
             if starts {
-                return Some(m.start());
+                return Some(m);
             }
             from = m.start() + first.map_or(1, char::len_utf8);
         }
@@ -203,18 +206,41 @@ pub fn words(q: &str) -> Vec<String> {
         .collect()
 }
 
+/// Merge at most eight forward cursors by match end. At each end the latest
+/// start for each word gives the shortest complete window ending there.
+/// Both edges only advance, so counting characters (not bytes) is linear too.
+fn closest(text: &str, words: &[Word]) -> usize {
+    let mut next: Vec<_> = words.iter().map(|w| w.next(text, 0)).collect();
+    let mut latest = vec![None; words.len()];
+    let (mut left, mut right, mut width) = (0, 0, 0);
+    let mut best = (usize::MAX, 0);
+    while let Some((i, m)) = next.iter().enumerate().filter_map(|(i, m)| m.map(|m| (i, m))).min_by_key(|(_, m)| m.end()) {
+        latest[i] = Some(m.start());
+        if let Some(Some(start)) = latest.iter().copied().min() {
+            width += text[right..m.end()].chars().count();
+            width -= text[left..start].chars().count();
+            (left, right) = (start, m.end());
+            if width < best.0 {
+                best = (width, start);
+            }
+        }
+        // Overlapping matches count too, e.g. repeated Han characters.
+        next[i] = words[i].next(text, m.start() + m.as_str().chars().next().unwrap().len_utf8());
+    }
+    best.1
+}
+
 /// One line around byte offset `at`, about SNIPPET_CHARS long, with "…" where it was cut.
 fn snippet(text: &str, at: usize) -> String {
-    let chars: Vec<(usize, char)> = text.char_indices().collect();
-    let pos = chars.iter().position(|(i, _)| *i >= at).unwrap_or(0);
-    let start = pos.saturating_sub(SNIPPET_CHARS / 3);
-    let end = (start + SNIPPET_CHARS).min(chars.len());
-    let start = end.saturating_sub(SNIPPET_CHARS).min(start);
-    let mut s: String = chars[start..end].iter().map(|(_, c)| if c.is_whitespace() { ' ' } else { *c }).collect();
+    let before = text[..at].chars().rev().take(SNIPPET_CHARS / 3).count();
+    let after = text[at..].chars().take(SNIPPET_CHARS - before).count();
+    let start = text[..at].char_indices().rev().take(SNIPPET_CHARS - after).last().map_or(at, |(i, _)| i);
+    let end = at + text[at..].char_indices().nth(after).map_or(text.len() - at, |(i, _)| i);
+    let mut s: String = text[start..end].chars().map(|c| if c.is_whitespace() { ' ' } else { c }).collect();
     // Markdown's bold and code marks read as noise in one line of plain text.
     s = s.replace("**", "").replace('`', "");
     s = s.split(' ').filter(|w| !w.is_empty()).collect::<Vec<_>>().join(" ");
-    format!("{}{}{}", if start > 0 { "…" } else { "" }, s, if end < chars.len() { "…" } else { "" })
+    format!("{}{}{}", if start > 0 { "…" } else { "" }, s, if end < text.len() { "…" } else { "" })
 }
 
 impl ChatIndex {
@@ -437,7 +463,7 @@ impl ChatIndex {
                 uuid: m.uuid.clone(),
                 at: m.at.clone(),
                 who: if m.user { "you" } else { "claude" },
-                snippet: snippet(&m.text, at),
+                snippet: snippet(&m.text, if re.len() == 1 { at } else { closest(&m.text, &re) }),
             });
             if hits.len() >= limit {
                 break;
@@ -557,6 +583,21 @@ mod tests {
 
     fn owner(board: &str, id: &str, sessions: &[&str]) -> Owner {
         Owner { board: board.into(), id: id.into(), title: format!("T {id}"), status: "done".into(), created: id.into(), open_in: None, sessions: sessions.iter().map(|s| s.to_string()).collect() }
+    }
+
+    #[test]
+    fn snippets_start_near_the_shortest_complete_match() {
+        for (early, query, close) in [
+            ("It was late.", "bakeries do it", "bakeries do it"),
+            ("The first", "reloads the page", "reloads the page"),
+            ("round one", "one older one", "older one"),
+            ("看见", "见 店", "新店见"),
+        ] {
+            let text = format!("{early} {} {close} {} second {close}", "extra ".repeat(100), "extra ".repeat(100));
+            let ix = index_with(vec![("s", vec![m("a", "1", &text)])], vec![owner("b", "t", &["s"])]);
+            let snippet = &ix.search(query, 1).0[0].snippet;
+            assert!(snippet.contains(close) && !snippet.contains("second"), "{snippet}");
+        }
     }
 
     #[test]

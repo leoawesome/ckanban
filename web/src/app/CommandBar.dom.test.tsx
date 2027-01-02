@@ -44,6 +44,7 @@ test("incomplete searches keep partial answers and retry only failed sources", a
     expect(requests[3].source).toBe("done");
     expect(document.activeElement === host.querySelector("input")).toBe(true);
     expect(host.textContent).toContain("Searching");
+    expect(retry("Done")).toBeTruthy();
     requests[3].reply(done);
     await wait(() => host.textContent.includes("Quartz finished"));
     search("Q");
@@ -306,7 +307,7 @@ async function searched(o: { rows?: object[]; initial?: string; chats?: (limit: 
     const params = new URL(url, location.href).searchParams;
     if (url.includes("chat-search")) {
       asked.push(Number(params.get("limit")));
-      const answer = o.chats?.(asked.at(-1)!) ?? (o.chats ? null : { hits: [], total: 0, indexing: false });
+      const answer = await o.chats?.(asked.at(-1)!) ?? (o.chats ? null : { hits: [], total: 0, indexing: false });
       return answer ? Response.json(answer) : Response.json({ error: "Unavailable" }, { status: 503 });
     }
     return Response.json(params.get("scope") === "open" ? (o.rows ?? []).map((r) => ({ profile: "west", profileName: "West", status: "done", running: false, updatedAt: "2026-12-20", body: "", summary: "", prUrl: null, ...r })) : []);
@@ -515,8 +516,52 @@ test("scattered boards and actions yield to tickets, initials stay", async () =>
   });
 });
 
+test("pending search swaps the icon, announces progress without a visible line and waits for the last answer", async () => {
+  let reply!: (answer: object) => void;
+  await searched({ initial: "zqxv", chats: () => new Promise(resolve => { reply = resolve; }) }, async ({ host }) => {
+    await wait(() => !!reply);
+    const status = host.querySelector('.sr-only[role="status"]');
+    expect(status?.textContent).toBe("Searching…");
+    expect(host.querySelector(".cmdbar-input > .spinner[aria-hidden=true]")).toBeTruthy();
+    expect(host.querySelector(".cmdbar-input svg")).toBeNull();
+    expect(host.querySelector(".cmdbar-input + .sr-only + #cmdbar-list")).toBeTruthy();
+    expect(host.textContent.split("Searching…")).toHaveLength(2);
+    expect(host.querySelector(".cmdbar-list")!.textContent).toBe("");
+    reply({ hits: [], total: 0, indexing: false });
+    await wait(() => host.textContent.includes("Nothing matches"));
+    expect(host.querySelector(".sr-only[role=status]") === status).toBe(true);
+    expect(status?.textContent).toBe("");
+    expect(host.querySelector(".cmdbar-input svg")).toBeTruthy();
+  });
+});
+
+test("the failure stays after results during Retry until success or new words", async () => {
+  let reply!: (answer: object) => void;
+  let calls = 0;
+  await searched({ initial: "quill", chats: () => ++calls === 2 ? new Promise(resolve => { reply = resolve; }) : null }, async ({ host, type }) => {
+    const failure = "Couldn’t search chats.";
+    await wait(() => host.textContent.includes(failure));
+    const notes = host.querySelector(".cmdbar-list + [role=status]");
+    expect(notes?.textContent).toContain(failure);
+    const button = notes!.querySelector("button")!;
+    button.click();
+    await wait(() => !!reply);
+    expect(host.textContent).toContain("Searching…");
+    expect(notes!.querySelector("button") === button).toBe(true);
+    expect(notes!.textContent).toContain(failure);
+    reply({ hits: [], total: 0, indexing: false });
+    await wait(() => host.textContent.includes("Nothing matches"));
+    expect(notes!.textContent).toBe("");
+    type("quills");
+    await wait(() => host.textContent.includes(failure));
+    type("q");
+    await wait(() => !host.textContent.includes(failure));
+  });
+});
+
 test("older chat progress follows results before the key hints", async () => {
   await showResults("supply", host => {
+    expect(host.querySelector(".cmdbar-list + [role=status]")?.textContent).toBe("Still reading older chats…");
     const status = host.textContent.indexOf("Still reading older chats");
     expect(status).toBeGreaterThan(host.textContent.indexOf("CB supply"));
     expect(status).toBeLessThan(host.textContent.indexOf("↑"));
@@ -536,3 +581,87 @@ test("phone excerpts bring the marked letters into view", async () => {
     window.happyDOM.setInnerWidth(wide);
   }
 });
+
+test("ArrowUp restores the first heading, pointing doesn't move the list", async () => {
+  await searched({ initial: "opal", chats: () => ({ hits: hits(8), total: 8 }) }, async ({ host, key, options }) => {
+    await settled(host);
+    const list = host.querySelector<HTMLElement>(".cmdbar-list")!;
+    key("ArrowDown");
+    await wait(() => options()[1].getAttribute("aria-selected") === "true");
+    list.scrollTop = 32;
+    key("ArrowUp");
+    await wait(() => options()[0].getAttribute("aria-selected") === "true");
+    expect(list.scrollTop).toBe(0);
+    list.scrollTop = 32;
+    options()[2].dispatchEvent(new MouseEvent("mousemove", { bubbles: true }));
+    await wait(() => options()[2].getAttribute("aria-selected") === "true");
+    expect(list.scrollTop).toBe(32);
+  });
+});
+
+test("indexing repeats quietly after each reply, preserves selection, and stops on failure until Retry", async () => {
+  const timer = globalThis.setTimeout;
+  const repeats = new Set<() => void>();
+  globalThis.setTimeout = ((fn: () => void, ms: number) => {
+    if (ms !== 3000) return timer(fn, ms);
+    repeats.add(fn);
+    return timer(() => repeats.delete(fn), ms);
+  }) as typeof setTimeout;
+  const repeat = () => {
+    expect(repeats.size).toBe(1);
+    const fn = [...repeats][0];
+    repeats.delete(fn);
+    fn();
+  };
+  let n = 0;
+  try {
+    await searched({ initial: "citrine", chats: () => {
+      n++;
+      return n === 3 ? null : { hits: hits(n === 1 ? 2 : 3).reverse(), total: n === 1 ? 2 : 3, indexing: n < 5 };
+    } }, async ({ host, opened, key, options }) => {
+      await settled(host);
+      key("ArrowDown");
+      await wait(() => options()[1].getAttribute("aria-selected") === "true");
+      const list = host.querySelector(".cmdbar-list")!;
+      list.scrollTop = 44;
+      repeat();
+      await wait(() => options().length === 3);
+      expect(list.scrollTop).toBe(44);
+      key("Enter");
+      expect(opened).toEqual([["chat", "u0"]]);
+      repeat();
+      await wait(() => host.textContent.includes("Couldn’t refresh chats"));
+      expect(options()).toHaveLength(3);
+      expect(repeats.size).toBe(0);
+      host.querySelector<HTMLButtonElement>('[aria-label="Retry searching chats"]')!.click();
+      await wait(() => host.textContent.includes("Searching…"));
+      await settled(host);
+      repeat();
+      await wait(() => !host.textContent.includes("still reading"));
+      expect(n).toBe(5);
+      expect(repeats.size).toBe(0);
+    });
+  } finally { globalThis.setTimeout = timer; }
+});
+
+test("after More messages only the larger search repeats and stays quiet until its answer", async () => {
+  let requests = 0;
+  let reply!: (answer: object) => void;
+  await searched({ initial: "garnet", chats: limit => ++requests <= 2
+    ? { hits: hits(limit), total: 60, indexing: true }
+    : new Promise<object>(resolve => { reply = resolve; }) }, async ({ host, asked, options, type }) => {
+    await settled(host);
+    options().at(-1)!.click();
+    await wait(() => options().length === 50);
+    await wait(() => asked.length >= 3, 5000);
+    expect(asked).toEqual([8, 50, 50]);
+    expect(host.querySelector(".spinner")).toBeNull();
+    expect(host.textContent).not.toContain("Searching…");
+    expect(options()).toHaveLength(50);
+    reply({ hits: hits(3), total: 3, indexing: true });
+    await wait(() => options().length === 3);
+    expect(options()[2].getAttribute("aria-selected")).toBe("true");
+    type("");
+    await wait(() => !host.textContent.includes("still reading"));
+  });
+}, 10000);

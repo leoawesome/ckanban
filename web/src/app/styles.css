@@ -4068,12 +4068,21 @@ button.badge.job-chip:hover { filter: brightness(0.96); text-decoration: underli
   width: 100%; max-width: 600px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-md);
   box-shadow: var(--shadow-panel); overflow: hidden; display: flex; flex-direction: column; max-height: 72vh;
 }
-.cmdbar-input { display: flex; align-items: center; gap: var(--sp-3h); padding: var(--sp-4) var(--sp-5); border-bottom: 1px solid var(--border); color: var(--muted); }
-.cmdbar-input[role="status"] { border-bottom: 0; }
+.cmdbar-input { flex: none; display: flex; align-items: center; gap: var(--sp-3h); padding: var(--sp-4) var(--sp-5); border-bottom: 1px solid var(--border); color: var(--muted); }
+.cmdbar-input > .spinner { flex: none; width: 14px; height: 14px; }
 .cmdbar-input input, .cmdbar-input input:focus { flex: 1; min-width: 0; border: 0; outline: 0; box-shadow: none; border-radius: 0; font: inherit; font-size: var(--fs-lg); background: none; color: var(--text); padding: 0; }
 .cmdbar-input input { min-height: var(--sp-6); }
 .cmdbar-list > .picker-empty { padding-inline: var(--sp-5); }
-.cmdbar-list { overflow-y: auto; padding-bottom: var(--sp-2h); }
+.cmdbar-notes { flex: none; max-height: 35dvh; overflow-y: auto; }
+.cmdbar-note { display: flex; align-items: center; gap: var(--sp-3h); min-height: var(--tap); padding: var(--sp-2) var(--sp-5); border-top: 1px solid var(--border); color: var(--muted); }
+.cmdbar-note:has(.btn) { color: var(--text); }
+.cmdbar-note > span { flex: 1; }
+.cmdbar-note > .btn { flex: none; min-height: var(--tap); }
+/* No row in the list: one line under the box, not two. */
+.cmdbar-list:empty { padding: 0; }
+.cmdbar-list:empty + .cmdbar-notes > :first-child,
+.cmdbar-list:empty + .cmdbar-notes:empty + .cmdbar-foot { border-top: 0; }
+.cmdbar-list { flex: 0 1 auto; min-height: 0; overflow-y: auto; padding-bottom: var(--sp-2h); }
 .cmdbar-group { display: flex; align-items: center; gap: var(--sp-3); padding: var(--sp-3h) var(--sp-5) var(--sp-2); }
 .cmdbar-group-note { text-transform: none; letter-spacing: 0; font-weight: 500; }
 .cmdbar-group .spinner { width: 10px; height: 10px; border-width: 1.5px; }
@@ -4098,7 +4107,7 @@ button.badge.job-chip:hover { filter: brightness(0.96); text-decoration: underli
 .cmdbar-keys { flex: none; display: flex; gap: var(--sp-1); }
 .cmdbar-item .profile-avatar { width: 20px; height: 20px; border-radius: var(--r-sm); font-size: var(--fs-2xs); }
 .cmdbar-item .need-chip { flex: none; white-space: nowrap; }
-.cmdbar-foot { display: flex; flex-wrap: wrap; gap: var(--sp-4); padding: var(--sp-3) var(--sp-5); border-top: 1px solid var(--border); font-size: var(--fs-xs); color: var(--muted); }
+.cmdbar-foot { flex: none; display: flex; flex-wrap: wrap; gap: var(--sp-4); padding: var(--sp-3) var(--sp-5); border-top: 1px solid var(--border); font-size: var(--fs-xs); color: var(--muted); }
 .cmdbar-foot-note { margin-left: auto; }
 
 .field-error { color: var(--err); font-size: var(--fs-xs); font-weight: 500; }
@@ -6085,6 +6094,12 @@ a.btn.pa-link { align-self: flex-start; color: var(--text); text-decoration: non
   .messages-top .msg-back { min-height: var(--tap); font-size: var(--fs-md); }
 
   /* Command bar: a short placeholder, no repeated board name for this board's tickets, no key footer. */
+  .overlay.cmdbar-overlay {
+    padding: calc(var(--tap) + var(--safe-top)) var(--sp-4) max(var(--sp-4), env(safe-area-inset-bottom));
+    align-items: stretch; overflow: hidden;
+  }
+  .cmdbar-overlay.kb-open { padding-bottom: var(--sp-4); }
+  .cmdbar { max-height: none; }
   .cmdbar-foot, .cmdbar-board.here { display: none; }
 
   /* New ticket: a bottom sheet like the other phone panels; clear buttons. */

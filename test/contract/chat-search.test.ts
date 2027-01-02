@@ -49,6 +49,7 @@ beforeAll(async () => {
       mkdirSync(dir, { recursive: true });
       writeFileSync(join(dir, `${S1}.jsonl`), [
         user("a1", "2026-11-01T10:00:00.000Z", "should we keep the walrus in the Tusk index?<ckanban-context>walrus rules nobody typed</ckanban-context>"),
+        reply("window", "2026-11-01T10:00:30.000Z", "It takes time. " + "More details. ".repeat(40) + "Other bakeries do it too."),
         toolUse("a2", "2026-11-01T10:01:00.000Z"),
         toolResult("a3", "2026-11-01T10:02:00.000Z"),
         reply("a4", "2026-11-01T10:03:00.000Z", "Yes: the walrus stays, tusks are indexed nightly."),
@@ -85,6 +86,7 @@ describe("chat search across boards", () => {
     expect(r.data.hits[3].snippet).toBe("should we keep the walrus in the Tusk index?");
     expect((await search("nobody typed")).data.total).toBe(0);
     expect((await search("grep walrus")).data.total).toBe(0);
+    expect((await search("bakeries do it")).data.hits[0].snippet).toContain("bakeries do it");
     // Every word must be there.
     expect((await search("walrus nightly")).data.hits.map((h: any) => h.uuid)).toEqual(["a4"]);
     // A word matches at a word's start only.

@@ -144,7 +144,7 @@ test("Done search keeps partial results and retries without reporting a false ze
 });
 
 /** The board with these open tickets; `server` answers the Done search. `search` types into the board's search. */
-async function searchedBoard(width: number, open: object[], server: (q: string) => object[], run: (search: (text: string) => Promise<void>) => Promise<void>, chats?: (q: string) => Response) {
+async function searchedBoard(width: number, open: object[], server: (q: string) => object[], run: (search: (text: string) => Promise<void>) => Promise<void>, chats?: (q: string, limit: number) => Response) {
   const original = globalThis.fetch;
   window.happyDOM.setInnerWidth(width);
   location.hash = "#/east";
@@ -156,7 +156,7 @@ async function searchedBoard(width: number, open: object[], server: (q: string) 
       const tickets = url.searchParams.get("scope") === "search" ? server(url.searchParams.get("q") ?? "") : open;
       return Response.json({ tickets, doneTotal: 150 });
     }
-    if (chats && url.pathname === "/api/chat-search") return chats(url.searchParams.get("q")!);
+    if (chats && url.pathname === "/api/chat-search") return chats(url.searchParams.get("q")!, Number(url.searchParams.get("limit")));
     return background(path);
   }) as unknown as typeof fetch;
   const root = createRoot(document.body.appendChild(document.createElement("div")));
@@ -633,3 +633,23 @@ for (const [width, words, tags] of [[1280, "page wedding", ""], [390, "page wedd
       globalThis.fetch = original;
     }
   });
+
+test("the board behind More messages does not keep polling the shorter search", async () => {
+  const asked: number[] = [];
+  await searchedBoard(1280, [ticket("t_20261201_aaaa")], () => [], async search => {
+    await search("pistachio");
+    chatLine()!.click();
+    const more = await until(() => [...document.querySelectorAll<HTMLElement>(".cmdbar-item")].find(x => x.textContent === "More messages"));
+    await until(() => !document.querySelector(".cmdbar")?.textContent?.includes("Searching…"));
+    more.click();
+    await until(() => document.querySelector(".cmdbar")?.textContent?.includes("Pistachio 9"));
+    await until(() => !document.querySelector(".cmdbar")?.textContent?.includes("still reading"), 6000);
+    expect(asked).toEqual([8, 8, 50, 50]);
+  }, (_, limit) => {
+    asked.push(limit);
+    const hits = Array.from({ length: Math.min(limit, 10) }, (_, i) => ({
+      board: "east", ticketId: "t_" + i, title: "Pistachio " + i, snippet: "pistachio", uuid: "u" + i, at, who: "you",
+    }));
+    return Response.json({ total: 10, hits, indexing: asked.filter(n => n === 50).length < 2 });
+  });
+}, 12000);

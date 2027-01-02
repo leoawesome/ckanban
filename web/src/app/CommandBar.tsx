@@ -12,7 +12,7 @@ import { fullTime, timeAgo } from "../lib/time";
 import { Keys } from "../components/KeyHint";
 import { usePhone } from "../hooks/usePhone";
 import { useAlertShuts, useFocusTrap, useLayer } from "../lib/layers";
-import { useBackdropClose } from "../lib/sheet";
+import { useBackdropClose, useKeyboardFit } from "../lib/sheet";
 import { afterBackSteps, useBackEntry } from "./backEntry";
 import { namesAction } from "./commandOrder";
 
@@ -90,7 +90,7 @@ const chatFound = new Map<string, { hits: ChatHit[]; total: number; indexing: bo
 const CHAT_HITS = 8;
 /** Tickets listed above the chat messages, until "More tickets" is picked. Fewer on a phone: its keyboard takes half the screen. */
 const TICKETS_OVER_CHATS = 5, TICKETS_OVER_CHATS_PHONE = 2;
-/** The board's chat line asks again this often while the daemon still reads older chats. */
+/** A chat search asks again this often while the daemon still reads older chats. */
 const INDEXING_WAIT_MS = 3000;
 
 /** Chat messages after "More messages": the most the daemon sends. */
@@ -107,7 +107,7 @@ const noChats = { hits: [], total: 0, indexing: false };
 // answer can be shown during the debounce, and late replies cannot update the cache.
 function useSearchSource<T>(label: string, cache: Map<string, T>, key: string | null, load: () => Promise<T>, delay = 0) {
   const [attempt, retry] = useState(0);
-  const [answer, setAnswer] = useState<{ load: () => Promise<T>; attempt: number; failed: boolean }>();
+  const [answer, setAnswer] = useState<{ load: () => Promise<T>; attempt: number; failed: boolean; refresh?: () => void }>();
   useEffect(() => {
     if (key === null) return;
     let live = true;
@@ -116,7 +116,7 @@ function useSearchSource<T>(label: string, cache: Map<string, T>, key: string | 
       cache.delete(key);
       cache.set(key, data);
       if (cache.size > DONE_FOUND_MAX) cache.delete(cache.keys().next().value!);
-      setAnswer({ load, attempt, failed: false });
+      setAnswer({ load, attempt, failed: false, refresh: () => start() });
     }, () => {
       if (live) setAnswer({ load, attempt, failed: true });
     });
@@ -126,17 +126,37 @@ function useSearchSource<T>(label: string, cache: Map<string, T>, key: string | 
   }, [cache, key, load, delay, attempt]);
   const settled = answer?.load === load && answer.attempt === attempt;
   return { label, data: key === null ? undefined : cache.get(key), pending: key !== null && !settled,
-    failed: settled && answer.failed, retry: () => retry(n => n + 1) };
+    refresh: settled ? answer.refresh : undefined,
+    // A retry changes the attempt, but the last failure still belongs to these words.
+    failed: answer?.load === load && answer.failed, retry: () => { if (settled) retry(n => n + 1); } };
 }
+
+const inFlight = new Map<string, ReturnType<typeof api.chatSearch>>();
 
 /** The chat search for what is typed (2 letters or more): one wait and one cache for ⌘K and the board's chat line.
  *  `more`: up to CHAT_HITS_MORE messages, asked for at once. */
-function useChatSearch(text: string, more = false) {
+function useChatSearch(text: string, more = false, pause = false) {
   const trimmed = text.trim();
   const query = trimmed.length >= 2 ? trimmed : "";
   const limit = more ? CHAT_HITS_MORE : CHAT_HITS;
-  return { query, ...useSearchSource(more ? "older chat messages" : "chats", chatFound, query ? `${limit}\u0000${query.toLowerCase()}` : null,
-    useMemo(() => () => api.chatSearch(query, limit), [query, limit]), more ? 0 : SEARCH_WAIT_MS) };
+  const key = limit + "\u0000" + query.toLowerCase();
+  const load = useMemo(() => () => {
+    // The board line and the open bar can ask for the same words together.
+    const request = inFlight.get(key) ?? api.chatSearch(query, limit).finally(() => inFlight.delete(key));
+    inFlight.set(key, request);
+    return request;
+  }, [key, query, limit]);
+  const source = useSearchSource(more ? "older chat messages" : "chats", chatFound, query ? key : null,
+    load, more ? 0 : SEARCH_WAIT_MS);
+  // Each successful answer supplies a fresh callback, even if indexing stayed true.
+  // Reuse the settled attempt so its rows stay available while the answer is on the way.
+  const refresh = source.refresh;
+  useEffect(() => {
+    if (pause || !refresh || !source.data?.indexing) return;
+    const timer = setTimeout(refresh, INDEXING_WAIT_MS);
+    return () => clearTimeout(timer);
+  }, [pause, refresh, source.data?.indexing]);
+  return { query, ...source };
 }
 
 /**
@@ -145,18 +165,13 @@ function useChatSearch(text: string, more = false) {
  * `none`: the board has no ticket for it. The line then says so (the tiles are folded) and always has its button, to the
  * chats or else to the search over all boards, which forgives typing mistakes; without words only the sentence.
  */
-export function ChatLine({ text, className = "", none, onOpen }: {
-  text: string; className?: string; onOpen: () => void;
+export function ChatLine({ text, className = "", none, onOpen, paused = false }: {
+  text: string; className?: string; onOpen: () => void; paused?: boolean;
   /** `filtered`: a tag or filter is on too. `clear`: phones, where the tiles' "Clear filters" is folded away. */
   none?: { filtered: boolean; clear?: () => void };
 }) {
-  const { data, pending, failed, retry } = useChatSearch(text);
+  const { data, failed } = useChatSearch(text, false, paused);
   const indexing = !!data?.indexing;
-  useEffect(() => {
-    if (!indexing || pending || failed) return;
-    const timer = setTimeout(retry, INDEXING_WAIT_MS);
-    return () => clearTimeout(timer);
-  }, [indexing, pending, failed]);
   const total = failed ? 0 : data?.total ?? 0;
   const reading = !failed && indexing;
   return (
@@ -206,13 +221,15 @@ export function CommandBar({ profiles, current, tickets, inbox = noInbox, snooze
 }) {
   const [kept] = useState(() => (!initial && keptWords && Date.now() - keptWords.at < KEEP_WORDS_MS ? keptWords.text : ""));
   const [q, setQ] = useState(initial || kept);
-  const [active, setActive] = useState(0);
+  const [active, setActive] = useState<{ index: number; key?: string; keyboard?: boolean }>({ index: 0 });
   const [allTickets, setAllTickets] = useState(false);
   const [moreChats, setMoreChats] = useState(false);
   const input = useRef<HTMLInputElement>(null);
+  const overlay = useRef<HTMLDivElement>(null);
   const box = useRef<HTMLDivElement>(null);
   useLayer(onClose);
   useFocusTrap(box);
+  useKeyboardFit(overlay, box);
   useEffect(() => {
     keptWords = null;
     // Words that came along: typing goes on after them. Kept ones: typing replaces them.
@@ -228,19 +245,20 @@ export function CommandBar({ profiles, current, tickets, inbox = noInbox, snooze
   const open = useSearchSource("open tickets", openRows, "all", api.openTickets);
   const done = useSearchSource("Done tickets", doneFound, query ? `${current ?? ""}\u0000${query.toLowerCase()}` : null,
     useMemo(() => () => api.findDoneTickets(query, current), [query, current]), SEARCH_WAIT_MS);
-  const chat = useChatSearch(q);
   const older = useChatSearch(moreChats ? q : "", true);
-  const chatQuery = chat.query;
+  const chat = useChatSearch(older.data ? "" : q);
+  const chatQuery = older.query || chat.query;
   const others = open.data;
   const found = done.data ?? noTickets;
   const chats = older.data ?? chat.data ?? noChats;
   // Not every message is listed: a row loads more, once; after that only another word helps (at most 2 a ticket come).
   const chatsCut = chats.total > chats.hits.length;
   const canLoadChats = chatsCut && !older.data && chats.hits.length >= CHAT_HITS;
-  const sources = [open, done, chat];
+  const shownChat = older.data ? older : chat;
+  const sources = [open, done, shownChat];
   const pending = sources.some(source => source.pending);
   // The older messages have their own row to wait in.
-  const failures = [...sources, older].filter(source => source.failed);
+  const failures = (older.data ? sources : [...sources, older]).filter(source => source.failed);
 
   const here = profiles.find((p) => p.slug === current) ?? null;
   const rows = useMemo<PlacedRow[]>(() => {
@@ -317,7 +335,7 @@ export function CommandBar({ profiles, current, tickets, inbox = noInbox, snooze
     // Typing an action's name ("Board settings") lists the actions first, so Enter runs it rather than a ticket. They
     // take the room of some tickets, and the ones that don't have the name go last, so a chat message stays in sight.
     const named = actionItems.filter((a) => a.kind === "action" && (namesAction(a.action.label, query) || namesAction(a.action.words ?? "", query)));
-    const withChats = chatItems.length > 0 || chat.pending;
+    const withChats = chatItems.length > 0 || shownChat.pending;
     const first = Math.max(1, (phone ? TICKETS_OVER_CHATS_PHONE : TICKETS_OVER_CHATS) - named.length);
     // Folded while the chat search runs too: with no chat message the rest simply joins below.
     const ticketItems: Item[] = !allTickets && withChats && shown.length > first
@@ -327,19 +345,30 @@ export function CommandBar({ profiles, current, tickets, inbox = noInbox, snooze
         : [...actionItems, ...ticketItems, ...boardItems];
     }
     return [...ticketItems, ...chatItems, ...actionItems, ...boardItems];
-  }, [query, rows, current, actions, profiles, chats, canLoadChats, chatQuery, pending, chat.pending, allTickets, phone]);
+  }, [query, rows, current, actions, profiles, chats, canLoadChats, chatQuery, pending, shownChat.pending, allTickets, phone]);
 
-  const at = Math.min(active, Math.max(0, items.length - 1));
-  // Only when the selection moves: a redraw must not pull back a list the user scrolled.
-  const activeKey = items[at]?.key;
-  useEffect(() => { box.current?.querySelector(".cmdbar-item.active")?.scrollIntoView({ block: "nearest" }); }, [at, activeKey]);
+  // Remember the selected result through a refresh. A removed row (including More)
+  // gives its place to the row now at that position.
+  const foundAt = active.key ? items.findIndex(item => item.key === active.key) : -1;
+  const at = foundAt >= 0 ? foundAt : Math.min(active.index, Math.max(0, items.length - 1));
+  const selected = items[at]?.key;
+  if (active.index !== at || ((active.key || chats.indexing) && active.key !== selected)) {
+    setActive({ index: at, key: selected });
+  }
+  useEffect(() => {
+    if (!active.keyboard) return;
+    const list = box.current?.querySelector(".cmdbar-list");
+    if (list && !active.index) list.scrollTop = 0;
+    else list?.querySelector(".cmdbar-item.active")?.scrollIntoView({ block: "nearest" });
+  }, [active]);
+  const select = (index: number) => setActive({ index, key: items[index]?.key });
   const run = (item: Item | undefined) => {
     if (!item) return;
     // The first of the added tickets takes this row's place, so it is the one selected.
-    if (item.kind === "more") { setActive(items.indexOf(item)); setAllTickets(true); return; }
+    if (item.kind === "more") { select(items.indexOf(item)); setAllTickets(true); return; }
     // The first of the older messages takes this row's place, as above.
     if (item.kind === "moreChats") {
-      setActive(items.indexOf(item));
+      select(items.indexOf(item));
       if (older.failed) older.retry();
       setMoreChats(true);
       return;
@@ -361,11 +390,14 @@ export function CommandBar({ profiles, current, tickets, inbox = noInbox, snooze
   const onKey = (e: React.KeyboardEvent) => {
     // Functional updates: fast repeats land before the next render.
     const last = Math.max(0, items.length - 1);
-    if (e.key === "ArrowDown") { e.preventDefault(); setActive((i) => Math.min(last, Math.min(i, last) + 1)); }
-    else if (e.key === "ArrowUp") { e.preventDefault(); setActive((i) => Math.max(0, Math.min(i, last) - 1)); }
-    else if (e.key === "Home" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); setActive(0); }
-    else if (e.key === "End" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); setActive(last); }
-    else if (e.key === "Enter" && !e.nativeEvent.isComposing) { e.preventDefault(); run(items[at]); }
+    if (e.key === "Enter" && !e.nativeEvent.isComposing) { e.preventDefault(); run(items[at]); return; }
+    const move = (index: number) => ({ index, key: items[index]?.key, keyboard: true });
+    if (e.key === "ArrowDown") setActive(i => move(Math.min(last, i.index + 1)));
+    else if (e.key === "ArrowUp") setActive(i => move(Math.max(0, i.index - 1)));
+    else if (e.key === "Home" && (e.metaKey || e.ctrlKey)) setActive(move(0));
+    else if (e.key === "End" && (e.metaKey || e.ctrlKey)) setActive(move(last));
+    else return;
+    e.preventDefault();
   };
 
   // A chat of a ticket on a teammate's own board: that board isn't among `profiles`.
@@ -381,26 +413,17 @@ export function CommandBar({ profiles, current, tickets, inbox = noInbox, snooze
   const optionId = (item: Item) => `cmd-${item.key.replace(/[^\w-]/g, "_")}`;
 
   return (
-    <div className="overlay cmdbar-overlay" {...backdrop}>
+    <div ref={overlay} className="overlay cmdbar-overlay" {...backdrop}>
       <div ref={box} className="cmdbar" role="dialog" aria-modal="true" aria-label="Command bar">
         <div className="cmdbar-input">
-          <SearchIcon className="icon" />
+          {pending ? <span className="spinner" aria-hidden /> : <SearchIcon className="icon" />}
           <input ref={input} autoFocus value={q} placeholder={phone ? "Search tickets and chats" : "Search tickets and chats on every board, actions and boards…"} aria-label="Search tickets, chats, actions and boards"
             role="combobox" aria-expanded aria-controls="cmdbar-list" aria-autocomplete="list"
             aria-activedescendant={items[at] ? optionId(items[at]) : undefined}
-            onChange={(e) => { setQ(e.target.value); setActive(0); setAllTickets(false); setMoreChats(false); }} onKeyDown={onKey} />
+            onChange={(e) => { setQ(e.target.value); setActive({ index: 0 }); setAllTickets(false); setMoreChats(false); }} onKeyDown={onKey} />
           {phone ? <button type="button" className="link-btn cmdbar-cancel" onClick={onClose}>Cancel</button> : <kbd aria-hidden>esc</kbd>}
         </div>
-        <div role="status" style={{ overflowY: "auto" }}>
-          {failures.map(source => (
-            <div className="cmdbar-input" key={source.label} style={{ paddingBlock: "var(--sp-2)", color: "var(--text)" }}>
-              <span style={{ flex: 1 }}>Couldn’t {source.data ? "refresh" : "search"} {source.label}.</span>
-              <button type="button" className="btn" style={{ minHeight: "var(--tap)" }} aria-label={`Retry searching ${source.label}`}
-                onClick={() => { input.current?.focus(); source.retry(); }}>Retry</button>
-            </div>
-          ))}
-          {pending && <div className="cmdbar-input"><span className="spinner" aria-hidden />Searching…</div>}
-        </div>
+        <div role="status" className="sr-only">{pending && "Searching…"}</div>
         <div className="cmdbar-list" id="cmdbar-list" role="listbox" aria-label="Results">
           {items.length === 0 && !pending && !failures.length && !chats.indexing && <div className="picker-empty">Nothing matches “{q.trim()}”.</div>}
           {items.map((item, i) => {
@@ -416,7 +439,7 @@ export function CommandBar({ profiles, current, tickets, inbox = noInbox, snooze
                   </div>
                 )}
                 <div id={optionId(item)} role="option" aria-selected={on} className={`cmdbar-item${on ? " active" : ""}`}
-                  onMouseMove={() => { if (!on) setActive(i); }} onMouseDown={(e) => e.preventDefault()} onClick={() => run(item)}>
+                  onMouseMove={() => { if (!on) select(i); }} onMouseDown={(e) => e.preventDefault()} onClick={() => run(item)}>
                   {item.kind === "ticket" && (
                     <>
                       <span className="cmdbar-title">
@@ -482,7 +505,16 @@ export function CommandBar({ profiles, current, tickets, inbox = noInbox, snooze
             );
           })}
         </div>
-        {!pending && !chat.failed && chats.indexing && !chats.hits.length && <div role="status" className="cmdbar-input">Still reading older chats…</div>}
+        <div role="status" className="cmdbar-notes">
+          {failures.map(source => (
+            <div className="cmdbar-note" key={source.label}>
+              <span>Couldn’t {source.data ? "refresh" : "search"} {source.label}.</span>
+              <button type="button" className="btn" disabled={source.pending} aria-label={`Retry searching ${source.label}`}
+                onClick={() => { input.current?.focus(); source.retry(); }}>Retry</button>
+            </div>
+          ))}
+          {!shownChat.failed && chats.indexing && !chats.hits.length && <div className="cmdbar-note">Still reading older chats…</div>}
+        </div>
         <div className="cmdbar-foot">
           <span><kbd>↑</kbd> <kbd>↓</kbd> move</span>
           <span><kbd>↵</kbd> open</span>

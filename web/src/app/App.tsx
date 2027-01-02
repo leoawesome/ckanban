@@ -2162,9 +2162,9 @@ export function App() {
               <span><b>{activeFilters.map((f) => f.label).join(", ")}</b></span>
               <button className="link-btn" onClick={() => { clearSearch(); setFilters(new Set()); }}>Clear all</button>
             </>}
-            <ChatLine text={typedWords} className="silver-results-chats" none={noneFound ? { filtered: tagsWanted.length + activeFilters.length > 0 } : undefined} onOpen={() => setCommandBar(typedWords)} />
+            <ChatLine text={typedWords} paused={!!commandBar} className="silver-results-chats" none={noneFound ? { filtered: tagsWanted.length + activeFilters.length > 0 } : undefined} onOpen={() => setCommandBar(typedWords)} />
           </div>}
-          {phone && <ChatLine text={typedWords} className="board-search-status" none={noneFound ? { filtered: tagsWanted.length + activeFilters.length > 0, clear: () => { clearSearch(); setFilters(new Set()); } } : undefined} onOpen={() => setCommandBar(typedWords)} />}
+          {phone && <ChatLine text={typedWords} paused={!!commandBar} className="board-search-status" none={noneFound ? { filtered: tagsWanted.length + activeFilters.length > 0, clear: () => { clearSearch(); setFilters(new Set()); } } : undefined} onOpen={() => setCommandBar(typedWords)} />}
           {/* Keep feedback available when phone search is folded. */}
           <div className={doneStatus ? "board-search-status" : "sr-only"}>
             <span role="status">{doneStatus || (filtering ? matchLine(shownTickets.length + foundMore) : "")}</span>
