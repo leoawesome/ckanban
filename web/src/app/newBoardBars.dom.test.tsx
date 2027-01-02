@@ -84,10 +84,10 @@ test("the notice about alerts waits until this device's question about alerts is
     await settled();
     // Before the question is on the page the notice doesn't come first.
     expect(!!document.querySelector(".helper-notice")).toBe(false);
-    await until(() => document.querySelector(".push-banner"));
+    await until(() => document.querySelector(".push-prompt"));
     expect(!!document.querySelector(".helper-notice")).toBe(false);
-    [...document.querySelectorAll<HTMLElement>(".push-banner button")].find((b) => b.textContent === "Not now")!.click();
-    await until(() => !document.querySelector(".push-banner") && document.querySelector(".helper-notice"));
+    [...document.querySelectorAll<HTMLElement>(".push-prompt button")].find((b) => b.textContent === "Not now")!.click();
+    await until(() => !document.querySelector(".push-prompt") && document.querySelector(".helper-notice"));
   } finally {
     close();
     delete (navigator as { serviceWorker?: unknown }).serviceWorker;

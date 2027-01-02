@@ -98,6 +98,9 @@ test("on short screens the notice strips under the top bar end left of the faces
 test("the phone's alerts card hides while a window, a menu or the phone's search is open or a Save bar shows", () => {
   const hides = css.split("}").filter((r) => /display: none/.test(r)).map((r) => r.split("{")[0].trim());
   expect(hides).toContain("body:has(.overlay, .menu-sheet, .bset-foot, .board-search-done) .push-prompt");
+  expect(hides).toContain("body:has(.drawer-wrap, .ai-chat, .side-panels:not([hidden]), .chatp.web) .push-prompt.pc");
+  expect(css).toContain("@media (max-width: 1439px) { body:has(.toaster .toast) .push-prompt.pc { display: none; } }");
+  expect(css).toContain("@media (max-height: 359px) { .push-prompt.pc { display: none; } }");
 });
 
 test("New ticket's buttons stay at the bottom of a short, wide window, but not over the field with the keyboard open", () => {

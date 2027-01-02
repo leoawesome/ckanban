@@ -5823,8 +5823,6 @@ a.btn.pa-link { align-self: flex-start; color: var(--text); text-decoration: non
   }
   .ai-stack .ai-tip { display: none; }
   .app:has(.ai-stack) .push-prompt { right: calc(var(--ai-face) + var(--sp-6)); }
-  /* The alerts card sits left of the faces: the dot alone says "new reply" while it shows. */
-  .app:has(.push-prompt) .ai-new { display: none; }
   .app.ask-route .push-prompt { display: none; }
   /* The last card can scroll past up to three faces. */
   .app .board > .column > .column-body {
@@ -6417,7 +6415,7 @@ button.tag-chip:hover { border-color: currentColor; }
 .push-hint .icon-btn { color: var(--muted); }
 .push-blocked { font-size: var(--fs-md); color: var(--warn); }
 
-/* "Get alerts on this phone?" (PushPrompt.tsx): a card above the bottom edge on phones, a banner on computers.
+/* "Get alerts on this phone?" (PushPrompt.tsx): a floating card on both layouts.
    A window, an open menu, a Save bar or the results of the phone's open search have that place first. */
 .push-prompt {
   position: fixed; left: var(--sp-3); right: var(--sp-3); bottom: calc(var(--sp-3) + env(safe-area-inset-bottom)); z-index: var(--z-panel);
@@ -6429,7 +6427,27 @@ button.tag-chip:hover { border-color: currentColor; }
 .push-prompt-acts { display: flex; flex-wrap: wrap; gap: var(--sp-3); }
 .push-prompt-acts .btn { flex: 1; min-height: 44px; font-size: var(--fs-lg); }
 body:has(.overlay, .menu-sheet, .bset-foot, .board-search-done) .push-prompt { display: none; }
-@media (prefers-reduced-motion: reduce) { .push-prompt { animation: none; } }
+.app:has(.push-prompt:not(.measuring)) .ai-new { display: none; }
+.push-prompt.pc {
+  left: auto; right: var(--sp-5); bottom: var(--sp-5); width: 320px; z-index: var(--z-badge);
+  border-radius: var(--r-md); animation: toast-in var(--dur-base) var(--ease-out);
+}
+.app:has(.ai-stack) .push-prompt.pc { right: calc(var(--sp-5) + var(--ai-face) + var(--sp-5)); }
+.push-prompt.pc h3 { margin-right: var(--sp-7); font-size: var(--fs-md); font-weight: 600; line-height: 1.4; }
+.push-prompt.pc p { font-size: var(--fs-sm); line-height: 1.45; }
+.push-prompt.pc .btn { flex: none; padding-block: var(--sp-2); min-height: 32px; font-size: var(--fs-sm); }
+.push-prompt.pc .icon-btn { position: absolute; top: var(--sp-3h); right: var(--sp-3h); width: 28px; height: 28px; color: var(--muted); }
+@media (pointer: coarse) {
+  .push-prompt.pc .btn { min-height: var(--tap); }
+  .push-prompt.pc .icon-btn { width: var(--tap); height: var(--tap); top: 0; right: 0; }
+}
+body:has(.drawer-wrap, .ai-chat, .side-panels:not([hidden]), .chatp.web) .push-prompt.pc { display: none; }
+@media (max-width: 1439px) { body:has(.toaster .toast) .push-prompt.pc { display: none; } }
+@media (max-height: 359px) { .push-prompt.pc { display: none; } }
+.push-prompt button:enabled:active { opacity: 0.75; }
+.push-prompt .icon-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+.push-prompt.measuring { visibility: hidden; animation: none; }
+@media (prefers-reduced-motion: reduce) { .push-prompt, .push-prompt.pc { animation: none; } }
 
 /* "Say it simpler" under Claude's replies (Simpler.tsx). */
 .simpler { display: flex; align-items: center; gap: var(--sp-2h); margin-top: var(--sp-2); font-size: var(--fs-xs); color: var(--muted); }

@@ -1543,7 +1543,7 @@ export function App() {
   };
 
   // The one-time notice about alerts waits for this board's first ticket that finished or needs the user (noticeDue).
-  // Never beside this device's own question about alerts (PushPrompt): after its answer.
+  // Never beside this device's own question about alerts (PushPrompt): after its answer or a minute of waiting.
   const [asksAlerts, setAsksAlerts] = useState(true);
   const noticeShown = !asksAlerts && !!helper.status?.notice && ticketsLoaded && noticeDue(tickets, doneUnseen);
   // The helper's part of the Inbox (helper.ts): its status line, Should have pinged me.
@@ -2000,7 +2000,6 @@ export function App() {
       <ClaudeSignInStrip used={!!mates && (mates.teammates.some((m) => m.runsOn.ai === "claude") || (!mates.default && !mates.needsFirst && (profile?.provider ?? "claude") === "claude"))} />
       <LowDiskBanner />
       <DiskAccessNotice />
-      <PushPrompt profile={slug} onAsking={setAsksAlerts} />
       <UpdateBanner version={version} restart={restart} newHidden={dismissed.has(updateKey)} onHideNew={() => dismiss(updateKey)} phone={phone} hidden={boardDown} />
       {missing && !dismissed.has(pathKey) && (
         <div className="banner info tools-banner" role="status">
@@ -2220,6 +2219,8 @@ export function App() {
           <PhonePanels key={phonePanel} {...panelProps(profile)} shown={phonePanel} onShow={setPhonePanel} />
         </Suspense>
       )}
+      {!framed && <PushPrompt profile={slug} onAsking={setAsksAlerts} notice={noticeShown && !msgRoute}
+        page={openId || beside || webOpen ? null : barless && matesShown ? "chat" : boardPage && !panelOpen ? "board" : null} />}
       </div>
       {profile && !phone && panelSeen === profile.slug && (
         <Suspense fallback={null}>
