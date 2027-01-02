@@ -7010,6 +7010,7 @@ label.bset-row.disabled { cursor: default; }
   .bset-row-help { font-size: var(--fs-sm); }
   .bset-text { width: 100%; }
   .bset-path { flex-direction: column; }
+  .bset-path textarea { min-height: var(--tap); font-family: var(--mono); field-sizing: content; overflow-wrap: anywhere; resize: none; }
   .bset-path > .field-error { order: 0; flex-basis: auto; }
   .bset-pair > .select, .bset-pair > .select.bset-eff { flex: 1; width: auto; }
   .bset-unit input { flex: 1; width: auto; text-align: left; }
@@ -7048,6 +7049,13 @@ label.bset-row.disabled { cursor: default; }
   max-height: none;
   padding-bottom: var(--sp-5);
 }
+/* Agent actions share the name line. Paths and errors get both columns. */
+.connections-page .mcp-section { margin-top: var(--sp-3); }
+.connections-page .mcp-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: var(--sp-2) var(--sp-3); padding-block: var(--sp-3); }
+.connections-page .mcp-main { display: contents; }
+.connections-page .mcp-name { grid-area: 1 / 1; }
+.connections-page .mcp-actions { grid-area: 1 / 2; }
+.connections-page :is(.mcp-main > .mcp-target, .mcp-main > .mcp-msg) { grid-column: 1 / -1; }
 .connections-page > .cx-page { flex: 1; }
 .connections-page .cx-body { min-height: 0; overflow-y: auto; }
 .connections-page .conn-panel h2 { margin-inline: 0; }
@@ -7065,7 +7073,7 @@ label.bset-row.disabled { cursor: default; }
 .cx-modal .cx-toolbar { flex-wrap: wrap; }
 @media (max-width: 720px) {
   .cx-modal .cx-toolbar .mcp-toolbar-text { order: 1; }
-  .cx-modal .cx-toolbar .btn { flex: 1 0 auto; }
+  .cx-modal .cx-toolbar .btn { flex: 1 0 auto; justify-content: center; }
 }
 .cx-modal .conn-panel:not([hidden]) { display: flex; flex-direction: column; gap: var(--sp-3); }
 .cx-modal .conn-panel h2 { font-size: var(--fs-lg); margin: var(--sp-2) 0 0; overflow-wrap: anywhere; }
@@ -7127,6 +7135,7 @@ label.bset-row.disabled { cursor: default; }
 .cx-own-chev { color: var(--muted); transition: transform var(--dur-base); }
 .cx-own[open] .cx-own-chev { transform: rotate(90deg); }
 .cx-own > p { margin: 0; }
+.cx-own > p + p { margin-top: var(--sp-3); }
 .cx-own > * + * { margin-top: var(--sp-3); }
 .cx-own .conn-card { background: none; }
 .cx-add-claude { align-self: flex-start; }
@@ -10279,6 +10288,8 @@ button.look-row:hover, button.look-row:active { background: var(--surface-2); }
 .bset-fold-chev { flex: none; color: var(--muted); transition: transform var(--dur-base); }
 .bset-fold-head[aria-expanded="true"] .bset-fold-chev { transform: rotate(90deg); }
 .bset-fold + .bset-fold { margin-top: var(--sp-4); }
+.bset-pane .bset-fold:has(.bset-fold-head[aria-expanded="true"]) + .bset-fold { margin-top: var(--sp-6); }
+.bset-pane .bset-fold-body .bset-link { margin-right: var(--sp-2h); }
 .bset-fold-body > .bset-grp { margin-top: var(--sp-4); }
 @media (prefers-reduced-motion: reduce) { .bset-fold-chev { transition: none; } }
 
@@ -10401,6 +10412,12 @@ button.look-row:hover, button.look-row:active { background: var(--surface-2); }
 .settings-page { display: flex; flex: 1; flex-direction: column; min-height: 0; min-width: 0; }
 .settings-page h2 { margin: var(--sp-4) var(--sp-5) 0; font-size: var(--fs-lg); }
 @media (max-width: 720px) {
+  .settings-page > h2 { margin-inline: max(var(--page-gutter), env(safe-area-inset-left)) max(var(--page-gutter), env(safe-area-inset-right)); }
+  .connections-page :is(.form.mcp, .cx-bar, .cx-body),
+  :is(.settings-page, .team-page) :is(.bset-pane, .bset-side, .bset-foot, .bset-scope, .bset-back),
+  .routine-page :is(.routine-list, .routine-inner), .routine-page > header {
+    padding-inline: max(var(--page-gutter), env(safe-area-inset-left)) max(var(--page-gutter), env(safe-area-inset-right));
+  }
   .bset-form :is(button, input:not([type="checkbox"]), .select-trigger),
   .bset-scope .select-trigger { min-height: var(--tap); }
 }

@@ -9,8 +9,8 @@ export type SectionId = "general" | "ai" | "tasks" | "work" | "checks";
 
 /** The sections in the side list's order. */
 export const SECTIONS: { id: SectionId; name: string; intro: string }[] = [
-  { id: "general", name: "General", intro: "The board's name and folder." },
-  { id: "ai", name: "AI and models", intro: "Who new tickets start with, and the model each AI uses on this board. Each ticket can still pick its own." },
+  { id: "general", name: "Board", intro: "The board's name and folder." },
+  { id: "ai", name: "Your AIs", intro: "Who new tickets start with, and the model each AI uses on this board. Each ticket can still pick its own." },
   { id: "tasks", name: "Who does tasks", intro: "Choose who works on each kind of task. Existing tasks keep their settings." },
   { id: "work", name: "Where tickets work", intro: "In your folder, or each in its own copy of it, and how a copy gets ready." },
   { id: "checks", name: "Checks and limits", intro: "What the board checks before work is done, and when it warns or pauses." },

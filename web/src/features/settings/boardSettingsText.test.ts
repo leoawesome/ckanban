@@ -110,3 +110,8 @@ test("what works on a board and stops with it, before the board is deleted", () 
   expect(workLine([run("t_1"), run("t_2"), { kind: "quickChat", id: "q_1" }, { kind: "job", id: "j_1" }]))
     .toBe("2 tickets, 1 quick chat and 1 command are working and will be stopped.");
 });
+
+test("missing name and folder point to the Board heading", () => {
+  expect(problemText({ section: "general", text: "Give the board a name" })).toBe("Give the board a name in Board.");
+  expect(problemText({ section: "general", text: "Add the folder" })).toBe("Add the folder in Board.");
+});

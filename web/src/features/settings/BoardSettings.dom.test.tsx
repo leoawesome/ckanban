@@ -276,3 +276,24 @@ test("the old refusal is gone while the board is being deleted", async () => {
   expect(w.text()).not.toContain("Couldn't stop");
   expect(document.querySelector(".confirm-actions .btn.danger")!.textContent).toBe("Deleting…");
 });
+
+test("phone Folder wraps, strips pasted line breaks and submits on Enter", async () => {
+  const browser = (window as unknown as { happyDOM: { setInnerWidth(width: number): void } }).happyDOM;
+  browser.setInnerWidth(390);
+  try {
+    await start();
+    const folder = document.querySelector<HTMLTextAreaElement>(".bset-path textarea")!;
+    expect(folder).toBeInstanceOf(HTMLTextAreaElement);
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(folder, "/shop/\r\ncakes\n");
+    folder.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertFromPaste" }));
+    await settled(10);
+    expect(folder.value).toBe("/shop/cakes");
+    const enter = new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true });
+    folder.dispatchEvent(enter);
+    expect(enter.defaultPrevented).toBe(true);
+    await wait(() => sent.length > 0);
+    expect(sent).toEqual([{ path: "/shop/cakes" }]);
+  } finally {
+    browser.setInnerWidth(1280);
+  }
+});
