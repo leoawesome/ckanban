@@ -1,3 +1,4 @@
+import { dismissOnMove } from "../../hooks/menuDismiss";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { Ticket } from "../../lib/api";
@@ -43,16 +44,11 @@ export function SameFilesChip({ ticket, onOpenTicket, disabled }: {
     const onDown = (e: MouseEvent) => {
       if (!button.current?.contains(e.target as Node) && !menu.current?.contains(e.target as Node)) close();
     };
-    const onScroll = (e: Event) => {
-      if (!menu.current?.contains(e.target as Node)) close();
-    };
+    const stop = dismissOnMove(menu, close);
     document.addEventListener("mousedown", onDown);
-    document.addEventListener("scroll", onScroll, true);
-    window.addEventListener("resize", onScroll);
     return () => {
+      stop();
       document.removeEventListener("mousedown", onDown);
-      document.removeEventListener("scroll", onScroll, true);
-      window.removeEventListener("resize", onScroll);
     };
   }, [open]);
 

@@ -1,6 +1,7 @@
-import { hashIsTicket, withTabLink } from "./tabLink";
+import { hashIsTicket, readTabLink, withTabLink } from "./tabLink";
+import { parseHash } from "../../app/hash";
 import { afterBackSteps } from "../../app/backEntry";
-import { useEffect, useMemo, useState, type Dispatch, type SetStateAction } from "react";
+import { useEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from "react";
 import type { HuddleState } from "../huddle/huddle";
 import { type Huddle, type Ticket } from "../../lib/api";
 import { useTicketDiff } from "../files/Changes";
@@ -125,23 +126,66 @@ export function useDrawerTabs({
     if (s.tab === "chat") setFormRequest(Date.now());
     setTab(s.tab as DrawerTab);
   };
-  // The file open in Outputs, for the link (null: none picked).
-  const [linkFile, setLinkFile] = useState<{ id: string; name: string | null }>({ id: ticket.id, name: linked0.file });
-  const fileForLink = linkFile.id === ticket.id ? linkFile.name : null;
-  // Keep the open tab in the link (replace: switching tabs doesn't add Back steps).
-  // Again once a closing reader's Back entry is gone: going back over it lands on an entry with the older link.
+  // A mounted reader owns the live selection and any half-written comment.
+  const followOutput = useRef<((file: string | null, go: () => void) => void) | null>(null);
   useEffect(() => {
     const sync = () => {
       if (!hashIsTicket(location.hash, ticket.id)) return;
-      const next = withTabLink(location.hash, tab, fileForLink);
+      const next = withTabLink(location.hash, tab, outputFocus);
       if (next !== location.hash) history.replaceState(history.state, "", next);
     };
     sync();
-    afterBackSteps(sync);
-  }, [tab, fileForLink, ticket.id]);
+    // A closing reader can land on an entry with an older link.
+    let current = true;
+    afterBackSteps(() => { if (current) sync(); });
+    const here = (hash: string) => {
+      const route = parseHash(hash);
+      return route.slug === slug && route.ticket === ticket.id;
+    };
+    const follow = (hash: string) => {
+      const target = readTabLink(hash);
+      if (!target.tab) return;
+      const go = () => {
+        setOutputFocus(target.file);
+        setOutputFrom(null);
+        setFormRequest(0);
+        setTab(target.tab as DrawerTab);
+      };
+      if (followOutput.current) followOutput.current(target.file, go);
+      else go();
+    };
+    // Consume a fragment push before it can cover the phone reader with a second
+    // history entry. Back traversals and our replaceState writes belong to the app.
+    const navigation = (window as Window & { navigation?: EventTarget }).navigation;
+    let traversal = false;
+    const navigate = (event: Event) => {
+      const e = event as Event & { navigationType: string; hashChange: boolean; destination: { url: string } };
+      traversal = e.navigationType === "traverse";
+      if (!e.hashChange || e.navigationType !== "push" || !e.cancelable) return;
+      const hash = new URL(e.destination.url).hash;
+      if (!here(hash) || (hash.includes("?") && !readTabLink(hash).tab)) return;
+      e.preventDefault();
+      follow(hash);
+    };
+    const changed = () => {
+      if (!here(location.hash)) return;
+      // Resizing can remove a reader entry without changing the selected file.
+      if (traversal) return sync();
+      const hash = location.hash;
+      sync(); // Keep the current address while the discard question is open.
+      follow(hash);
+    };
+    navigation?.addEventListener("navigate", navigate);
+    window.addEventListener("hashchange", changed);
+    return () => {
+      current = false;
+      navigation?.removeEventListener("navigate", navigate);
+      window.removeEventListener("hashchange", changed);
+    };
+  }, [slug, ticket.id, tab, outputFocus, setTab]);
   const openQuestions = () => {
     setTab("chat");
     setFormRequest(Date.now());
   };
-  return { openQuestions, backToChat, diffState, formRequest, hasUsage, openOutput, openTab, outputFocus, outputFrom, setLinkFile, setOutputCount, setOutputFocus, strip, tab, tabs, ticketUsage, usage, whereShown };
+  return { openQuestions, backToChat, diffState, formRequest, hasUsage, openOutput, openTab, outputFocus, outputFrom, followOutput, setOutputCount, setOutputFocus, strip, tab, tabs, ticketUsage, usage, whereShown };
 }

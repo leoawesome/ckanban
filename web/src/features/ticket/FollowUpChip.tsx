@@ -1,3 +1,4 @@
+import { dismissOnMove } from "../../hooks/menuDismiss";
 import { useDeskName } from "./DeskName";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { LoopIcon } from "../../components/icons";
@@ -44,16 +45,11 @@ export function FollowUpChip({ slug, ticket, onError, disabled }: {
     const onDown = (e: MouseEvent) => {
       if (!button.current?.contains(e.target as Node) && !menu.current?.contains(e.target as Node)) close();
     };
-    const onScroll = (e: Event) => {
-      if (!menu.current?.contains(e.target as Node)) close();
-    };
+    const stop = dismissOnMove(menu, close);
     document.addEventListener("mousedown", onDown);
-    document.addEventListener("scroll", onScroll, true);
-    window.addEventListener("resize", onScroll);
     return () => {
+      stop();
       document.removeEventListener("mousedown", onDown);
-      document.removeEventListener("scroll", onScroll, true);
-      window.removeEventListener("resize", onScroll);
     };
   }, [open]);
 

@@ -216,7 +216,10 @@ export function ChatFiles({ files, canCopy, pictureUrl, onOpen, onMore, onCopy, 
             <span className="muted small chat-file-size">{kb(f.size)}</span>
             <span className="chat-file-actions">
               <button className="btn small view" aria-label={`Open ${baseName(f.name)}`} onClick={() => onOpen(f.name)}>Open</button>
-              {phone ? (
+              {phone && !canCopy ? (
+                <button className="btn small icon-only chat-file-more" aria-label={`Download ${baseName(f.name)}`} title="Download"
+                  onClick={() => onDownload(f.name)}><DownloadIcon size={16} /></button>
+              ) : phone ? (
                 <button className="btn small icon-only chat-file-more" aria-label={`More for ${baseName(f.name)}`} aria-haspopup="menu"
                   onClick={() => setMenu(f.name)}><MoreIcon size={16} /></button>
               ) : <>

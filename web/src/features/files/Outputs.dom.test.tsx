@@ -403,3 +403,19 @@ test("the same for a text file that turns out to hold no text", async () => {
   await settle(reads[0], "a\0b");
   expect(document.querySelector(".output-binary a")?.textContent).toBe("Download");
 });
+
+test("an incoming link replaces the mounted reader and can reopen the same missing file", async () => {
+  const followOutput = { current: null as null | ((file: string | null, go: () => void) => void) };
+  await act(async () => root.render(<Outputs slug="red" ticket={{ id: "one" } as Ticket} focus="amber.txt" followOutput={followOutput} />));
+  await settle(lists[0], files);
+  await act(async () => resize(390));
+  const follow = (name: string) => act(async () => followOutput.current!(name, () => {}));
+  await follow("blue.txt");
+  await settle(reads.at(-1)!, "Blue");
+  expect(body()).toContain("Blue");
+  await follow("lost.txt");
+  expect(document.querySelector(".output-missing-name")?.textContent).toBe("lost.txt");
+  await click(".output-back");
+  await follow("lost.txt");
+  expect(document.querySelector(".output-missing-name")?.textContent).toBe("lost.txt");
+});

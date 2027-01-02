@@ -1,3 +1,4 @@
+import { dismissOnMove } from "../../hooks/menuDismiss";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { safeHref, type Ticket } from "../../lib/api";
@@ -8,7 +9,8 @@ import {
   baseName, canPublish, copyFile, copyFormatted, copySource, copyText, downloadFile, isText, MARKDOWN, publishFile, revealFile,
 } from "../../lib/share";
 import { timeAgo } from "../../lib/time";
-import { fileApp } from "../../lib/host";
+import { onThisMac } from "../../lib/links";
+import { fileApp, machine } from "../../lib/host";
 
 const MENU_WIDTH = 340;
 
@@ -58,16 +60,11 @@ export function ShareMenu({ slug, ticket, name, text, variant, plain = false }: 
     const onDown = (e: MouseEvent) => {
       if (!root.current?.contains(e.target as Node) && !menu.current?.contains(e.target as Node)) close(false);
     };
-    const onScroll = (e: Event) => {
-      if (!menu.current?.contains(e.target as Node)) close(false);
-    };
+    const stop = dismissOnMove(menu, () => close(false));
     document.addEventListener("mousedown", onDown);
-    window.addEventListener("resize", onScroll);
-    document.addEventListener("scroll", onScroll, true);
     return () => {
+      stop();
       document.removeEventListener("mousedown", onDown);
-      window.removeEventListener("resize", onScroll);
-      document.removeEventListener("scroll", onScroll, true);
     };
   }, [open]);
 
@@ -80,6 +77,8 @@ export function ShareMenu({ slug, ticket, name, text, variant, plain = false }: 
   };
   const pick = (fn: () => unknown) => () => { close(false); fn(); };
 
+  const local = onThisMac();
+  const where = local ? "" : ` on your ${machine()}`;
   const id = ticket.id;
   const job = ticket.shareJobs?.find((j) => j.file === name);
   const link = ticket.shareLinks?.find((l) => l.file === name);
@@ -104,8 +103,8 @@ export function ShareMenu({ slug, ticket, name, text, variant, plain = false }: 
         <MenuSheet onClose={() => close(false)}>
           <div className="share-menu" role="menu" aria-label={`Share ${baseName(name)}`} ref={menu} onKeyDown={onKey}
             style={pos ? { top: pos.top, left: pos.left, maxHeight: pos.maxHeight } : { visibility: "hidden" }}>
-            <div className="menu-heading">Send as file</div>
-            {ticket.canCopyFile && (
+            {local && <div className="menu-heading">Send as file</div>}
+            {local && ticket.canCopyFile && (
               <button role="menuitem" className="menu-item" onClick={pick(() => copyFile(slug, id, name))}>
                 <span className="menu-icon" aria-hidden><ClipIcon size={14} /></span>
                 <span className="menu-label">Copy file<small>Paste into Slack, email or Finder with ⌘V</small></span>
@@ -115,10 +114,12 @@ export function ShareMenu({ slug, ticket, name, text, variant, plain = false }: 
               <span className="menu-icon" aria-hidden><DownloadIcon size={14} /></span>
               <span className="menu-label">Download</span>
             </button>
-            <button role="menuitem" className="menu-item" onClick={pick(() => revealFile(slug, id, name))}>
-              <span className="menu-icon" aria-hidden><FolderOpenIcon size={14} /></span>
-              <span className="menu-label">Show in {fileApp()}</span>
-            </button>
+            {local && (
+              <button role="menuitem" className="menu-item" onClick={pick(() => revealFile(slug, id, name))}>
+                <span className="menu-icon" aria-hidden><FolderOpenIcon size={14} /></span>
+                <span className="menu-label">Show in {fileApp()}</span>
+              </button>
+            )}
 
             {textFile && (
               <>
@@ -165,9 +166,9 @@ export function ShareMenu({ slug, ticket, name, text, variant, plain = false }: 
               </>
             )}
 
-            <div className="menu-heading">Location</div>
+            <div className="menu-heading">Location{where}</div>
             <div className="share-path">
-              <input readOnly value={path} aria-label="File location" onFocus={(e) => e.currentTarget.select()} />
+              <input readOnly value={path} aria-label={`File location${where}`} onFocus={(e) => e.currentTarget.select()} />
               <button role="menuitem" className="btn small" onClick={pick(() => copyText(path, "Path copied"))}>Copy</button>
             </div>
           </div>

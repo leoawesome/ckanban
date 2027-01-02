@@ -1,6 +1,6 @@
 import { useLookOnly } from "../../lib/lookOnly";
 import { useDeskName } from "../ticket/DeskName";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { api, copy, isArtifactLink, safeHref, subscribe, type OutputFile, type Ticket, type TicketLink } from "../../lib/api";
 import { CheckIcon, ChevronDownIcon, ChevronLeftIcon, ChevronRightIcon, CloseIcon, CopyIcon, DownloadIcon, ExternalIcon, LinkIcon } from "../../components/icons";
@@ -230,6 +230,8 @@ interface OutputsProps {
   onCount?: (n: number) => void;
   /** File to show first (path relative to outputs), e.g. a mockup clicked in the chat. */
   focus?: string | null;
+  /** For a file or tab link while Outputs is open, ask about a half-written comment before running go. */
+  followOutput?: React.Ref<(file: string | null, go: () => void) => void>;
   /** The file the user picked (null: back to the list), so the panel can put it in the link. */
   onOpenFile?: (name: string | null) => void;
   /** The questions form `focus` was previewed from: closing goes back to the chat, and a bar flips and picks its mockups. */
@@ -246,7 +248,7 @@ export function Outputs(props: OutputsProps) {
   return <TicketOutputs key={JSON.stringify([props.slug, props.ticket.id])} {...props} />;
 }
 
-function TicketOutputs({ slug, ticket, onCount, focus, onOpenFile, from = null, fromChat = false, onBackToChat, onShowChat }: OutputsProps) {
+function TicketOutputs({ slug, ticket, onCount, focus, followOutput, onOpenFile, from = null, fromChat = false, onBackToChat, onShowChat }: OutputsProps) {
   const { Who } = useDeskName();
   const look = useLookOnly();
   const ticketId = ticket.id;
@@ -278,6 +280,7 @@ function TicketOutputs({ slug, ticket, onCount, focus, onOpenFile, from = null, 
   // The file asked for by name (a Preview or file link), until the user picks another: found or reported missing, never
   // swapped for another file.
   const asked = useRef(focus ?? null);
+  const outputNames = useRef<Set<string> | null>(null);
   useNow();
 
   useEffect(() => {
@@ -309,6 +312,7 @@ function TicketOutputs({ slug, ticket, onCount, focus, onOpenFile, from = null, 
     setFiles(fs);
     onCount?.(fs.length);
     const names = new Set(fs.map((f) => f.name));
+    outputNames.current = names;
     setOpen((cur) => (cur && names.has(cur) ? cur : null)
       ?? (asked.current ? findOutput(names, asked.current) ?? asked.current : null)
       ?? resultsInOrder(fs.filter(notAuto))[0]?.name
@@ -410,6 +414,21 @@ function TicketOutputs({ slug, ticket, onCount, focus, onOpenFile, from = null, 
     if (name === open) go();
     else comments.leave(go);
   };
+  useImperativeHandle(followOutput, () => (file, go) => {
+    const name = file && outputNames.current ? findOutput(outputNames.current, file) ?? file : file;
+    const follow = () => {
+      asked.current = file;
+      if (name) {
+        if (narrow && besideChat()) setLent(true);
+        setOpen(name);
+        setOpened(true);
+      }
+      setReading(!!name);
+      go();
+    };
+    if (name && name === open) follow();
+    else comments.leave(follow);
+  });
   const stepFile = (by: number) => {
     if (at < 0) return;
     comments.leave(() => {

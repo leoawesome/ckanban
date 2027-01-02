@@ -38,3 +38,31 @@ test.each(["ideas", "big-change"])("Back closes %s before leaving the board on p
     act(() => root.unmount());
   }
 });
+
+test("a sheet survives keyboard resize, a popover closes on resize, both close across 720px", async () => {
+  const root = createRoot(document.body.appendChild(document.createElement("div")));
+  const resize = async (width: number) => act(async () => {
+    window.happyDOM.setWindowSize({ width, height: 500 });
+    window.dispatchEvent(new Event("resize"));
+  });
+  try {
+    await act(async () => root.render(<BigChangeChip slug="demo" ticket={{
+      id: "sample", status: "backlog", bigChange: { lines: 500, files: 2, limit: 400 },
+    }} />));
+    const trigger = document.querySelector<HTMLButtonElement>(".badge.big-change")!;
+    const open = () => act(async () => trigger.click());
+    await open();
+    await resize(390);
+    expect(document.querySelector(".menu-sheet")).toBeTruthy();
+    await resize(920);
+    expect(trigger.getAttribute("aria-expanded")).toBe("false");
+    await open();
+    await resize(900);
+    expect(trigger.getAttribute("aria-expanded")).toBe("false");
+    await open();
+    await resize(390);
+    expect(trigger.getAttribute("aria-expanded")).toBe("false");
+  } finally {
+    act(() => root.unmount());
+  }
+});

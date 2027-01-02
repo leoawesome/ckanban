@@ -1597,6 +1597,8 @@ textarea { resize: vertical; font-size: var(--fs-md); }
 }
 .share-menu .menu-item { align-items: flex-start; }
 .share-menu .menu-icon { margin-top: var(--sp-1); }
+.share-menu .menu-item:not(:has(small)) { align-items: center; }
+.share-menu .menu-item:not(:has(small)) .menu-icon { margin-top: 0; }
 .share-menu .menu-label small { display: block; font-size: var(--fs-2xs); color: var(--muted); }
 .share-menu .menu-heading:not(:first-child) { margin-top: var(--sp-2); }
 .share-link { display: flex; align-items: center; gap: var(--sp-2h); padding: var(--sp-1) var(--sp-3) var(--sp-2h); flex-wrap: wrap; }
@@ -6318,6 +6320,9 @@ a.btn.pa-link { align-self: flex-start; color: var(--text); text-decoration: non
   .chat-file-size { display: none; }
   .chat-file-actions { gap: var(--sp-1); }
   .chat-file-actions .btn { min-height: var(--tap); font-size: var(--fs-md); justify-content: center; }
+  .share-menu .menu-item:has(small) .menu-icon { margin-top: var(--sp-2); }
+  .share-menu .menu-label small { font-size: var(--fs-sm); }
+  .turn-body > .qcard + .chat-files { margin-top: var(--sp-2); }
   .chat-file-actions .chat-file-more { width: var(--tap); padding: 0; border: 0; background: none; }
   .chat-files-head { min-height: 44px; font-size: var(--fs-md); }
 

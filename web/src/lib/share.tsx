@@ -1,3 +1,4 @@
+import { onThisMac } from "./links";
 import DOMPurify from "dompurify";
 import { Marked } from "marked";
 import { useEffect, useRef } from "react";
@@ -37,7 +38,7 @@ export async function copyFile(slug: string, ticketId: string, name: string) {
     // Fallback: the file in Finder can be dragged into Slack instead.
     toast(`Couldn't copy the file: ${e.message}`, {
       tone: "error",
-      action: { label: `Show in ${fileApp()}`, run: () => { revealFile(slug, ticketId, name); } },
+      action: onThisMac() ? { label: `Show in ${fileApp()}`, run: () => { revealFile(slug, ticketId, name); } } : undefined,
     });
   }
 }

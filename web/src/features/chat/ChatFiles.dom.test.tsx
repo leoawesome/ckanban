@@ -15,11 +15,11 @@ let unmount = () => {};
 afterEach(() => { unmount(); document.body.innerHTML = ""; });
 const opened: string[] = [];
 const more: string[] = [];
-function render(names: (string | { name: string; size: number })[]) {
+function render(names: (string | { name: string; size: number })[], canCopy = true, onDownload = (_name: string) => {}) {
   const root = createRoot(document.body.appendChild(document.createElement("div")));
   const draw = (list: typeof names) => act(() => root.render(createElement(ChatFiles, {
-    files: list.map((n) => ({ updatedAt: "2026-01-01T00:00:00Z", ...(typeof n === "string" ? { name: n, size: 10 } : n) })), canCopy: true, pictureUrl: (f: { name: string }) => `/o/${f.name}`,
-    onOpen: (n: string) => void opened.push(n), onMore: (n: string) => void more.push(n), onCopy() {}, onDownload() {},
+    files: list.map((n) => ({ updatedAt: "2026-01-01T00:00:00Z", ...(typeof n === "string" ? { name: n, size: 10 } : n) })), canCopy, pictureUrl: (f: { name: string }) => `/o/${f.name}`,
+    onOpen: (n: string) => void opened.push(n), onMore: (n: string) => void more.push(n), onCopy() {}, onDownload,
   })));
   draw(names);
   unmount = () => act(() => root.unmount());
@@ -94,4 +94,15 @@ test("Open shows that file; the line about more files goes to the rest in Output
   expect(opened).toHaveLength(at);
   expect(names).toContain(more.at(-1)!);
   expect(rows()).not.toContain(more.at(-1)!);
+});
+
+test("a phone without file copy downloads directly, including shared chats", () => {
+  window.happyDOM.setWindowSize({ width: 390, height: 844 });
+  const downloads: string[] = [];
+  render(["docs/price.pdf"], false, (name) => downloads.push(name));
+  const button = document.querySelector<HTMLButtonElement>(".chat-file-more")!;
+  expect(button.getAttribute("aria-label")).toBe("Download price.pdf");
+  expect(button.title).toBe("Download");
+  click(button);
+  expect(downloads).toEqual(["docs/price.pdf"]);
 });

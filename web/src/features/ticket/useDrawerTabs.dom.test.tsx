@@ -105,3 +105,49 @@ test("only the newest 200 tickets are kept", async () => {
   for (let i = 0; i < 200; i++) await open(`n${i}`);
   expect((await open("first"))[0]).toBe("chat outputs 0");
 });
+
+test("links change the file and tab of the mounted ticket, including a repeat after close", async () => {
+  const { useState } = await import("react");
+  const root = createRoot(box);
+  const navigation = new EventTarget();
+  Object.defineProperty(window, "navigation", { configurable: true, value: navigation });
+  const ticket = { id: "rose", title: "Rose", status: "review" } as Ticket;
+  function Drawer() {
+    const [tabPick, setTab] = useState<import("../../app/keynav").DrawerTab>("outputs");
+    const { tab, outputFocus, setOutputFocus } = useDrawerTabs({ ai: "claude", children: [], familySize: 1, huddleState: huddles,
+      linked0: { tab: "outputs", file: null }, setTab, slug: "b", tabPick, ticket, tickets: [ticket] });
+    return <button onClick={() => setOutputFocus(null)}>{tab}/{outputFocus}</button>;
+  }
+  const link = (query: string) => act(() => {
+    const oldURL = location.href;
+    history.replaceState(null, "", "#/b/rose" + query);
+    window.dispatchEvent(new HashChangeEvent("hashchange", { oldURL, newURL: location.href }));
+  });
+  history.replaceState(null, "", "#/b/rose?tab=outputs");
+  try {
+    act(() => root.render(<Drawer />));
+    const file = "?tab=outputs&file=mockups%2Fpink.html";
+    link(file);
+    expect(box.textContent).toBe("outputs/mockups/pink.html");
+    link("?tab=outputs&file=blue.md");
+    expect(box.textContent).toBe("outputs/blue.md");
+    act(() => box.querySelector("button")!.click());
+    expect(location.hash).toBe("#/b/rose?tab=outputs");
+    link("?tab=outputs&file=blue.md");
+    expect(location.hash).toContain("file=blue.md");
+    link("");
+    expect(box.textContent).toBe("outputs/blue.md");
+    link("?tab=chat");
+    expect(box.textContent).toBe("chat/");
+    link(file);
+    expect(box.textContent).toBe("outputs/mockups/pink.html");
+    // Widening the window drops the phone reader entry onto an older address.
+    navigation.dispatchEvent(Object.assign(new Event("navigate"), { navigationType: "traverse" }));
+    link("?tab=outputs&file=older.txt");
+    expect(location.hash).toBe("#/b/rose" + file);
+    expect(box.textContent).toBe("outputs/mockups/pink.html");
+  } finally {
+    act(() => root.unmount());
+    Reflect.deleteProperty(window, "navigation");
+  }
+});

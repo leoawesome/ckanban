@@ -1,3 +1,4 @@
+import { onThisMac } from "../../lib/links";
 import { editNote, imageNote, markdownOf } from "../../lib/imageLabels";
 import type { PickedMention } from "../../lib/api/types/guests";
 import { authorName, useOwnerName } from "../../hooks/botNames";
@@ -970,6 +971,7 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
     if (links) links.open(path, of);
     else if (of === ticket.id) onOpenOutput?.(path.slice(ticket.outputDir!.length + 1));
   };
+  const canCopyFile = !!ticket.canCopyFile && onThisMac();
   /** A file in the Outputs tab; a task's side panel has no tabs, so there it opens over the panel. */
   const showOutput = onOpenOutput ?? (links && ticket.outputDir ? openReplyFile : undefined);
   const latest = useRef({ forkFrom, rewound, onError, onOpenHuddle, onOpenOutput, onOpenTicket, openReplyFile });
@@ -1004,7 +1006,7 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
     if (e.role === "user") return [...base, e, actionsOff, ticket.title, counts.textAfter[b.index], commands, b === seenBlock, claude, caps.rewind];
     const mine = cards.get(e.uuid);
     return [...base, e, simpler.sig(e.uuid), mine ? mine.map((f) => `${f.name}:${f.size}:${f.updatedAt}`).join("|") : "",
-      !!ticket.canCopyFile, !!onOpenOutput];
+      canCopyFile, !!onOpenOutput];
   };
   /** The row that draws a message's text and files; its cards draw them too when there is no text (group gives them a row of their own). */
   const ownRow = (b: Extract<Block, { kind: "entry" }>) => !b.card || !replyText(b.e.text);
@@ -1203,7 +1205,7 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
                 </div>
               )}
               {own && !!cards.get(e.uuid)?.length && (
-                <ChatFiles files={cards.get(e.uuid)!} canCopy={!!ticket.canCopyFile}
+                <ChatFiles files={cards.get(e.uuid)!} canCopy={canCopyFile}
                   pictureUrl={(f) => `${api.outputUrl(slug, ticket.id, f.name)}?v=${encodeURIComponent(f.updatedAt)}`} onOpen={(n) => latest.current.openReplyFile(n)}
                   onMore={onOpenOutput && ((n) => latest.current.onOpenOutput?.(n))}
                   onCopy={(n) => copyFile(slug, ticket.id, n)} onDownload={(n) => downloadFile(slug, ticket.id, n)} />
