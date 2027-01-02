@@ -1,3 +1,5 @@
+import { EmptyFile, isEmptyFile } from "./EmptyFile";
+import { CsvTable, csvRegion, useCsv } from "./CsvTable";
 import { useLookOnly } from "../../lib/lookOnly";
 import { useDeskName } from "../ticket/DeskName";
 import { useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from "react";
@@ -329,9 +331,9 @@ function TicketOutputs({ slug, ticket, onCount, focus, followOutput, onOpenFile,
   const current = files?.find((f) => f.name === open);
   // Asked for by name but not in the folder: the reader says so.
   const missing = !!open && !!files && !current;
-  const kind = !open ? null : missing ? "missing" : IMAGE.test(open) ? "image" : PDF.test(open) ? "pdf" : BINARY.test(open) ? "binary" : HTML.test(open) ? "html" : "text";
+  const fileKind = !open ? null : missing ? "missing" : IMAGE.test(open) ? "image" : PDF.test(open) ? "pdf" : BINARY.test(open) ? "binary" : HTML.test(open) ? "html" : "text";
   // Match during render so neither the reader nor Share can see the previous file for one frame.
-  const path = current && (!narrow || reading) && (kind === "text" || kind === "html") ? open : null;
+  const path = current && (!narrow || reading) && (fileKind === "text" || fileKind === "html") ? open : null;
   const request = useMemo(() => path ? { path, revision: current?.updatedAt } : null, [path, current?.updatedAt]);
   const [result, setResult] = useState<{ request: NonNullable<typeof request>; text: string; error?: string } | null>(null);
   const [readAgain, setReadAgain] = useState(0);
@@ -347,6 +349,11 @@ function TicketOutputs({ slug, ticket, onCount, focus, followOutput, onOpenFile,
   const readRetry = useLoadAgain(failed, () => setReadAgain((n) => n + 1));
   /** The file's own words, for Open in new tab and Share: never the error shown in their place. */
   const whole = failed === null ? text : null;
+  // Binary previews have only the listing size. For text, wait for a successful read.
+  const empty = useMemo(() => (!path || whole !== null) && isEmptyFile(current?.size, whole),
+    [path, whole, current?.size]);
+  const kind = empty ? "empty" : fileKind;
+  const csv = useCsv(open ?? "", kind === "text" ? whole : null);
 
   // The path as the AI knows it: the message names the file by it.
   const commentPath = (name: string) => `${ticket.outputDir ?? "outputs"}/${name}`;
@@ -357,7 +364,14 @@ function TicketOutputs({ slug, ticket, onCount, focus, followOutput, onOpenFile,
   useEffect(() => { if (failed !== null) comments.setOn(false); }, [failed]);
 
   const needle = filter.trim().toLowerCase();
-  const shown = useMemo(() => (files && needle ? files.filter((f) => f.name.toLowerCase().includes(needle)) : files ?? []), [files, needle]);
+  const shown = useMemo(() => {
+    if (!files || !needle) return files ?? [];
+    const words = needle.split(/\s+/);
+    return files.filter(f => {
+      const path = f.name.toLowerCase();
+      return words.every(word => path.includes(word));
+    });
+  }, [files, needle]);
   const tree = useMemo(() => buildTree(shown.filter(notAuto)), [shown]);
   const autos = useMemo(() => shown.filter((f) => !notAuto(f)).sort((a, b) => a.name.localeCompare(b.name)), [shown]);
   // The row that looks open. Where the list fills the tab, nothing is open until the user opened something.
@@ -375,7 +389,10 @@ function TicketOutputs({ slug, ticket, onCount, focus, followOutput, onOpenFile,
   });
 
   const readerOn = narrow && reading && !!open && !!files && (!!current || missing);
-  const order = useMemo(() => [...flatten(tree), ...autos.map((f) => f.name)], [tree, autos]);
+  const [fromGroup, setFromGroup] = useState(false);
+  const inFeatured = fromGroup && !needle && featured.some(f => f.name === open);
+  const order = useMemo(() => inFeatured ? featured.map(f => f.name)
+    : [...flatten(tree), ...autos.map(f => f.name)], [inFeatured, featured, tree, autos]);
   const at = open ? order.indexOf(open) : -1;
   const closeReader = () => comments.leave(() => {
     setReading(false);
@@ -408,8 +425,8 @@ function TicketOutputs({ slug, ticket, onCount, focus, followOutput, onOpenFile,
     });
   };
   useEffect(() => { bodyRef.current?.scrollTo(0, 0); }, [open]);
-  const pick = (name: string) => {
-    const go = () => { if (narrow && besideChat()) setLent(true); asked.current = null; setOpen(name); setReading(true); setOpened(true); setOwnPick(true); onOpenFile?.(name); };
+  const pick = (name: string, group: boolean) => {
+    const go = () => { setFromGroup(group); if (narrow && besideChat()) setLent(true); asked.current = null; setOpen(name); setReading(true); setOpened(true); setOwnPick(true); onOpenFile?.(name); };
     // The row of the file that is open already loses nothing.
     if (name === open) go();
     else comments.leave(go);
@@ -417,6 +434,7 @@ function TicketOutputs({ slug, ticket, onCount, focus, followOutput, onOpenFile,
   useImperativeHandle(followOutput, () => (file, go) => {
     const name = file && outputNames.current ? findOutput(outputNames.current, file) ?? file : file;
     const follow = () => {
+      setFromGroup(false);
       asked.current = file;
       if (name) {
         if (narrow && besideChat()) setLent(true);
@@ -433,6 +451,7 @@ function TicketOutputs({ slug, ticket, onCount, focus, followOutput, onOpenFile,
     if (at < 0) return;
     comments.leave(() => {
       asked.current = null;
+      setFromGroup(inFeatured);
       const next = order[(at + by + order.length) % order.length];
       setOpen(next);
       onOpenFile?.(next);
@@ -484,7 +503,7 @@ function TicketOutputs({ slug, ticket, onCount, focus, followOutput, onOpenFile,
           {/* One line: name, then the age on the right; size, full time and "shared" in the tooltip. Drag it into Slack or Finder. */}
           <button className={`tree-row output-file${f.name === marked ? " selected" : ""}`} style={pad(depth)}
             title={`${f.name}\n${kb(f.size)} · updated ${fullTime(f.updatedAt)}${shared.has(f.name) ? "\nShared as a claude.ai page" : ""}`}
-            role="treeitem" aria-selected={f.name === marked} onClick={() => pick(f.name)}
+            role="treeitem" aria-selected={f.name === marked} onClick={() => pick(f.name, inGroup)}
             draggable={!look} onDragStart={(e) => dragFile(e, slug, ticketId, f.name)}>
             {caret && <span className="tree-caret" aria-hidden />}
             <span className="tree-icon" aria-hidden>{fileIcon(f.name)}</span>
@@ -528,17 +547,17 @@ function TicketOutputs({ slug, ticket, onCount, focus, followOutput, onOpenFile,
           )}
           {!missing && (look
             ? <a className="btn small output-download" href={api.outputDownloadUrl(slug, ticketId, open)} download={baseName(open)}><DownloadIcon size={14} /> Download</a>
-            : <ShareMenu slug={slug} ticket={ticket} name={open} variant="button" plain={comments.on} text={kind === "text" || kind === "html" ? whole : undefined} />)}
+            : <ShareMenu slug={slug} ticket={ticket} name={open} variant="button" plain={comments.on} text={fileKind === "text" || fileKind === "html" ? whole : undefined} />)}
         </div>
       )}
-      <div className="output-body" ref={bodyRef}>
+      <div className="output-body" ref={bodyRef} {...(csv && csvRegion(baseName(open!)))}>
       {missing ? (
         <div className="output-missing" role="status">
           <b>This file isn't in the Outputs folder</b>
           <span className="output-missing-name">{open}</span>
           <span className="muted small">{Who} may not have saved it, or saved it under another name.</span>
         </div>
-      ) : kind === "html" ? (
+      ) : empty ? <EmptyFile /> : kind === "html" ? (
         failed !== null ? <LoadState error={failed} onRetry={() => { setResult(null); readRetry(); }} />
           : text === null ? <div className="muted output-html-note">Loading…</div>
           : <iframe className="output-html" sandbox="allow-scripts" ref={comments.frame} srcDoc={comments.doc ?? withFit(text)} title={`Preview of ${open}`} />
@@ -547,8 +566,9 @@ function TicketOutputs({ slug, ticket, onCount, focus, followOutput, onOpenFile,
       ) : kind === "image" ? (
         <div className="output-image"><img src={`${rawUrl}?v=${encodeURIComponent(current?.updatedAt ?? "")}`} alt={open ?? ""} /></div>
       ) : kind === "binary" ? binaryNote
-        : text === null ? <div className="muted">Loading…</div>
+        : text === null || csv === undefined ? <div className="muted">Loading…</div>
         : text.slice(0, 8000).includes("\0") ? binaryNote
+        : csv ? <CsvTable csv={csv} name={baseName(open!)} download={api.outputDownloadUrl(slug, ticketId, open!)} />
         : open && MARKDOWN.test(open) ? <Markdown text={text} wholeLinks />
         : <pre>{text.length > 200_000 ? text.slice(0, 200_000) + "\n…(truncated)" : text}</pre>}
       </div>

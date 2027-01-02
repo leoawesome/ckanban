@@ -191,3 +191,34 @@ for (const over of [false, true]) {
     expect(document.querySelector(".file-viewer .ask-anchor")).toBeNull();
   });
 }
+
+test("an empty file still opens for editing", async () => {
+  disk!.text = "";
+  await open();
+  expect(file()!.textContent).toContain("This file is empty");
+  await press("Edit");
+  expect(area()!.value).toBe("");
+});
+
+test("the chat reader shows TSV as a table and Edit gets its source", async () => {
+  await open();
+  disk!.text = "Item\tPrice\nCake\t4";
+  await act0(() => view("~/shop/list.tsv"));
+  expect(file()!.querySelector("td")?.textContent).toBe("4");
+  await press("Edit");
+  expect(area()!.value).toBe(disk!.text);
+});
+
+test("Add to Chat quotes the source of selected CSV cells", async () => {
+  await open();
+  disk!.text = 'Item;Price\n"Cake, large";40';
+  await act0(() => view("~/shop/list.csv"));
+  const start = file()!.querySelector("tbody th div")!.firstChild!;
+  const end = file()!.querySelector("td div")!.firstChild!;
+  document.getSelection()!.setBaseAndExtent(start, 0, end, 2);
+  document.dispatchEvent(new Event("selectionchange"));
+  await act(async () => { await Bun.sleep(200); });
+  expect(button("Add to Chat")).toBeDefined();
+  await press("Add to Chat");
+  expect(draft).toBe('> From list.csv:\n> "Cake, large";40\n\n');
+});

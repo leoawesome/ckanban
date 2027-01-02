@@ -180,3 +180,10 @@ test("the window reads only a stored file, whatever name it is given", async () 
   expect(frame()).toBeNull();
   expect(dialog()!.querySelector("[role=status]")!.textContent).toContain("This file isn't there any more.");
 });
+
+test("a blank page has no frame or new tab action", async () => {
+  answer = async () => new Response("  \n");
+  await click(await card("draft.html"));
+  expect(document.querySelector(".file-none")?.textContent).toContain("This file is empty");
+  expect(document.querySelector("iframe, [aria-label='Open in new tab']")).toBeNull();
+});

@@ -1677,11 +1677,15 @@ textarea { resize: vertical; font-size: var(--fs-md); }
 /* narrow Outputs (Outputs.tsx `narrow`): the list fills the tab; a tapped file opens in a reader over the whole ticket panel */
 .outputs.narrow { flex-direction: column; }
 .outputs.narrow .output-side { width: auto; flex: 1; max-height: none; }
-.outputs.narrow .output-file { min-height: 44px; }
+.output-files .tree-row { min-height: var(--tap-desk); }
+@media (max-width: 720px), (pointer: coarse) {
+  .output-files .tree-row { min-height: var(--tap); }
+}
+.output-files .tree-row[aria-expanded] { padding-right: calc(var(--tap-desk) + var(--sp-2)); }
 /* Phone: no type icons; the ⋯ always shows (40px) beside the age; rows at least 44px. */
 @media (max-width: 720px) {
   .output-file .tree-icon { display: none; }
-  .output-file, .output-files .tree-row { min-height: 44px; }
+  .output-files .tree-row[aria-expanded] { padding-right: calc(var(--sp-7) + var(--sp-5)); }
   .output-row .output-file, .output-row:is(:hover, :focus-within, .selected) .output-file { padding-right: calc(var(--sp-7) + var(--sp-5)); }
   .output-row:is(:hover, :focus-within, .selected) .output-age { display: inline; }
   .output-row .share-wrap { right: 2px; }
@@ -1719,6 +1723,21 @@ body:has(.reader.beside) .ai-stack { right: calc(100vw - var(--rail-w) - var(--a
   .reader.html .output-bar-name { order: 9; flex-basis: 100%; text-align: left; padding: 0 var(--sp-2h) var(--sp-1); white-space: normal; overflow-wrap: anywhere; }
 }
 .reader .output-body { padding: var(--sp-5) var(--sp-5); font-size: var(--fs-lg); line-height: 1.6; overflow-x: hidden; }
+/* 1. Table. The reader's own body scrolls both ways, so the page never does. */
+.output-view .output-body.csv { --csv-bg: var(--bg); --csv-cell: 320px; --csv-first: 240px; padding: 0; overflow: auto; }
+.output-view.reader .output-body.csv { --csv-bg: var(--surface); }
+.csv-table { border-collapse: separate; border-spacing: 0; width: max-content; font-size: var(--fs-sm); line-height: 1.45; }
+.csv-table :is(th, td) { border: solid var(--border); border-width: 0 1px 1px 0; padding: var(--sp-2h) var(--sp-3h); text-align: left; vertical-align: top; font-weight: 400; background: var(--csv-bg); }
+.csv-table :is(th, td) > div { width: max-content; max-width: var(--csv-cell); white-space: pre-wrap; overflow-wrap: anywhere; }
+.csv-table thead th { position: sticky; top: 0; z-index: var(--z-raised); background: var(--surface-2); font-weight: 600; vertical-align: bottom; }
+.csv-table tr > :first-child { position: sticky; left: 0; padding-left: var(--sp-5); border-right-color: var(--border-strong); }
+.csv-table tr > :first-child > div { max-width: var(--csv-first); }
+.csv-table thead th:first-child { z-index: calc(var(--z-raised) + 1); }
+.csv-table .n { text-align: right; font-variant-numeric: tabular-nums; }
+.csv-table .n > div { margin-left: auto; }
+.csv-more { position: sticky; left: 0; width: fit-content; max-width: 100%; box-sizing: border-box; margin: 0; padding: var(--sp-4) var(--sp-5) var(--sp-6); font-size: var(--fs-sm); line-height: 1.45; color: var(--muted); }
+@media (max-width: 720px) { .output-view .output-body.csv { --csv-cell: 240px; --csv-first: 120px; } }
+.output-view .output-body.csv:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .reader .output-body .md { overflow-wrap: anywhere; }
 .reader .output-body .md table { display: block; max-width: 100%; overflow-x: auto; }
 .reader.html .output-body { padding: 0; }

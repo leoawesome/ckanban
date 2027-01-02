@@ -419,3 +419,89 @@ test("an incoming link replaces the mounted reader and can reopen the same missi
   await follow("lost.txt");
   expect(document.querySelector(".output-missing-name")?.textContent).toBe("lost.txt");
 });
+
+test("blank text is empty only after loading", async () => {
+  await render();
+  await settle(lists[0], made("blank.html"));
+  expect(body()).toBe("Loading…");
+  await settle(reads[0], "  \r\n");
+  expect(body()).toContain("This file is empty");
+  expect(document.querySelector(".output-view.html, iframe, [aria-label='Open in new tab']")).toBeNull();
+});
+
+for (const name of ["box.png", "map.pdf", "archive.zip"]) {
+  test("zero bytes before previewing " + name, async () => {
+    await render();
+    await settle(lists[0], [{ ...files[0], name, size: 0 }]);
+    expect(body()).toContain("This file is empty");
+  });
+}
+
+test("every word anywhere in the path, in any order", async () => {
+  await render();
+  await settle(lists[0], [...made("spring/cover_green.html", "fall/green.html", "spring/red.html"), ...logs(12)]);
+  const input = document.querySelector<HTMLInputElement>(".file-filter input")!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "GREEN  pri");
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  expect(listed()).toEqual(["cover_green.html"]);
+  expect(document.querySelector(".output-file")?.getAttribute("title")).toStartWith("spring/cover_green.html");
+});
+
+test("Previous and Next follow Reports and recent until the file drops out", async () => {
+  await render();
+  const docs = made("z.csv", "a.csv", "report.md");
+  await settle(lists[0], [...docs, ...logs(12)]);
+  await act(async () => resize(390));
+  await pick("report");
+  const count = () => document.querySelector(".output-pager span")?.textContent;
+  expect(count()).toBe("1 of 3");
+  await click(".output-pager button:last-child");
+  expect(first()).toBe("z.csv");
+  expect(count()).toBe("2 of 3");
+  await click(".output-pager button");
+  expect(first()).toBe("report.md");
+  refresh();
+  await settle(lists[1], docs);
+  expect(count()).toBe("2 of 3");
+});
+
+test("table cells stay text, binary and failed reads never become tables or empty messages", async () => {
+  await render();
+  await settle(lists[0], made("sales.csv"));
+  await settle(reads[0], 'Item,Qty\n"<b>tea</b>",4');
+  expect(document.querySelector('[aria-label="Table sales.csv"] th[scope=row]')?.textContent).toBe("<b>tea</b>");
+  expect(document.querySelector("table b")).toBeNull();
+  expect(document.querySelector("td.n")?.textContent).toBe("4");
+  refresh();
+  await settle(lists[1], made("data.tsv"));
+  await settle(reads[1], "a\tb\n\0");
+  expect(body()).toContain("No preview");
+  refresh();
+  await settle(lists[2], [{ ...files[0], name: "a.csv", size: 0 }]);
+  await settle(reads[2], new Error("gone, retry"));
+  expect(body()).toBe("Could not load: gone, retry");
+});
+
+test("the table says what was left out and links to the full file", async () => {
+  await render();
+  await settle(lists[0], made("prices.csv"));
+  await settle(reads[0], "a,".repeat(119) + "b\n" + "x,4\n".repeat(201));
+  expect(document.querySelector(".csv-more")?.textContent).toBe("1 more row is not shown. Download the file to see all 201. Only the first 50 of 120 columns are shown.");
+  expect(document.querySelector(".csv-more a")?.getAttribute("download")).toBe("prices.csv");
+});
+
+test("a chat link and picking the same report under All files both use the full order", async () => {
+  await render("red", "one", "report.md");
+  await settle(lists[0], [...made("z.csv", "a.csv", "report.md"), ...logs(12)]);
+  await act(async () => resize(390));
+  const count = () => document.querySelector(".output-pager span")?.textContent;
+  expect(count()).toBe("14 of 15");
+  await click(".output-back");
+  await pick("report");
+  expect(count()).toBe("1 of 3");
+  await click(".output-back");
+  await click('.output-files > .output-row .output-file[title^="report"]');
+  expect(count()).toBe("14 of 15");
+});

@@ -11,13 +11,40 @@ const LEFT_OUT = ".draft-head, .code-copy, .diagram";
 const BOX = ".draft-card, .code-block";
 
 /** In a file open beside or over the chat (files/FileViewer.tsx), its own text. */
-const FILE = ".output-body > .md, .output-body > pre";
+const FILE = ".output-body > .md, .output-body > pre, .output-body > .csv-table";
+
+/** Browser selections turn every table into tabs. Preserve the file's delimiters and quoting,
+ * but never pull hidden rows, columns or the rest of a shortened cell into a message. */
+function tableQuote(range: Range, table: HTMLTableElement) {
+  const start = range.startContainer.parentElement!.closest("th,td") as HTMLTableCellElement;
+  const end = range.endContainer.parentElement!.closest("th,td") as HTMLTableCellElement;
+  const lines: string[] = [];
+  const first = (start.parentElement as HTMLTableRowElement).rowIndex;
+  const last = (end.parentElement as HTMLTableRowElement).rowIndex;
+  for (let i = first; i <= last; i++) {
+    const row = table.rows[i];
+    const cells: string[] = [];
+    for (const cell of row.cells) {
+      if (row === start.parentElement && cell.cellIndex < start.cellIndex) continue;
+      if (row === end.parentElement && cell.cellIndex > end.cellIndex) break;
+      const value = cell.textContent ?? "";
+      const from = cell === start ? range.startOffset : 0;
+      const to = cell === end ? range.endOffset : value.length;
+      const part = value.slice(from, to);
+      cells.push(cell.hasAttribute("data-quoted")
+        ? (from === 0 ? '"' : '') + part.replaceAll('"', '""') + (to === value.length ? '"' : '')
+        : part);
+    }
+    lines.push(cells.join(table.dataset.separator));
+  }
+  return lines.join("\n");
+}
 
 /** "> " in front of every line, with single empty lines kept as ">" so it stays one quote. */
-export function quoteOf(text: string): string {
+export function quoteOf(text: string, preserveTabs = false): string {
   return text
     .replace(/\u00a0/g, " ")
-    .replace(/\t+/g, " | ") // table cells
+    .replace(/\t+/g, preserveTabs ? "$&" : " | ") // table cells
     .split(/\r?\n/)
     .map((l) => l.trim())
     .join("\n")
@@ -32,7 +59,7 @@ export function quoteOf(text: string): string {
  *  `from`: the file they stand in, named in the quote's first line. */
 export function addQuote(draft: string, text: string, from?: string): string {
   const gap = !draft.trim() ? "" : draft.endsWith("\n\n") ? "" : draft.endsWith("\n") ? "\n" : "\n\n";
-  return `${draft.trim() ? draft : ""}${gap}${quoteOf(from ? `From ${from}:\n${text}` : text)}\n\n`;
+  return `${draft.trim() ? draft : ""}${gap}${quoteOf(from ? `From ${from}:\n${text}` : text, !!from && /\.[ct]sv$/i.test(from))}\n\n`;
 }
 
 /**
@@ -82,5 +109,6 @@ export function pickedIn(log: HTMLElement, sel: Selection | null, inFile = false
   const first = texts[0], last = texts[texts.length - 1];
   words.setStart(first, first === range.startContainer ? range.startOffset : 0);
   words.setEnd(last, last === range.endContainer ? range.endOffset : last.length);
-  return { text, range: words, backward: sel.focusNode === range.startContainer && sel.focusOffset === range.startOffset };
+  const table = inFile && first.parentElement?.closest<HTMLTableElement>(".csv-table");
+  return { text: table ? tableQuote(words, table) : text, range: words, backward: sel.focusNode === range.startContainer && sel.focusOffset === range.startOffset };
 }

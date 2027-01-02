@@ -1,3 +1,5 @@
+import { EmptyFile, isEmptyFile } from "./EmptyFile";
+import { CsvTable, csvRegion, useCsv } from "./CsvTable";
 import { useLookOnly } from "../../lib/lookOnly";
 import { useContext, createContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type MutableRefObject, type RefObject } from "react";
 import { createPortal } from "react-dom";
@@ -298,8 +300,10 @@ function FileViewer({ source, of, ticket, back, path, leaveRef, againRef, messag
   }, [slug, ticketId, look]);
 
   const name = baseName(path);
-  const kind = IMAGE.test(name) ? "image" : PDF.test(name) ? "pdf" : HTML.test(name) ? "html" : MARKDOWN.test(name) ? "md" : "text";
   const text = file?.content ?? null;
+  const empty = useMemo(() => isEmptyFile(file?.size, text), [file?.size, text]);
+  const csv = useCsv(name, empty || file?.binary ? null : text);
+  const kind = empty ? "empty" : IMAGE.test(name) ? "image" : PDF.test(name) ? "pdf" : HTML.test(name) ? "html" : MARKDOWN.test(name) ? "md" : "text";
   const shared = file ? outputName(ticket, path, file) : null;
 
   // ---- editing ----
@@ -433,7 +437,7 @@ function FileViewer({ source, of, ticket, back, path, leaveRef, againRef, messag
     { label: "Copy path", icon: <CopyIcon size={16} />, onSelect: () => void copyWords(real) },
     ...rows.map((r) => ({ label: r.label, icon: r.icon, onSelect: r.run })),
   ];
-  const editable = owner && !!file?.editable && kind !== "pdf" && kind !== "image";
+  const editable = owner && !!file?.editable && !PDF.test(name) && !IMAGE.test(name);
 
   const noPreview = file && (owner ? (
     <div className="file-none">
@@ -506,14 +510,17 @@ function FileViewer({ source, of, ticket, back, path, leaveRef, againRef, messag
       {edit ? <div className="output-body file-edit"><textarea ref={area} className="input" aria-label={`Text of ${name}`} value={edit.text} spellCheck={false} autoCapitalize="off" autoCorrect="off" readOnly={saving === "saving"}
         onChange={(e) => { const { value } = e.target; setEdit((x) => x && { ...x, text: value }); }}
         onKeyDown={(e) => { if (e.key.toLowerCase() === "s" && (e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey) { e.preventDefault(); if (!newer) void save(); } }} /></div>
-      : <div ref={body} className="output-body" tabIndex={kind === "html" || kind === "pdf" ? -1 : 0}>
+      : <div ref={body} className="output-body" tabIndex={kind === "html" || kind === "pdf" ? -1 : 0} {...(csv && csvRegion(name))}>
         {error ? failed
           : !file ? <div className="muted">Loading…</div>
+          : empty ? <EmptyFile />
           : kind === "image" ? <div className="output-image"><img src={raw} alt={name} /></div>
           : kind === "pdf" ? <PdfView key={version} url={raw} name={name} downloadUrl={download} />
           : text === null ? noPreview
           : kind === "html" ? <iframe className="output-html" sandbox="allow-scripts" ref={frame} srcDoc={comments.doc} title={`Preview of ${name}`} />
           : kind === "md" ? <Markdown text={text} wholeLinks />
+          : csv === undefined ? <div className="muted">Loading…</div>
+          : csv ? <CsvTable csv={csv} name={name} download={download} />
           : <pre>{text}</pre>}
       </div>}
       {canQuote && messageBox && <div className="chat-jump"><AskAbout log={body} box={messageBox.box} setDraft={messageBox.setDraft} from={name} onAdded={covers ? onClose : undefined} /></div>}

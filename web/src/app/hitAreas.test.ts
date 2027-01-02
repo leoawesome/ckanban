@@ -234,3 +234,8 @@ test("menu rows get a full tap even on wide touch screens", () => {
     ".waiting-list button", ".inbox-menu .show-more-row",
   ]) expect(selectors).toContain(row);
 });
+
+test("Outputs folders and files fit their menu in either layout", () => {
+  expect(css).toContain(".output-files .tree-row { min-height: var(--tap-desk)");
+  expect(css).toMatch(/@media \(max-width: 720px\), \(pointer: coarse\) \{\s*\.output-files \.tree-row \{ min-height: var\(--tap\)/);
+});

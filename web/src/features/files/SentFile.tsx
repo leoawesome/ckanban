@@ -1,3 +1,4 @@
+import { EmptyFile, isEmptyFile } from "./EmptyFile";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useFrameOver } from "../../app/ticketFrame";
@@ -36,18 +37,19 @@ async function readText(stored: string, name: string): Promise<string> {
 export default function SentFile({ stored, name, onClose }: { stored: string; name: string; onClose: () => void }) {
   useFrameOver("window");
   const page = sentAs(stored) === "page";
-  const [file, setFile] = useState<{ text?: string; error?: string }>({});
+  const [file, setFile] = useState<{ stored?: string; text?: string; error?: string }>({});
   useEffect(() => {
     let gone = false;
     readText(stored, name).then(
       // The card leaves a big report to the browser; this is for one whose size it didn't know yet.
-      (text) => { if (!gone) setFile(!page && text.length > SENT_REPORT_MAX ? { error: TOO_BIG } : { text }); },
-      (e: Error) => { if (!gone) setFile({ error: e.message }); },
+      (text) => { if (!gone) setFile(!page && text.length > SENT_REPORT_MAX ? { stored, error: TOO_BIG } : { stored, text }); },
+      (e: Error) => { if (!gone) setFile({ stored, error: e.message }); },
     );
     return () => { gone = true; };
   }, [stored]);
-  const { text, error } = file;
-  const doc = useMemo(() => (page && text !== undefined ? forPopup(text) : undefined), [page, text]);
+  const { text, error } = file.stored === stored ? file : {};
+  const empty = useMemo(() => isEmptyFile(undefined, text), [text]);
+  const doc = useMemo(() => (page && !empty && text !== undefined ? forPopup(text) : undefined), [page, empty, text]);
 
   // Esc pressed inside the page: only this frame, and only this one word, counts.
   const frame = useRef<HTMLIFrameElement>(null);
@@ -66,15 +68,15 @@ export default function SentFile({ stored, name, onClose }: { stored: string; na
   const stop = (e: React.SyntheticEvent) => e.stopPropagation();
   return createPortal(
     <div onClick={stop} onKeyDown={stop} onPointerDown={stop} onTouchStart={stop}>
-      <Modal title={name} onClose={onClose} className={`auto-modal sent-file${page ? " mock-modal" : ""}`} focusDialog
+      <Modal title={name} onClose={onClose} className={`auto-modal sent-file${page && !empty ? " mock-modal" : ""}`} focusDialog
         beforeClose={<>
-          {page && <button type="button" className="icon-btn" disabled={text === undefined} onClick={() => text !== undefined && openInTab(name, text)}
+          {page && !empty && <button type="button" className="icon-btn" disabled={text === undefined} onClick={() => text !== undefined && openInTab(name, text)}
             aria-label="Open in new tab" title="Open in new tab"><ExternalIcon /></button>}
           <a className="icon-btn" {...download} aria-label={`Download ${name}`} title="Download"><DownloadIcon /></a>
         </>}>
         {text === undefined
           ? <div className="mock-stage"><div className="mock-note muted" role="status">{!error ? "Loading…" : error === GONE ? error : <>{error} <a {...download}>Download it</a></>}</div></div>
-          : page
+          : empty ? <EmptyFile /> : page
             ? <div className="mock-stage"><iframe ref={frame} className="mock-frame" sandbox="allow-scripts" srcDoc={doc} title={`Page: ${name}`} /></div>
             // What its links to files and tickets open would lie under this window, so they stay plain words.
             : <div className="sent-report" tabIndex={0} role="region" aria-label={name}>
