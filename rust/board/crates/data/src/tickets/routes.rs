@@ -1115,6 +1115,12 @@ impl Writes {
         // Start work pressed on the page (only it says what it showed) with no design settled: what else was sent is
         // saved, and the ticket's teammate settles the design instead of the user reading an error.
         let mut settle = None;
+        let who = self.who();
+        let mut started_by = if starts_run(status_in) && status_in != Some(target.status.as_str()) && !own {
+            Some(who.start_by(req.caller(), slug, Some(id), req.agent_id.as_deref())?)
+        } else {
+            None
+        };
         if matches!(status_in, Some("ready" | "in_progress")) {
             // The design may come with the same request: an own move, or the page's "Apply & start work".
             let mut plan = target.clone();
@@ -1126,10 +1132,14 @@ impl Writes {
                     Arc::make_mut(&mut plan).body = body.into();
                 }
             }
+            // Naming this run without its pass cannot borrow a permission from it.
+            let preview = if own && !req.proven() { Some(&None) } else { started_by.as_ref() };
+            super::start::preview_starter(&mut plan, preview);
             if let Err(why) = self.tickets.check_start_asked(slug, &plan) {
                 if saw.is_none() || target.tool || self.tickets.check_design(slug, &plan).is_ok() {
                     return Err(bad(why));
                 }
+                started_by = None;
                 settle = Some(why);
                 for k in super::start::START_FIELDS {
                     b.shift_remove(k);
@@ -1148,12 +1158,17 @@ impl Writes {
         if deferred == Some("ready") || deferred == Some("in_progress") {
             let body = b.get("body").and_then(Value::as_str).unwrap_or(&target.body);
             if matches!(target.status.as_str(), "planning" | "backlog")
-                && let Some(why) = super::from_link::start_refusal(&target.json, body, self.who().user_picked(slug, id))
+                && let Some(why) = super::from_link::start_refusal(&target.json, body, who.user_picked(slug, id))
             {
-                return Err((409, why.into()));
+                // A permitted run may pick the step. It still has to record its scope.
+                if !req.proven() || self.tickets.look_permit(slug, &target).is_none() {
+                    return Err((409, why.into()));
+                }
+                if let Some(scope) = super::from_link::start_refusal(&target.json, body, true) {
+                    return Err((409, scope.into()));
+                }
             }
         }
-        let who = self.who();
         let rights = if own && only_own { Rights::default() } else { who.rights(req.caller(), slug, Some(&target))? };
         let mut patch = Map::new();
         for k in ["dependsOn", "needs", "tags", "suggestedTags"] {
@@ -1353,10 +1368,6 @@ impl Writes {
                 return Err((409, format!("{id} has changes in its copy of the folder that aren't saved in its version history yet; moving it to done could lose them, {how}")));
             }
         }
-        let mut started_by: Option<Option<Value>> = None;
-        if starts_run(new_status.as_deref()) && new_status.as_deref() != Some(target.status.as_str()) {
-            started_by = Some(who.start_by(req.caller(), slug, Some(id), req.agent_id.as_deref())?);
-        }
         if let Some(pl) = &rights.planner
             && new_status.as_deref() == Some("ready")
             && target.status != "ready"
@@ -1457,6 +1468,10 @@ impl Writes {
             }
         }
         if let Some(why) = settle {
+            // A page start that goes to Planning has no status write to retire the old mark.
+            if req.users_own() && super::look::own_mark(&t).is_some_and(|(_, round)| !round) {
+                self.tickets.look_end(slug, id);
+            }
             if !hooks.fix_design(slug, id) {
                 return Err(bad(why));
             }

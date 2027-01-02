@@ -64,6 +64,11 @@ fn body_or(t: &Ticket, empty: &'static str) -> String {
     if b.is_empty() { empty.into() } else { b.into() }
 }
 
+// Look around supplies its own design step, even if Planning left mockups behind.
+fn design_rule(t: &Ticket, output_dir: &str) -> String {
+    if t.look_allowed { String::new() } else { target_design_rule(output_dir) }
+}
+
 /// The first prompt of a ticket's run (`firstRunPrompt`).
 pub fn first_run_prompt(t: &Ticket, ctx: &PromptContext) -> String {
     let main = ctx.main.as_ref();
@@ -102,7 +107,7 @@ pub fn first_run_prompt(t: &Ticket, ctx: &PromptContext) -> String {
             notes_section(&notes),
             "\n",
             recall_section(ctx.recall.as_deref()),
-            if interview { format!("{}\n\n", link::work_rule(t).unwrap_or_else(|| INTERVIEW.clone())) } else { String::new() },
+            if interview { format!("{}\n\n", link::work_rule(t).unwrap_or_else(|| INTERVIEW.clone())) } else if t.look_allowed { link::work_rule(t).unwrap_or_default() } else { String::new() },
             "# Rules\n- ",
             match main {
                 Some(m) => main_where(m),
@@ -137,7 +142,7 @@ pub fn first_run_prompt(t: &Ticket, ctx: &PromptContext) -> String {
             "\n\n",
             browser_rule(t),
             "\n\n",
-            target_design_rule(&ctx.output_dir),
+            design_rule(t, &ctx.output_dir),
             deliverable_rule(&ctx.output_dir),
             artifact_rule_for(t, ctx.artifacts.unwrap_or(false)),
             "\n\n",
@@ -171,6 +176,8 @@ pub fn resume_prompt(
     let interview = if t.is_interview() && role.is_none() {
         let text = link::work_rule(t).unwrap_or_else(|| if t.interviewed.unwrap_or(false) { AFTER_ANSWERS.clone() } else { interview_later() });
         format!("{text}\n\n")
+    } else if t.look_allowed {
+        link::work_rule(t).unwrap_or_default()
     } else {
         String::new()
     };
@@ -219,7 +226,7 @@ pub fn resume_prompt(
             *PLAIN_WORDS,
             "\n\n", REVIEW_RULE,
             "\n\n",
-            target_design_rule(output_dir),
+            design_rule(t, output_dir),
             browser_rule(t),
             artifact_rule_for(t, artifacts),
             "\n\n",
@@ -517,7 +524,7 @@ pub fn fresh_session_prompt(t: &Ticket, ctx: &FreshContext) -> String {
             "\n\n",
             browser_rule(t),
             "\n\n",
-            target_design_rule(&ctx.output_dir),
+            design_rule(t, &ctx.output_dir),
             deliverable_rule(&ctx.output_dir),
             artifact_rule_for(t, ctx.artifacts.unwrap_or(false)),
             "\n\n",
@@ -617,6 +624,17 @@ pub fn chat_prompt(
         Some(RunRole::Main(m)) => Some(m),
         _ => None,
     };
+    if mode == "refine" && t.look_allowed {
+        let body = cat!(
+            remote_agent_note(t),
+            "Current ticket: ", t.title, "\n", body_or(t, "(empty)"), "\n",
+            source_note(t), recall_section(Some(recall)),
+            link::work_rule(t).unwrap_or_default(),
+            "\nUnless the user's Look around instructions require waiting, settle the plan yourself, save it with update_ticket, then call move_ticket with status ready and end the reply. Build in the work run. Save mockups in ",
+            output_dir, "/mockups.\n", SELF_MOVE_RULE, "\n", *BOARD_RULE, "\n", browser_rule(t), "\n", *REPLY_RULE,
+        );
+        return cat!(typed, "\n\n", context("Look around in Planning", &body, &[]));
+    }
     let planned = main.and_then(|m| some_text(&m.planned));
     let follow_ups = if main.is_some() { String::new() } else { follow_up_rule(t, follow_up) };
     if mode == "refine" {
@@ -789,7 +807,7 @@ pub fn chat_prompt(
                 "\n",
                 tail,
                 "\n\n",
-                target_design_rule(output_dir),
+                design_rule(t, output_dir),
                 *QUESTIONS_FORMAT,
                 artifact_rule_for(t, artifacts),
                 "\n\n",
@@ -829,6 +847,9 @@ pub fn description_mark(session_id: &str, digest: &str) -> String {
 pub fn chat_brief_prompt(t: &Ticket, text: &str, mode: &str, output_dir: &str) -> String {
     let typed = js::trim(text);
     let refine = mode == "refine";
+    if refine && t.look_allowed {
+        return cat!(typed, "\n\n", context("Look around in Planning", &format!("Current ticket description:\n{}", body_or(t, "(empty)")), &[]));
+    }
     let body = cat!(
         if refine { planning_priority(t) } else { "" },
         "(Sent from the kanban board's ticket chat for \"",

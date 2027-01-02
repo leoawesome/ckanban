@@ -3218,7 +3218,9 @@ Notes:
   enough while the section names one page), or "User skipped mockups" with "Agreed design: ...". With `sawStatus` (pressed on the page) there is no error:
   the rest is saved, the ticket is in Planning, and the board asks its teammate there to settle the design and start the
   work; 200 with the ticket. The same happens when the plan loses its design while the ticket waits in Ready.
-  Look around rounds (a `lookRound` object, even after the round ends) skip this check. Ordinary schedules (a `scheduleId`)
+  Look around rounds (a `lookRound` object, even after the round ends) skip this check. Work a round starts or continues
+  also skips it while the server's `startedBy.look` mark still permits Decide and do on this board (same `since`, not
+  over). The run settles the design itself. Ordinary schedules (a `scheduleId`)
   ignore wording but still require a design for `Screen changes: yes` and validate any `## Target design` section.
   Each of these, and every other start that fails, leaves one comment that begins with "Could not start".
 - `body` with `expectedBody`: 409 when the description is no longer `expectedBody`, unless it already is `body` (the same
@@ -3737,12 +3739,13 @@ before publication. A new teammate starts Off. Settings saved before January 202
 Look around is one setting per teammate for all boards:
 
 * `mode`: `suggest` (default; at most five ideas, changes nothing) or `act` (Decide and do: the user's standing yes to
-  act without asking first, also before it sends, pays, deletes or publishes).
+  act without asking first, also before it sends, pays, deletes or publishes, subject to the user’s instructions).
 * `cadence`: `30m`, `1h` (default), `2h`, `4h` or `day` (8:00). `when`: `work` (default; weekdays 8:00 to 20:00, with
   `day` weekdays) or `all` (day and night, every day). Sleep coalesces missed rounds into one; changing settings skips catch-up.
 * `where`: `home` (refused without a home board) or `all`. Never set: the home board when there is one.
 * `instructions`: at most 4,000 characters. When set, a round always runs. Empty: a round of `act` is skipped before any
-  AI starts while no ticket and no file of the project changed.
+  AI starts while no ticket and no file of the project changed. Work a round starts or continues and its tasks read
+  these instructions too. Their limits take priority over the general permission.
 
 `act` runs each round as a quiet schedule run of the teammate, on its home board or its own hidden one. That schedule
 isn't listed, and editing, deleting or running it as a schedule is 409. The round and the tickets it starts or

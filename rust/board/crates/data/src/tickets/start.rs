@@ -4,6 +4,7 @@
 use super::writer::Tickets;
 use crate::index::ticket::Tk;
 use serde_json::{Map, Value};
+use std::sync::Arc;
 use std::path::{Component, Path, PathBuf};
 
 pub const NEED_START: &str = "Still in Planning. Ask the user to say “start building” or press Start work. Wait until the main ticket is In Progress before creating implementation tasks.";
@@ -129,6 +130,14 @@ pub(super) enum Source {
     Link,
     Schedule,
     Round,
+}
+
+/// Preview the server's incoming starter without saving it. A user start clears the
+/// old permission. A deferred self-move has no replacement and keeps its mark.
+pub(super) fn preview_starter(plan: &mut Arc<Tk>, starter: Option<&Option<Value>>) {
+    if let Some(by) = starter {
+        Arc::make_mut(plan).json.insert("startedBy".into(), by.clone().unwrap_or(Value::Null));
+    }
 }
 
 /// Only the round itself has this object, even after it ends. Work it starts has startedBy.look.
@@ -386,8 +395,13 @@ fn in_mockups(path: &Path, tickets: &Path) -> bool {
 }
 
 impl Tickets {
-    pub fn check_design(&self, slug: &str, t: &Tk) -> Result<(), String> {
+    /// The ordinary design check, before considering Look around permission.
+    pub fn design_required(&self, slug: &str, t: &Tk) -> Result<(), String> {
         design_for(source(Some(&t.json), t.s("scheduleId")), &t.title, &t.body, &self.ticket_dir(slug, &t.id).join("outputs/mockups"))
+    }
+
+    pub fn check_design(&self, slug: &str, t: &Tk) -> Result<(), String> {
+        self.design_required(slug, t).or_else(|why| self.look_permit(slug, t).map(|_| ()).ok_or(why))
     }
 
     pub fn check_task(&self, slug: &str, parent: Option<&str>, kind: Option<&str>) -> Result<(), String> {
@@ -417,14 +431,19 @@ impl Tickets {
     }
 
     pub fn check_start(&self, slug: &str, t: &Tk) -> Result<(), String> {
-        if t.tool || (t.part_of.is_some() && !t.main && t.kind.is_some()) {
-            self.check_task(slug, t.parent_link().map(|(p, _)| p), t.s("kind"))?;
-        }
+        self.check_start_task(slug, t)?;
         if !t.tool && matches!(t.status.as_str(), "planning" | "backlog" | "ready") {
             self.check_design(slug, t)
         } else {
             Ok(())
         }
+    }
+
+    pub fn check_start_task(&self, slug: &str, t: &Tk) -> Result<(), String> {
+        if t.tool || (t.part_of.is_some() && !t.main && t.kind.is_some()) {
+            self.check_task(slug, t.parent_link().map(|(p, _)| p), t.s("kind"))?;
+        }
+        Ok(())
     }
 }
 

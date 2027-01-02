@@ -295,20 +295,12 @@ impl Tickets {
     }
 
     /// `Store.createTicket` (the board's lock held).
-    fn store_create(&self, slug: &str, mut input: NewTicket, reserved: Option<&str>) -> Result<Arc<Tk>, Refusal> {
-        // A key pasted into a ticket is never written to ticket.md: runs get it from their environment.
-        input.title = self.mask_ticket_text(slug, &input.title);
-        input.body = self.mask_ticket_text(slug, &input.body);
+    fn store_create(&self, slug: &str, input: NewTicket, id: String, reserved: bool) -> Result<Arc<Tk>, Refusal> {
         let at = iso(created_ms());
-        let id = reserved.map(str::to_owned).unwrap_or_else(|| new_ticket_id(now_ms()));
         // Other writers must not adopt a directory staging a chat log.
-        let occupied = if reserved.is_some() { self.ticket_file(slug, &id) } else { self.ticket_dir(slug, &id) };
+        let occupied = if reserved { self.ticket_file(slug, &id) } else { self.ticket_dir(slug, &id) };
         if occupied.try_exists().map_err(|e| (500, e.to_string()))? {
             return Err((409, "Ticket number already in use. Try again.".into()));
-        }
-        if input.status == "ready" && !input.tool {
-            let source = super::start::source(input.extra.as_ref(), input.schedule_id.as_deref());
-            super::start::design_for_new(source, &input.title, &input.body, &self.ticket_dir(slug, &id).join("outputs/mockups")).map_err(bad)?;
         }
         let order = self.entry_order(slug, &input.status);
         let t = tfile::new_ticket(input, &id, order, &at);
@@ -665,7 +657,7 @@ impl Tickets {
             _ => Vec::new(),
         };
         let status = s("status").unwrap_or_else(|| "backlog".into());
-        let nt = NewTicket {
+        let mut nt = NewTicket {
             title,
             body: input.get("body").and_then(Value::as_str).unwrap_or("").to_string(),
             status: status.clone(),
@@ -698,6 +690,21 @@ impl Tickets {
             // Only in-process callers set this key (a schedule's fire); the ticket routes build their own input.
             extra: input.get(EXTRA_FIELDS).and_then(Value::as_object).cloned(),
         };
+        // A key pasted into a ticket is never written to ticket.md: runs get it from their environment.
+        nt.title = self.mask_ticket_text(slug, &nt.title);
+        nt.body = self.mask_ticket_text(slug, &nt.body);
+        // Check the unsaved ticket before taking the board lock. Only a refusal
+        // needs to read the teammate's settings, using the server's own extra fields.
+        let id = reserved.map(str::to_owned).unwrap_or_else(|| new_ticket_id(now_ms()));
+        if nt.status == "ready" && !nt.tool {
+            let source = super::start::source(nt.extra.as_ref(), nt.schedule_id.as_deref());
+            if let Err(why) = super::start::design_for_new(source, &nt.title, &nt.body, &self.ticket_dir(slug, &id).join("outputs/mockups")) {
+                let mark = nt.extra.as_ref().and_then(|m| m.get("startedBy")).and_then(|by| by.get(crate::team::look::MARK));
+                if mark.and_then(|m| crate::team::look::permits(self.root(), slug, m)).is_none() {
+                    return Err(bad(why));
+                }
+            }
+        }
         let parent_id = nt.parent_id.clone();
         let check_replay = nt.tool && nt.schedule_id.is_none() && nt.job_id.is_none()
             && nt.source.as_ref().and_then(|s| s.get("loopId")).is_none();
@@ -744,7 +751,7 @@ impl Tickets {
                     return Ok((t.clone(), true));
                 }
             }
-            let t = self.store_create(slug, nt, reserved)?;
+            let t = self.store_create(slug, nt, id, reserved.is_some())?;
             self.emit(slug, &t);
             t
         };
@@ -975,6 +982,7 @@ impl Tickets {
                     Arc::make_mut(&mut plan).body = body.into();
                 }
             }
+            super::start::preview_starter(&mut plan, started_by);
             self.check_start(slug, &plan).map_err(bad)?;
             if from_plan {
                 status = Some("ready".into());
@@ -1593,7 +1601,42 @@ mod tests {
     }
 
     #[test]
-    fn standing_rules_still_count_on_work_started_by_a_round_and_one_time_jobs() {
+    fn only_live_look_work_can_settle_designs_during_the_run() {
+        use crate::team::look;
+        let (d, tickets) = board();
+        let bot = "a".repeat(32);
+        let dir = look::dir(d.path(), &bot);
+        std::fs::create_dir_all(&dir).unwrap();
+        let index = json!({"version":1,"revision":1,"enabled":true,"upgraded":true,
+            "bots":[{"id":bot,"profile":{"name":"pip","label":"Pip","does":"","agent":{"provider":"claude"}},"origin":"claude"}]});
+        std::fs::write(dir.parent().unwrap().join("index.json"), index.to_string()).unwrap();
+        let backup = dir.parent().unwrap().join("backup");
+        std::fs::create_dir_all(&backup).unwrap();
+        std::fs::write(backup.join("scope.json"), r#"{"rows":[],"settings":{},"overrides":{}}"#).unwrap();
+        let settings = |enabled: bool, since: &str| {
+            let v = json!({"v":look::VERSION,"look":{"enabled":enabled,"mode":"act","since":since,"where":"all"}});
+            std::fs::write(dir.join("routines.json"), v.to_string()).unwrap();
+        };
+        let mut request = input("Redesign the basket", "ready");
+        request.insert("body".into(), "Screen changes: yes".into());
+        request.insert(EXTRA_FIELDS.into(), json!({"startedBy":{"look":{"bot":bot,"since":"one"}}}));
+        settings(true, "one");
+        let mut t = tickets.create("b", request.clone()).unwrap();
+        tickets.check_start("b", &t).unwrap();
+        Arc::make_mut(&mut t).status = "done".into();
+        tickets.check_start_asked("b", &t).unwrap();
+        for (on, since) in [(false, "one"), (true, "two")] {
+            settings(on, since);
+            assert!(tickets.create("b", request.clone()).is_err());
+            assert!(tickets.check_start_asked("b", &t).is_err());
+        }
+        settings(true, "one");
+        Arc::make_mut(&mut t).json["startedBy"]["look"]["over"] = true.into();
+        assert!(tickets.check_start_asked("b", &t).is_err());
+    }
+
+    #[test]
+    fn invalid_look_marks_and_one_time_jobs_still_need_designs() {
         let (_d, tickets) = board();
         for extra in [json!({"startedBy":{"look":{}}}), json!({"lookRound":true}), json!({"jobId":"once"})] {
             let mut request = input("Morning check", "ready");

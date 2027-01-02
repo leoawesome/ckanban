@@ -50,6 +50,9 @@ pub struct Ticket {
     /// the new one along. Set by the run.
     #[serde(skip)]
     pub description_changed: bool,
+    /// Set only from the live permission used for this turn's Look around note.
+    #[serde(skip)]
+    pub look_allowed: bool,
     /// Legacy run context. It no longer affects prompts.
     #[serde(skip)]
     pub after_review: bool,
@@ -57,7 +60,7 @@ pub struct Ticket {
 
 impl Ticket {
     pub fn is_interview(&self) -> bool {
-        self.mode.as_deref() == Some("interview")
+        !self.look_allowed && self.mode.as_deref() == Some("interview")
     }
     pub fn has_tags(&self) -> bool {
         self.tags.as_ref().is_some_and(|t| !t.is_empty())

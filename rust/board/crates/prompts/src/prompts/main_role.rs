@@ -74,13 +74,17 @@ fn self_land_rule(r: &MainRole) -> String {
 
 /// The fixed rules of every main ticket run (`mainTicketRules`).
 pub fn main_ticket_rules(r: &MainRole) -> String {
+    main_ticket_rules_for(r, false)
+}
+
+pub fn main_ticket_rules_for(r: &MainRole, look_allowed: bool) -> String {
     let sub = match &r.sub_feature_of {
         Some(f) => format!("This ticket is a sub-feature of \"{}\" ({}): your tasks report here and you keep your own status; that feature's status shows yours as one line. It can't hold another sub-feature.", f.title, f.id),
         None => "A sub-feature in your family shows as one line in your status and on your card; you don't answer for its tasks (write in its chat with `chat_ticket` when you need it). A sub-feature can't hold another sub-feature.".into(),
     };
     cat!(
         "# This ticket is a main ticket\nThe user talks to you here. You decide how to handle the work and keep the feature's status.\n",
-        if r.small_job { MAIN_ONE_SESSION_RULE } else { MAIN_HAS_TASKS_RULE },
+        if !r.small_job { MAIN_HAS_TASKS_RULE } else if look_allowed { "Decide yourself whether to use one session or split the work before creating tasks." } else { MAIN_ONE_SESSION_RULE },
         " ",
         PARALLEL_RULE,
         "\n",
@@ -101,7 +105,7 @@ pub fn main_ticket_rules(r: &MainRole) -> String {
         " If the tool refuses because the work can't be landed cleanly, start a fix tool ticket.\n- After each result or decision, keep the status current with `update_status`.\n- When you answer the user, say in plain words what the tool tickets found or did; don't paste their reports.\n- A main ticket can be part of another main ticket's feature: a sub-feature. It keeps its own card, chat, tasks and status, and its tasks report to it, never to the feature above it. ",
         sub,
         "\n- ",
-        MAIN_GO_AHEAD,
+        if look_allowed { "Start the work within the user’s Look around instructions. In Planning, save the plan and move yourself to Ready before starting implementation tasks." } else { MAIN_GO_AHEAD },
         "\n- ",
         MAIN_QUESTIONS_RULE,
         if r.paused.unwrap_or(false) { format!("\n{MAIN_PAUSED}") } else { String::new() },

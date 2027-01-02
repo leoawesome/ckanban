@@ -194,6 +194,8 @@ pub struct RestartWant {
 #[derive(Default)]
 pub struct State {
     pub runs: HashMap<String, Arc<ActiveRun>>,
+    /// Ready tickets whose Look around permission is being checked outside the decision lock.
+    checking_design: HashSet<String>,
     pub shutting_down: bool,
     /// The restart holds new work (the backstop, or Restart now): nothing new starts except replies to the user.
     pub restart_pending: bool,
@@ -1024,6 +1026,10 @@ impl RunLoop {
     /// `start`: registers and starts the ticket's run. Returns the error when it couldn't even start (the run is not
     /// registered then, and the card shows the error).
     pub fn start(&self, slug: &str, id: &str, chat: Option<Chat>, prompt_msg_id: Option<String>) -> Option<String> {
+        self.start_checked(slug, id, chat, prompt_msg_id, None)
+    }
+
+    fn start_checked(&self, slug: &str, id: &str, chat: Option<Chat>, prompt_msg_id: Option<String>, checked: Option<bool>) -> Option<String> {
         let _g = self.decide.lock();
         // Bun's callers check first in one go; here two threads may both decide to start (a plan wake and a chat
         // message): the second one is refused, so one session never has two claude processes.
@@ -1038,11 +1044,39 @@ impl RunLoop {
             if !t.tool && matches!(t.status.as_str(), "planning" | "backlog") && chat.is_none() {
                 return Some(crate::tickets::start::NEED_START.into());
             }
-            if (t.tool || chat.is_none()) && let Err(reason) = self.tickets.check_start(slug, t) {
+            let task = if t.tool || chat.is_none() { self.tickets.check_start_task(slug, t) } else { Ok(()) };
+            let design = if !t.tool && chat.is_none() && t.status == "ready" && checked != Some(true) {
+                self.tickets.design_required(slug, t)
+            } else {
+                Ok(())
+            };
+            // Dispatch may already hold decide. Only a design refusal needs a permission
+            // lookup. Read settings off the lock, then validate the same ticket and slot.
+            if design.is_err() && checked.is_none() && crate::tickets::look::own_mark(t).is_some_and(|(m, _)| m[crate::team::look::OVER] != true) {
+                let key = Self::key(slug, id);
+                if self.state.lock().checking_design.insert(key.clone()) {
+                    let (me, slug, t) = (self.arc(), slug.to_string(), t.clone());
+                    self.rt.spawn_blocking(move || {
+                        let allowed = me.tickets.look_permit(&slug, &t).is_some();
+                        let _g = me.decide.lock();
+                        me.state.lock().checking_design.remove(&key);
+                        if me.shutting_down() || me.restart_pending() || me.closing(&slug) || me.is_running(&slug, &t.id) {
+                            return;
+                        }
+                        if !me.get(&slug, &t.id).is_some_and(|now| Arc::ptr_eq(&now, &t)) {
+                            me.dispatch(&slug);
+                        } else if !me.folder_busy(&slug, &t) {
+                            me.start_checked(&slug, &t.id, None, None, Some(allowed));
+                        }
+                    });
+                }
+                return None;
+            }
+            if let Err(reason) = task.and(design.clone()) {
                 // The plan or chosen mockup could have changed while waiting in Ready.
                 // A queued task stays queued until its main ticket has started.
                 if !t.tool && t.status == "ready" {
-                    if self.fix_design(slug, id) {
+                    if let Err(why) = design && self.settle_design(slug, t, &why) {
                         return None;
                     }
                     let _ = self.tickets.update_with_file(slug, id, |file| {
@@ -1282,15 +1316,20 @@ impl RunLoop {
     /// while it is asked for, so this comes back only when the plan changes once more. False: nothing to settle, or the
     /// teammate couldn't be told (the ticket then stays as it was).
     pub fn fix_design(&self, slug: &str, id: &str) -> bool {
-        let _g = self.decide.lock();
-        let Some(t) = self.get(slug, id).filter(|t| !t.tool && !matches!(t.status.as_str(), "in_progress")) else { return false };
+        let Some(t) = self.get(slug, id).filter(|t| !t.tool && t.status != "in_progress") else { return false };
         let Err(why) = self.tickets.check_design(slug, &t) else { return false };
+        let _g = self.decide.lock();
+        self.get(slug, id).is_some_and(|now| Arc::ptr_eq(&now, &t)) && self.settle_design(slug, &t, &why)
+    }
+
+    fn settle_design(&self, slug: &str, t: &Tk, why: &str) -> bool {
+        let id = &t.id;
         let mut p = crate::index::desk::leave_online(&t.json);
         p.extend(obj(json!({ "status": "planning", "error": null, "refineStarted": true })));
         if t.status != "planning" && self.patch(slug, id, p).is_err() {
             return false;
         }
-        let why = why.strip_prefix("Still in Planning: ").unwrap_or(&why);
+        let why = why.strip_prefix("Still in Planning: ").unwrap_or(why);
         let opts = ChatOptions { from_planner: true, writer: super::writer::By::Board.into(), ..Default::default() };
         match self.chat_now(slug, id, &crate::prompts::chat::design_missing_prompt(why), opts) {
             Ok(_) => {

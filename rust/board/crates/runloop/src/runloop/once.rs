@@ -28,6 +28,7 @@ use crate::provider::{BackgroundTask, OnEvent, OnStall, OnTasks, OnWaiting, Prov
 
 /// What `executeOnce` worked out before the process starts (blocking work).
 struct Prep {
+    look_allowed: bool,
     prompt: String,
     system_prompt: Option<String>,
     fresh: bool,
@@ -611,6 +612,8 @@ impl RunLoop {
             });
         }
         let mut pticket = prompt_ticket(&t);
+        let look = self.look_note(slug, &t, chat.is_none());
+        pticket.look_allowed = matches!(look, Some((true, _)));
         super::prompt::set_prompt_ai(&mut pticket, &self.root, provider.as_ref());
         pticket.after_review = crate::families::plan::follows_review(&t, &self.tickets.list(slug));
         let comments: Vec<pt::Comment> = new_comments.iter().map(comment).collect();
@@ -784,7 +787,7 @@ impl RunLoop {
                 }
             }
         }
-        if let Some(block) = self.look_note(slug, &t, chat.is_none()) {
+        if let Some((_, block)) = look {
             if prompt.trim_start().starts_with('/') {
                 add(&mut system_prompt, block);
             } else {
@@ -823,7 +826,7 @@ impl RunLoop {
         // The prompt carries the lost session's old chat (`fresh_chat_context` / `fresh_prompt` add it when the log has
         // messages of it).
         let carried = t.is("carryChat") && resume_none && (fresh_chat || (chat.is_none() && fresh_prompt)) && self.carried_chat(slug, &t).is_some();
-        Some(Prep { prompt, system_prompt, fresh, fresh_chat, refine, quiet, run_no, one_session_start, output_dir, profile, ticket: t, artifacts, provider, handoff, carried, restart_told, described: described.then_some(digest) })
+        Some(Prep { look_allowed: pticket.look_allowed, prompt, system_prompt, fresh, fresh_chat, refine, quiet, run_no, one_session_start, output_dir, profile, ticket: t, artifacts, provider, handoff, carried, restart_told, described: described.then_some(digest) })
     }
 
     /// The notes on top of the prompt and the claude process (blocking): from the browsers to `startRun`.
@@ -873,7 +876,7 @@ impl RunLoop {
         if let Some(RunRole::Main(m)) = &role
             && !prep.quiet
         {
-            add(&mut prep.system_prompt, crate::prompts::main_role::main_ticket_rules(m));
+            add(&mut prep.system_prompt, crate::prompts::main_role::main_ticket_rules_for(m, prep.look_allowed));
         }
         // The teammate at its desk: its prompt is the run's instructions (saved on the ticket when its schedule fired
         // or its first conversation started).

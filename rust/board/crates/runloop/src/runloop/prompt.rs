@@ -413,6 +413,7 @@ impl RunLoop {
             recall: Some(recall.into()),
         };
         let mut pticket = prompt_ticket(t);
+        pticket.look_allowed = ai.look_allowed;
         pticket.ai_name = ai.ai_name.clone();
         pticket.ai_browser = ai.ai_browser;
         let prompt = crate::prompts::chat::fresh_session_prompt(&pticket, &ctx);

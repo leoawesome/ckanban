@@ -26,13 +26,13 @@ impl RunLoop {
     }
 
     /// What this turn reads about Look around; None for every other ticket. `first`: the round's own work run.
-    pub(super) fn look_note(&self, slug: &str, t: &Tk, first: bool) -> Option<String> {
+    pub(super) fn look_note(&self, slug: &str, t: &Tk, first: bool) -> Option<(bool, String)> {
         let mark = self.tickets.look_mark(slug, t)?;
         let bot = mark["bot"].as_str()?;
-        let Some(l) = look::permits(&self.root, slug, &mark) else { return Some(words::ended_note()) };
+        let Some(l) = look::permits(&self.root, slug, &mark) else { return Some((false, words::ended_note())) };
         let (who, place) = (look::handle(&self.root, bot), self.look_place(&l));
         if t.get(look::ROUND).is_none() {
-            return Some(words::work_note(&who, &place, mark["how"] == "continued"));
+            return Some((true, words::work_note(&who, &place, &l.instructions, mark["how"] == "continued")));
         }
         let rows = if first { look::started(&self.root, bot) } else { Vec::new() };
         let earlier: Vec<String> = rows
@@ -43,7 +43,7 @@ impl RunLoop {
                 words::earlier_line(r, now.as_ref().map(|t| (t.status.as_str(), t.s("outcome").unwrap_or(""))))
             })
             .collect();
-        Some(words::round_note(&who, &place, &earlier))
+        Some((true, words::round_note(&who, &place, &l.instructions, &earlier)))
     }
 
     /// The round did something to another ticket, so its chat is kept whatever it says of itself.
@@ -181,7 +181,7 @@ impl RunLoop {
             return Err(no(400, "answer must be 1 to 4000 characters"));
         }
         let who = look::handle(&self.root, &round.bot);
-        let words = format!("Message from {who}, on a Look around round: I answer this for the user. They let Look around decide and do without asking first, also to send, pay, delete or publish, so go on with the work.\n\n{text}");
+        let words = format!("Message from {who}, on a Look around round: I answer this for the user. Go on within the limits of the user’s Look around instructions.\n\n{text}");
         let t = self.decision(slug, id, text, &who, &words, "on a Look around round", by, true)?;
         self.tickets.look_decided(live, slug, id);
         Ok(t)
