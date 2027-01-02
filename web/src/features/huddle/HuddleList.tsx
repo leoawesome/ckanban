@@ -51,10 +51,10 @@ export function HuddleList({ huddles, history, onOpen }: { history?: MeetingHist
     <div className="team-huddles">
       {history?.state === "error" ? (
         <div className="load-banner err" role="alert">
-          <span>Couldn’t load past meetings.</span>
+          <span>Couldn’t load past huddles.</span>
           <button type="button" className="btn small" onClick={history.load}>Retry</button>
         </div>
-      ) : history?.state === "loading" && <div className="empty" role="status">Loading past meetings…</div>}
+      ) : history?.state === "loading" && <div className="empty" role="status">Loading past huddles…</div>}
       {([["Live", live], ["Earlier", earlier]] as const).map(([label, rows]) => rows.length > 0 && (
         <section key={label} className="hr-group">
           <h3 className="hr-sec">{label}</h3>

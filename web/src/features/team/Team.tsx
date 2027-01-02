@@ -1,6 +1,6 @@
 // The Team page: three tabs, Teammates, Squads and Defaults. Teammates is a card each (TeammateList.tsx); a card opens
 // that teammate at full width (TeammatePage.tsx) with a way back to the cards. Every change goes through a sheet
-// (TeamSheets.tsx, RunsOnSheet.tsx). Squads lists who is invited to a meeting and the past meetings under them; Defaults
+// (TeamSheets.tsx, RunsOnSheet.tsx). Squads lists who joins a huddle and the past huddles below; Defaults
 // is the settings editor. What teammates know has a page of its own (MemoryPage.tsx).
 import { useDeleted } from "../../hooks/botNames";
 import { TeamDefaults } from "../settings/BoardSettingsDialog";
@@ -113,11 +113,18 @@ export function TeamPage({ onDirty, slug, boardName, request, onPlace, onStartHu
     return () => onDirty?.(false);
   }, [onDirty, dirty]);
   const ask = useDiscardAsk(dirty);
+  const phone = usePhone();
   const [newSquad, setNewSquad] = useState(0);
+  const [editingSquad, setEditingSquad] = useState(false);
+  const squadButton = !editingSquad && (
+    <button type="button" className={phone ? "btn" : "btn tp-add"} data-new-squad onClick={() => setNewSquad(1)}
+      aria-label="New squad" title={phone ? undefined : "New squad (Shift+N)"}>
+      <PlusIcon size={16} /> New squad{!phone && <KeyHint keys="⇧N" />}
+    </button>
+  );
   const [squadEdit, setSquadEdit] = useState<{ draft: SquadDraft; card?: SquadCardRef; n: number } | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [refresh, setRefresh] = useState(0);
-  const phone = usePhone();
   /** The page shows `selected` (or a proposal); closed, the cards remember it for the keyboard. */
   const [opened, setOpened] = useState(false);
   /** A link from elsewhere opened the teammate: Back leaves for there instead of stopping at the cards. */
@@ -312,7 +319,9 @@ export function TeamPage({ onDirty, slug, boardName, request, onPlace, onStartHu
             ))}
           </div>
           <span className="spacer" />
-          <button type="button" className="btn tp-add" onClick={addTeammate} aria-label="Add teammate" title="Add teammate (Shift+N)"><PlusIcon size={16} />{!phone && " Add teammate"}<KeyHint keys="⇧N" /></button>
+          {view === "squads" ? !phone && squadButton : (
+            <button type="button" className="btn tp-add" onClick={addTeammate} aria-label="Add teammate" title="Add teammate (Shift+N)"><PlusIcon size={16} />{!phone && " Add teammate"}<KeyHint keys="⇧N" /></button>
+          )}
         </div>
       )}
       {err && <p className="tp-alert tp-pad-s" role="alert">{err}</p>}
@@ -375,10 +384,12 @@ export function TeamPage({ onDirty, slug, boardName, request, onPlace, onStartHu
       {view === "squads" && (
         <div className="tp-single"><div className="tp-in">
           <TeamSquads slug={slug} squads={templates ?? []} loading={templates === null} filtered={false} presets={presets} usage={usage?.templates ?? null}
+            phoneButton={phone && squadButton} onEditing={setEditingSquad}
+            onRequestHandled={() => { setNewSquad(0); setSquadEdit(null); }}
             startHint={startHint} newRequest={newSquad} editRequest={squadEdit} onChanged={() => { loadTemplates(); loadPresets(); }} onError={setErr} onDirty={setSquadDirty}
             onStart={(name) => onStartHuddle({ template: name })} />
-          <section id={`tp-meetings-${slug}`} className="tp-meetings" aria-label="Meetings">
-            <h3 className="tp-h">Meetings{liveCount > 0 && <span className="tab-count ok">{liveCount} live</span>}</h3>
+          <section id={`tp-meetings-${slug}`} className="tp-meetings" aria-label="Huddles">
+            <h3 className="tp-h">Huddles</h3>
             <HuddleList huddles={huddles} history={meetingHistory} onOpen={onOpenHuddle} />
           </section>
         </div></div>

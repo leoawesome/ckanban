@@ -50,7 +50,7 @@ test("a meeting's ticket that couldn't be made from the Team page says so", asyn
   get(".rail-team")!.click();
   (await wait(() => button("Squads", ".team-page button"))).click();
   (await wait(() => button("Design review", ".team-page button"))).click();
-  const start = await wait(() => button("Start a meeting", ".tp-foot button"));
+  const start = await wait(() => button("Start a huddle", ".tp-foot button"));
   lose();
   start.click();
   await wait(() => lines().length > 0);

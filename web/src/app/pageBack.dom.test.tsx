@@ -47,8 +47,10 @@ beforeEach(() => {
     if (/\/loops$/.test(url.pathname)) return Response.json({ rows: [loop], detail: loop, total: 1, offset: 0 });
     if (url.pathname === "/api/passes") return Response.json({ passes: [] });
     if (url.searchParams.has("teamDefaults")) return Response.json({ shared: {}, board: { slug: "east", name: "east", path: "/east" }, small: null });
+    if (url.pathname === "/api/tickets") return Response.json([]);
+    if (url.pathname.endsWith("/huddle-templates")) return Response.json([]);
     if (url.pathname.endsWith("/teammates")) return Response.json({ coreAgent: "pip", coreRevision: 1, boardOverride: null, default: "pip", legacyOwners: [], jobs: [],
-      teammates: [{ name: "pip", handle: "pip", label: "Pip", shared: true, scope: "global", canWork: true, isDefault: true, runsOn: { ai: "claude", aiName: "Claude" }, counts: { desks: 0, visiting: 0, meetings: 0, tasks: 0, needsYou: 0 } }] });
+      teammates: [{ name: "pip", handle: "pip", label: "Pip", prompt: "Check the draft", shared: true, scope: "global", canWork: true, isDefault: true, runsOn: { ai: "claude", aiName: "Claude" }, counts: { desks: 0, visiting: 0, meetings: 0, tasks: 0, needsYou: 0 } }] });
     if (url.pathname.endsWith("/tickets")) return Response.json({ tickets: [ticket], doneTotal: 0 });
     return new Promise(() => {});
   }) as unknown as typeof fetch;
@@ -255,3 +257,82 @@ for (const width of [390, 1280]) {
     expect(page()).toBe("Automations");
   });
 }
+
+const teamTab = async (name: string) => (await wait(() => button(name, ".tp-tabs button"))).click();
+const openSquads = async (width: number) => {
+  await start(width);
+  width === 390 ? button("Team", ".phone-nav button")!.click() : press("t");
+  await teamTab("Squads");
+  await wait(() => get(".tp-squads"));
+};
+const shiftN = () => document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "N", shiftKey: true, bubbles: true, cancelable: true }));
+const addingMate = () => button("Add a teammate", "[role=dialog] h2, [role=dialog] h3");
+
+for (const width of [390, 1280]) test(`${width}: one New squad button, consumed once even when returning to Squads`, async () => {
+  await openSquads(width);
+  const buttons = all(".team-page button").filter(b => b.textContent?.includes("New squad"));
+  expect(buttons).toHaveLength(1);
+  expect(!!buttons[0].closest(".tp-top")).toBe(width > 720);
+  expect(!!get(".tp-top [aria-label='Add teammate']")).toBe(false);
+  buttons[0].click();
+  await wait(() => get(".tt-edit"));
+  expect(button("New squad", ".team-page button")).toBeUndefined();
+  expect(addingMate()).toBeUndefined();
+  await teamTab("Teammates");
+  await wait(() => !get(".tt-edit"));
+  await teamTab("Squads");
+  await settled(30);
+  expect(get(".tt-edit")).toBeNull();
+  expect(button("New squad", ".team-page button")).toBeDefined();
+});
+
+test("Squads uses huddle throughout", async () => {
+  await openSquads(1280);
+  expect(get(".team-page")!.textContent).not.toMatch(/meeting/i);
+  expect(get(".tp-meetings")!.getAttribute("aria-label")).toBe("Huddles");
+});
+
+test("Shift+N opens a squad once and preserves typed text", async () => {
+  await openSquads(1280);
+  shiftN();
+  await wait(() => get(".tt-edit, [role=dialog]"));
+  const field = get(".tt-edit input") as HTMLInputElement;
+  expect(field).toBeTruthy();
+  Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(field, "studio");
+  field.dispatchEvent(new Event("input", { bubbles: true }));
+  field.blur();
+  await settled(25);
+  shiftN();
+  await settled(25);
+  expect((get(".tt-edit input") as HTMLInputElement).value).toBe("studio");
+  expect(get("[role=dialog]")).toBeNull();
+});
+
+test("Add teammate command still adds a teammate on Squads without advertising Shift+N", async () => {
+  await openSquads(1280);
+  document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "k", metaKey: true, bubbles: true, cancelable: true }));
+  const row = await wait(() => button("Add teammate…", ".cmdbar-item"));
+  expect(row.querySelectorAll(".cmdbar-keys")).toHaveLength(0);
+  row.click();
+  await wait(addingMate);
+});
+
+test("Shift+N on Teammates adds a teammate", async () => {
+  await openSquads(1280);
+  await teamTab("Teammates");
+  await wait(() => get(".tp-card"));
+  shiftN();
+  await wait(addingMate);
+});
+
+for (const place of ["Defaults", "a teammate"]) test(`Shift+N on ${place} adds a teammate`, async () => {
+  await openSquads(1280);
+  await teamTab(place === "Defaults" ? place : "Teammates");
+  if (place === "a teammate") {
+    (await wait(() => get(".tp-card"))).click();
+    await wait(() => get(".tp-back"));
+    expect(!!get(".tp-top")).toBe(false);
+  } else await wait(() => get(".tp-top [aria-label='Add teammate']"));
+  shiftN();
+  await wait(addingMate);
+});

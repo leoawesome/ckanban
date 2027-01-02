@@ -9924,8 +9924,6 @@ button.tp-ln:focus-visible { outline-offset: -2px; }
 .tp-ln .btn { flex: none; }
 .tp-ico { display: inline-flex; flex: none; color: var(--muted); }
 .tp-note { margin: var(--sp-2) 0 0; color: var(--muted); font-size: var(--fs-sm); }
-.tp-act { padding-top: var(--sp-3); }
-.tp-act .btn { display: inline-flex; align-items: center; gap: var(--sp-2h); max-width: 100%; white-space: normal; overflow-wrap: anywhere; text-align: left; }
 .tp-prompt { padding: var(--sp-3h) 0; }
 .tp-prompt p { margin: 0; max-width: 64ch; white-space: pre-wrap; overflow-wrap: anywhere; }
 .tp-prompt p.clamp { display: -webkit-box; -webkit-line-clamp: 6; -webkit-box-orient: vertical; overflow: hidden; }
@@ -9980,6 +9978,7 @@ button.tp-ln:focus-visible { outline-offset: -2px; }
 
 /* Squads and Memory. */
 .tp-h { display: flex; align-items: center; gap: var(--sp-3); margin: var(--sp-6) 0 var(--sp-2); font-size: var(--fs-md); font-weight: 600; }
+.tp-meetings .team-huddles > .empty { margin: 0; max-width: none; padding: var(--sp-2) 0; text-align: left; }
 .tp-squads .tp-pad-s, .tp-meetings .team-huddles { padding-inline: 0; }
 /* The Memory page: tools, the switch between its two sides, then two columns (one on a phone), then the clean-up. */
 .mem-page { gap: var(--sp-6); }
@@ -10045,6 +10044,9 @@ button.tp-ln:focus-visible { outline-offset: -2px; }
 @media (max-width: 720px) {
   .tp-in, .tp-wide { padding: var(--sp-4) var(--sp-4) var(--sp-6); }
   .tp-top { gap: var(--sp-3); }
+  .tp-squads-top { display: flex; align-items: center; gap: var(--sp-3); margin-bottom: var(--sp-2); }
+  .tp-squads-top > p { flex: 1; min-width: 0; }
+  .tp-squads-top > .btn { display: inline-flex; align-items: center; gap: var(--sp-2h); flex: none; min-height: var(--tap); }
   .tp-tabs button { min-height: var(--tap); padding-inline: var(--sp-3); }
   .tp-add { min-width: var(--tap); min-height: var(--tap); justify-content: center; padding: 0; }
   .tp-hd { flex-wrap: wrap; }
@@ -10495,7 +10497,7 @@ button.look-row:hover, button.look-row:active { background: var(--surface-2); }
 /* Phone widths can also have a fine pointer. Reserve actual space between adjacent actions. */
 @media (max-width: 720px) {
   .inbox-page-list .inbox-snoozed-toggle, .tag-add, .btn.ave-reset,
-  :is(.devices, .tp-act, .tp-foot, .confirm-actions, .ws-note-actions, .helper-notice) .btn {
+  :is(.devices, .tp-foot, .confirm-actions, .ws-note-actions, .helper-notice) .btn {
     min-height: var(--tap);
     min-width: var(--tap);
   }

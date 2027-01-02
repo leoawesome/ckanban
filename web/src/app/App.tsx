@@ -1694,8 +1694,13 @@ export function App() {
   const boardShown = phoneTab === "board" && !routine && !msgRoute && !openId;
   /** The page on screen that has a New button of its own (Shift+N presses it). */
   const newOn = msgRoute || openId ? null : routine ?? (phoneTab === "team" ? "team" as const : null);
+  const onSquads = () => teamPlace.current.action === "show" && teamPlace.current.view === "squads";
   const addNew = () => {
-    if (newOn === "team") openTeam({ action: "new" });
+    if (newOn === "team") {
+      // No button while editing a squad. A teammate's own page still accepts Shift+N.
+      if (onSquads()) document.querySelector<HTMLButtonElement>(".team-page [data-new-squad]")?.click();
+      else openTeam({ action: "new" });
+    }
     // It may be off while the list loads: then the key does nothing.
     else if (newOn) document.querySelector<HTMLButtonElement>(".routine-page [data-new]")?.click();
     return !!newOn;
@@ -1819,7 +1824,7 @@ export function App() {
       { id: "memory", label: "Open Memory", icon: <MemoryIcon size={14} />, hint: learnedNew ? lessonsText(learnedNew) : "what your teammates know", keys: goKeys("memory"), run: () => openMemory() },
       { id: "dreaming", label: "Open Dreaming", icon: <MoonIcon size={14} />, hint: "what the night learned and changed", keys: goKeys("dreaming"), run: () => openDreaming() },
       { id: "huddles", label: liveHuddles ? `Huddles (${liveHuddles} live)` : "Huddles", icon: <TeamIcon size={14} />, hint: "in Team", run: () => openTeam({ action: "huddles" }) },
-      { id: "new-teammate", label: "Add teammate…", ...(newOn === "team" ? { keys: ["Shift", "N"] } : {}), icon: <PlusIcon size={14} />, run: () => openTeam({ action: "new" }) },
+      { id: "new-teammate", label: "Add teammate…", ...(newOn === "team" && !onSquads() ? { keys: ["Shift", "N"] } : {}), icon: <PlusIcon size={14} />, run: () => openTeam({ action: "new" }) },
     ] : []),
     { id: "inbox", label: "Open Inbox", words: "Alerts", icon: <InboxIcon size={14} />, hint: "alerts and tickets that need you", keys: ["I"], run: () => openInboxByKey(false) },
     ...(profile ? [{ id: "schedules", label: "Schedules", keys: goKeys("schedules"), icon: <ClockIcon size={14} />, run: () => openSchedules() }] : []),

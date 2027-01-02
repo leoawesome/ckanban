@@ -1,5 +1,5 @@
 import { BotRoster, rosterProblem, sessionName, useCatalogue } from "./BotRoster";
-import { useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useLayoutEffect, type ReactNode, useRef, useState, type KeyboardEvent } from "react";
 import { api, type HuddlePreset, type HuddleTemplate, type Level, type SquadCardRef, type SquadDraft, type TeamUsage } from "../../lib/api";
 import { draftError, rosterDraft, templateRules, type RosterDraft } from "./HuddleRoster";
 import { DEFAULT_BUDGET } from "./huddleText";
@@ -10,7 +10,6 @@ import { resetTitle, usageText } from "../team/teamText";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { Modal } from "../../components/Modal";
 import { useDiscardAsk } from "../../hooks/useDiscardAsk";
-import { PlusIcon } from "../../components/icons";
 import { useSavedAvatars } from "../avatar/AvatarFace";
 import { DeskFace, FaceStack } from "../desk/DeskFace";
 import { deskMate } from "../desk/desk";
@@ -54,7 +53,7 @@ type Editing = {
  * rounds, budget and report format), each with Start huddle. Saved for all boards (default) or this board only, like
  * teammates. Saves right away.
  */
-export function TeamSquads({ slug, squads, loading, filtered, presets, usage, startHint, newRequest, editRequest, onChanged, onError, onStart, onDirty }: {
+export function TeamSquads({ slug, squads, loading, filtered, presets, usage, startHint, phoneButton, onEditing, onRequestHandled, newRequest, editRequest, onChanged, onError, onStart, onDirty }: {
   slug: string;
   /** The squads to list (filtered). */
   squads: HuddleTemplate[];
@@ -63,7 +62,9 @@ export function TeamSquads({ slug, squads, loading, filtered, presets, usage, st
   presets: HuddlePreset[] | null;
   usage: Record<string, TeamUsage> | null;
   startHint: string;
-  /** Changes when a new squad is asked for. */
+  phoneButton?: ReactNode;
+  onEditing?: (open: boolean) => void;
+  onRequestHandled?: () => void;
   newRequest: number;
   /** The editor filled in from a squad card (Edit first, or "Save as squad…"'s Open the editor); n changes per request. */
   editRequest?: { draft: SquadDraft; card?: SquadCardRef; n: number } | null;
@@ -77,6 +78,11 @@ export function TeamSquads({ slug, squads, loading, filtered, presets, usage, st
   /** The draft as the editor opened: anything else is unsaved. */
   const opening = useRef<Draft | null>(null);
   const start = (e: Editing) => { opening.current = e.draft; setEditing(e); };
+  const openEditor = !!editing;
+  useLayoutEffect(() => {
+    onEditing?.(openEditor);
+    return () => onEditing?.(false);
+  }, [onEditing, openEditor]);
   const dirty = !!editing && JSON.stringify(editing.draft) !== JSON.stringify(opening.current);
   useEffect(() => { onDirty?.(dirty); return () => onDirty?.(false); }, [onDirty, dirty]);
   const ask = useDiscardAsk(dirty);
@@ -94,13 +100,14 @@ export function TeamSquads({ slug, squads, loading, filtered, presets, usage, st
     start({ draft: toDraft(t), isNew: !t, scope: t?.source === "board" ? "board" : "global", current: t, fromCard: false });
   };
   useEffect(() => {
-    if (newRequest) edit(null);
-  }, [newRequest]);
-  useEffect(() => {
-    if (!editRequest) return;
-    onError(null);
-    start({ draft: toDraft(editRequest.draft), isNew: true, scope: "board", current: null, fromCard: true, card: editRequest.card });
-  }, [editRequest?.n]);
+    if (editRequest) {
+      onError(null);
+      start({ draft: toDraft(editRequest.draft), isNew: true, scope: "board", current: null, fromCard: true, card: editRequest.card });
+    } else if (newRequest) edit(null);
+    else return;
+    // Returning to this tab remounts the list. Never replay a consumed request.
+    onRequestHandled?.();
+  }, [newRequest, editRequest?.n]);
 
   const save = async () => {
     if (!editing) return;
@@ -202,15 +209,17 @@ export function TeamSquads({ slug, squads, loading, filtered, presets, usage, st
   const open = squads.find((t) => t.name === opened) ?? null;
   return (
     <div className="tp-squads">
-      <p className="tp-muted tp-pad-s">Who is invited when a desk calls a meeting, and what for.</p>
-      {!squads.length && <p className="tp-quiet tp-pad-s">{filtered ? "No squad matches." : "No squads yet. Save a meeting that worked with Save as squad… in its ⋯ menu, or make one here."}</p>}
+      <div className="tp-squads-top">
+        <p className="tp-muted tp-pad-s">Who joins a huddle, and what for.</p>
+        {phoneButton}
+      </div>
+      {!squads.length && <p className="tp-quiet tp-pad-s">{filtered ? "No squad matches." : "No squads yet. Press New squad, or save a huddle that worked with Save as squad… in its ⋯ menu."}</p>}
       {squads.map((t) => (
         <button key={t.name} type="button" className="tp-ln" onClick={() => setOpened(t.name)}>
           <span className="tp-ln-n"><span className="tp-ln-t">{t.label}</span>{t.description && <small className="tp-clamp2">{t.description}</small>}</span>
           <FaceStack mates={t.roster.map((e) => deskMate(e.botId ?? e.preset ?? e.handle ?? e.role ?? "agent", { saved }))} size={28} max={6} still label={`${t.roster.length} in it`} />
         </button>
       ))}
-      <div className="tp-act"><button type="button" className="btn" onClick={() => edit(null)}><PlusIcon size={16} /> New squad</button></div>
       {open && (
         <Modal title={open.label} onClose={() => setOpened(null)} className="tp-sheet">
           {open.description && <p className="tp-sub">{open.description}</p>}
@@ -229,7 +238,7 @@ export function TeamSquads({ slug, squads, loading, filtered, presets, usage, st
           <p className="tp-note">{[templateRules(open, rate), usage ? usageText(usage[open.name]) : ""].filter(Boolean).join(" · ")}</p>
           <p className="tp-note">{startHint}</p>
           <div className="tp-foot">
-            <button type="button" className="btn primary" onClick={() => { setOpened(null); onStart(open.name); }} disabled={busy}>Start a meeting…</button>
+            <button type="button" className="btn primary" onClick={() => { setOpened(null); onStart(open.name); }} disabled={busy}>Start a huddle…</button>
             <button type="button" className="btn" onClick={() => { setOpened(null); edit(open); }} disabled={busy}>{open.source !== "builtin" ? "Edit" : "Copy to change"}</button>
             {open.source !== "builtin" && open.base && <button type="button" className="btn ghost" onClick={() => setRemoving(open.name)} disabled={busy} title={resetTitle(open)}>Reset</button>}
             {open.source !== "builtin" && !open.base && <button type="button" className="btn ghost danger-text" onClick={() => setRemoving(open.name)} disabled={busy}>Delete</button>}
