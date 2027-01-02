@@ -166,6 +166,7 @@ interface DeskReason {
   kind?: string;
   state?: string;
   attention?: Attention | null;
+  planReady?: boolean;
   outcome?: string | null;
   note?: string | null;
 }
@@ -182,7 +183,7 @@ export interface PlaceFacts extends DeskReason {
 }
 
 /** The same reason on Right now and in both handovers. Only the row has a button. */
-export function placeNeed({ kind, state, attention, outcome, note }: DeskReason) {
+export function placeNeed({ kind, state, attention, planReady, outcome, note }: DeskReason) {
   if (state === "pick") return { text: "Resting. Pick who carries on", button: "Pick" };
   if (state === "back") return { text: "Huddle", button: "Open huddle" };
   if (kind === "meeting") return { text: note || "Needs you", button: "Open" };
@@ -191,9 +192,9 @@ export function placeNeed({ kind, state, attention, outcome, note }: DeskReason)
   }
   if (!attention) return { text: "Needs you", button: "Open" };
   // Unlike a failed card, this line doesn't print the error, so keep the "See why" action.
-  const button = needAction({ attention }).label;
+  const button = needAction({ attention, planReady }).label;
   const question = attention.kind === "questions" && (button === "Answer" || button === "Reply");
-  return { text: question ? "Needs your answer" : needKind({ attention }).text, button };
+  return { text: question ? "Needs your answer" : needKind({ attention, planReady }).text, button };
 }
 
 /** A place needs the user. */

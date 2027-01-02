@@ -12,7 +12,7 @@ the top crate because it needs runs, huddles, schedules and the helper together.
   `extras::side_caller` asks before each background call. A new background call names its job in `SideCallInput::job`.
 - `instructions.rs`: an AI reads, writes and takes back a teammate's instructions (`manage_teammate`), with the revision it read.
 - `manage.rs`: what an AI may do with teammates (`manage_teammate`: list, rename, edit, hide, restore, delete, looks...), as named actions, never a free method or path.
-- `now.rs`: places and counts, from memory only (`BoardList::seated`, the live runs, `Huddles::seats`,
+- `now.rs`: places and counts, from memory only (`BoardList::seated`, `planning_desks`, the live runs, `Huddles::seats`,
   `activity::now`). Keep it so: `GET /teammates` asks it for every teammate.
 - `handover.rs`: everything that needs somebody before a teammate goes. Shown by one route, asked again by the other.
 - `ais.rs`: removing an AI for all boards, its Undo, taking a half-done one back at start, and adding one. Steps and order are

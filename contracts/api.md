@@ -2080,12 +2080,15 @@ first, and each teammate's own in its `jobs`. `who` null: nobody does it, and `o
 
 - `kind`: `desk` (a ticket where it sits and work goes on, rests, waits or is ready for the user), `task` (a step of a main
   ticket, shown by itself), `visit` (answering in somebody else's ticket), `meeting` (a seat in a meeting under way) or
-  `chat` (a floating chat). Desks nobody has started on are not listed.
+  `chat` (a floating chat). Desks nobody has started on are not listed. Planning tickets also count as desks while
+  they need the user. Putting off the alert hides that wait until it comes back.
 - `state` is the desk's own (`working`, `need`, `pick`, `back`, `rest`, `idle`, `done`); a visit is `working` or `rest`, a
   meeting seat `working`, `idle`, `rest`, `need` or `done` (`step` of `steps`: how far the meeting is). `note`: what it does or waits for. Work
   going on comes first. `counts` counts the places by kind; `needsYou` the desks in `need`, `pick` or `back`. The list's
   `counts` are the same numbers.
-- Desk and task places include the ticket's `attention` and `outcome` when present. Tasks use their outcome alone
+- Desk and task places include the ticket's `attention` and `outcome` when present. Only a reply with a written plan
+  whose `cardWrite.before` is set and whose `cardWrite.uuid` matches the session's pending proposal includes
+  `planReady: true` (Plan ready, See plan). The place omits the plan itself. Tasks use their outcome alone
   for a question, block or failure. A meeting seat in `need` gives its reason in `note`.
 
 ### Deleting a teammate
@@ -2117,7 +2120,7 @@ Its jobs and desks get somebody else first, in one step with the deletion. `GET 
   every board that loses it. `default` is null unless it is the default somewhere; then the call needs `default`.
 - **Desks**: where work goes on, rests or waits, and tickets not started yet that name it or its AI. What only follows
   the default goes with the new one; Done tickets keep the name.
-  Each desk or task can include the ticket’s `attention` (null when absent) alongside `outcome`, as in Right now.
+  Each desk or task can include the ticket’s `attention` (null when absent) alongside `outcome` and the optional `planReady: true`, as in Right now.
 - **`suggested`**: the default teammate, for `alerts` and `small` when it may do them, else the first who can. `takers`:
   everybody who may take it. A resting one may take a desk; the work goes on after its reset. A job that nobody else may
   do has no takers, isn't asked about, and goes off.

@@ -119,11 +119,11 @@ class Board {
   private chats = 0;
   constructor(readonly home: string, readonly claudeDir: string, readonly project: string) {}
 
-  ticket(key: string, title: string, status: string, o: { board?: string; body?: string; hoursAgo?: number; work?: Step; chat?: [string, string]; form?: object[]; outputs?: Record<string, string>; fields?: Record<string, unknown> } = {}): void {
+  ticket(key: string, title: string, status: string, o: { board?: string; body?: string; hoursAgo?: number; work?: Step; chat?: [string, string]; form?: object[]; proposal?: { id: string; title: string; description: string }; outputs?: Record<string, string>; fields?: Record<string, unknown> } = {}): void {
     const at = new Date(Date.now() - (o.hoursAgo ?? 30) * 3_600_000).toISOString();
     const fields: Record<string, unknown> = { mode: "auto", ...(status === "done" ? { doneAt: at, outcome: "done", runCount: 1, lastRunAt: at } : {}), ...o.fields };
     if (typeof fields.lastActivity === "string") fields.lastActivity = JSON.stringify(fields.lastActivity);
-    if (o.chat) Object.assign(fields, { sessionId: this.chat(o.chat, at, o.form), sessionStarted: true, ...(o.form ? { runEndedAt: at } : {}), worktree: JSON.stringify(this.project), runCount: 1, lastRunAt: at });
+    if (o.chat) Object.assign(fields, { sessionId: this.chat(o.chat, at, o.form, o.proposal), sessionStarted: true, ...(o.form ? { runEndedAt: at } : {}), worktree: JSON.stringify(this.project), runCount: 1, lastRunAt: at });
     if (o.work) {
       // The stand-in's script for this ticket's run, tied to it by name (FAKE_SCRIPT_DIR in test/fixtures/fake-claude.ts).
       writeFileSync(join(ROOT, "scripts", `${key}.json`), JSON.stringify([{ waitFile: STOP, ...o.work }]));
@@ -139,7 +139,7 @@ class Board {
   }
 
   /** form: the reply also asks these questions with a form. */
-  private chat([asked, answered]: [string, string], at: string, form?: object[]): string {
+  private chat([asked, answered]: [string, string], at: string, form?: object[], proposal?: { id: string; title: string; description: string }): string {
     const sid = `00000000-0000-4000-8000-${String(++this.chats).padStart(12, "0")}`;
     const dir = join(this.claudeDir, "projects", encodeProjectDir(this.project));
     mkdirSync(dir, { recursive: true });
@@ -147,6 +147,7 @@ class Board {
       chatLine(sid, `${sid}-1`, at, "user", asked, this.project),
       chatLine(sid, `${sid}-2`, at, "assistant", [
         { type: "text", text: answered },
+        ...(proposal ? [{ type: "tool_use", id: proposal.id, name: "mcp__ckanban__propose_ticket", input: { title: proposal.title, description: proposal.description } }] : []),
         ...(form ? [{ type: "tool_use", id: `tu_${sid}`, name: "mcp__ckanban__ask_questions", input: { questions: form } }] : []),
       ]),
     ].join("\n") + "\n");
@@ -373,6 +374,7 @@ function chatPage(b: Board): void {
   const plan = "## Goal\nCustomers buy a gift card for 25, 50 or 100 euros, online and in the shop.\n";
   make(t.card, "planning", {
     hoursAgo: 0.1, body: plan, chat: ["Plan the gift cards with me.", 'The plan is ready: three fixed amounts, online and in the shop.\n\n**Press Start work and I build it in one go.**\n\n<ckanban-replies>["Start work", "Change something first"]</ckanban-replies>'],
+    proposal: { id: "tu_card", title: t.card.title, description: plan },
     fields: { cardWrite: JSON.stringify({ uuid: "tu_card", before: { title: "Gift cards", body: "" } }) },
   });
   make(t.flyr, "review", {

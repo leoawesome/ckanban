@@ -194,3 +194,9 @@ test("Who takes over keeps the reason even on a numbered step", () => {
   expect(deskStepText({ state: "back" })).toBe("Huddle");
   expect(deskStepText({ state: "pick" })).toBe("Resting. Pick who carries on");
 });
+
+test("a hand-over distinguishes the current plan from an ordinary reply", () => {
+  const desk = { state: "need", attention: { kind: "reply", label: "New reply", since: "" } } as const;
+  expect(deskStepText({ ...desk, planReady: true })).toBe("Plan ready");
+  expect(deskStepText(desk)).toBe("Your turn");
+});

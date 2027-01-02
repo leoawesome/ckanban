@@ -61,3 +61,9 @@ test("stalled work keeps its working dot and row link without an action", () => 
   expect(html).toContain("<svg");
   expect(html).not.toContain("btn primary");
 });
+
+test("a ready plan opens from the waiting desk", () => {
+  const html = row({ attention: { kind: "reply", label: "New reply", since: "" }, planReady: true, steps: null });
+  expect(html).toContain('<small class="warn">Plan ready</small>');
+  expect(html).toContain(">See plan</button>");
+});

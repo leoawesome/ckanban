@@ -79,6 +79,9 @@ test("a written plan that waits for a word says Plan ready and leads to it; any 
   const plan = { status: "planning", attention: reply, cardWrite: { uuid: "p2", before: { title: "Bags", body: "" } }, session: { pendingProposalId: "p2" } };
   expect(needKind(plan)).toEqual({ text: "Plan ready", tone: "plan" });
   expect(needAction(plan)).toEqual({ label: "See plan", done: false });
+  const place = { attention: reply, planReady: true };
+  expect(needKind(place)).toEqual(needKind(plan));
+  expect(needAction(place)).toEqual(needAction(plan));
   const others = [
     { ...plan, cardWrite: null },
     { ...plan, session: null },

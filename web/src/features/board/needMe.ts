@@ -3,14 +3,15 @@ import type { SendCard } from "../../lib/api";
 import { CHECK, attentionGoal, runFailed } from "./attentionGoal";
 
 interface Waiting { status?: string; outcome?: string | null; error?: string | null; recovery?: string | null; attention?: { kind: string; label: string; step?: string } | null;
-  cardWrite?: { uuid?: string; before?: unknown } | null; session?: { pendingProposalId?: string } | null; }
+  planReady?: boolean; cardWrite?: { uuid?: string; before?: unknown } | null; session?: { pendingProposalId?: string } | null; }
 
 /**
  * Its newest plan is written into the ticket and only waits for a word: Start work, or a change. An answer in words
  * after it, an Undo or a message from the user, and it is an ordinary reply again.
  */
+// Keep in sync with teammates/now.rs plan_ready. Places carry just the result.
 const planReady = (t: Waiting): boolean =>
-  t.attention?.kind === "reply" && !!t.cardWrite?.before && !!t.cardWrite.uuid && t.session?.pendingProposalId === t.cardWrite.uuid;
+  t.attention?.kind === "reply" && (t.planReady || (!!t.cardWrite?.before && !!t.cardWrite.uuid && t.session?.pendingProposalId === t.cardWrite.uuid));
 
 /**
  * A card in Planning or In Progress that waits for the user while it works or queues (a message to send): it shows the
@@ -30,7 +31,7 @@ export function needKind(t: Waiting): { text: string; tone: "check" | "plan" | "
   // The user stopped its run: nothing is ready to check. In Done an old outcome says nothing.
   if (t.outcome === "stopped" && t.status !== "done" && (!kind || kind === "review")) return { text: "Stopped", tone: "stop" };
   if (kind === "review" || (t.status === "review" && !kind)) return { text: "Review", tone: "check" };
-  const tone = t.status === "planning" ? "plan" : "ask";
+  const tone = t.status === "planning" || t.planReady ? "plan" : "ask";
   if (kind === "huddle") return { text: "Huddle", tone };
   if (kind === "proposal") return { text: "Proposal", tone };
   if (planReady(t)) return { text: "Plan ready", tone };

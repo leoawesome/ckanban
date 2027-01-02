@@ -35,7 +35,12 @@ beforeAll(async () => {
   d = await startDaemon({
     env: { FAKE_SCRIPT_DIR: s.dir, FAKE_TRANSCRIPT: "1", CKANBAN_TICK_MS: "300", CKANBAN_TEST_FAIL_DELETED_MARK: "lastwrite" },
     // One older board, so every AI has its teammate and @claude is the default.
-    before: ({ home, project }) => oldBoard(home, project, "old"),
+    before: ({ home, project }) => {
+      oldBoard(home, project, "old");
+      const dir = join(home, "profiles/old/tickets/t_20261201_idle");
+      mkdirSync(dir);
+      writeFileSync(join(dir, "ticket.md"), "---\nid: t_20261201_idle\ntitle: Draft\nstatus: planning\nteammate: claude\nmode: auto\n---\n");
+    },
   });
   await until(() => existsSync(join(d.home, "teammates-moved.json")), 45_000, "the move");
   for (const slug of ["one", "two", "three"]) {
@@ -127,6 +132,36 @@ describe("jobs", () => {
 });
 
 describe("right now", () => {
+  test("Planning replies count on the page and Team until snoozed, untouched plans stay out", async () => {
+    const now = () => ok("GET", `${P("old")}/teammates/claude/now`);
+    expect(await view(d, "old", "t_20261201_idle")).toMatchObject({ status: "planning", attention: null });
+    const body = s.set("paper", [{ text: "Both sizes fit. Which do you prefer?" }]);
+    const t = await ticket("old", { title: "Paper size", body, status: "planning", teammate: "claude" });
+    const { attention } = await settled(d, "old", t.id, row => row.attention?.kind === "reply");
+    const page = await now();
+    expect(page.places).toMatchObject([{ kind: "desk", ticketId: t.id, state: "need", attention }]);
+    expect(page.places[0].planReady).toBeUndefined();
+    expect(page.counts).toMatchObject({ desks: 1, needsYou: 1 });
+    expect(mate(await team("old"), "claude").counts).toEqual(page.counts);
+    await ok("POST", `${P("old")}/tickets/${t.id}/snooze`, { hours: 2 });
+    expect(await now()).toMatchObject({ places: [], counts: { desks: 0, needsYou: 0 } });
+    expect(mate(await team("old"), "claude").counts.needsYou).toBe(0);
+  }, 60_000);
+
+  test("a written plan carries only the ready flag on the page and in hand-over", async () => {
+    await add("three", "sketch");
+    const input = { title: "Market signs", description: "## Goal\nPaint a sign for each stall." };
+    const body = s.set("signs", [{ text: "Ready to paint.", tools: [{ name: "mcp__ckanban__propose_ticket", input, result: "Shown." }] }]);
+    const t = await ticket("three", { title: "Signs", body, status: "planning", teammate: "sketch" });
+    await settled(d, "three", t.id, row => row.cardWrite?.before && row.attention?.kind === "reply");
+    const page = await ok("GET", `${P("three")}/teammates/sketch/now`);
+    const leaving = await handover("three", "sketch");
+    for (const rows of [page.places, leaving.desks]) {
+      expect(rows).toMatchObject([{ ticketId: t.id, state: "need", planReady: true }]);
+      expect(JSON.stringify(rows)).not.toContain(input.description.split("\n")[1]);
+    }
+  }, 60_000);
+
   test("blocked desk keeps its reason in both views and sorts before finished work", async () => {
     await add("three", "scout");
     const tag = s.set("locked", [{ status: "blocked", summary: "No access." }]);

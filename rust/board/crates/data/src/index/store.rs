@@ -49,6 +49,7 @@ pub struct BoardList {
     direct: HashMap<String, Vec<usize>>,
     routines: HashMap<(String, String), Vec<usize>>,
     planners: Vec<usize>,
+    planning_desks: Vec<usize>,
     remote_work: HashMap<String, Vec<usize>>,
     kids: OnceLock<Kids>,
     scope: OnceLock<ScopeIndex>,
@@ -64,6 +65,7 @@ impl BoardList {
     pub fn new(slug: &str, tickets: Vec<Arc<Tk>>, version: u64) -> BoardList {
         let mut routines = HashMap::<(String, String), Vec<usize>>::new();
         let mut planners = Vec::new();
+        let mut planning_desks = Vec::new();
         let mut remote_work = HashMap::<String, Vec<usize>>::new();
         let mut direct = HashMap::<String, Vec<usize>>::new();
         let mut by_id = HashMap::with_capacity(tickets.len());
@@ -80,6 +82,9 @@ impl BoardList {
                 && let Some(agent) = t.get("startedBy").and_then(|by| by.get("remoteAgentId")).and_then(|id| id.as_str())
             {
                 remote_work.entry(agent.to_owned()).or_default().push(i);
+            }
+            if !t.tool && t.status == "planning" {
+                planning_desks.push(i);
             }
             if (t.is("plan") && !matches!(t.plan_state(), Some("done" | "paused")))
                 || (t.main && matches!(t.status.as_str(), "planning" | "in_progress"))
@@ -103,6 +108,7 @@ impl BoardList {
             by_id,
             direct,
             planners,
+            planning_desks,
             remote_work,
             kids: OnceLock::new(),
             scope: OnceLock::new(),
@@ -127,6 +133,11 @@ impl BoardList {
     pub fn sorted(slug: &str, mut tickets: Vec<Arc<Tk>>, version: u64) -> BoardList {
         tickets.sort_by(|a, b| a.order.partial_cmp(&b.order).unwrap_or(std::cmp::Ordering::Equal));
         BoardList::new(slug, tickets, version)
+    }
+
+    /// Candidates for a waiting desk. Only the live session can tell whether they need the user.
+    pub fn planning_desks(&self) -> &[usize] {
+        &self.planning_desks
     }
 
     /// Active plans and open managers that can need recovery, in board order.

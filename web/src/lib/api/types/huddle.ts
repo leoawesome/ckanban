@@ -552,6 +552,7 @@ export interface Teammates {
 /** One place a teammate is now (GET teammates/:name/now). */
 export interface TeammatePlace {
   attention?: Attention | null;
+  planReady?: boolean;
   outcome?: string | null;
   kind: "desk" | "task" | "visit" | "meeting" | "chat";
   ticketId: string | null;
@@ -591,6 +592,7 @@ export interface HandoverPerson {
 
 export interface HandoverItem {
   attention?: Attention | null;
+  planReady?: boolean;
   key: string;
   kind: string;
   title: string;

@@ -215,13 +215,14 @@ impl Teammates {
             let (attention, _) = attention_of(&self.core.root, slug, &list, t, live, session.as_ref());
             let b = desk::block(&list, t, &profile, &people, running, live.host(slug, &t.id).as_ref(), &attention);
             let of = |k: &str| b.get(k).cloned().unwrap_or(Value::Null);
-            out.push((
-                t.id.clone(),
-                json!({
-                    "kind": if t.tool { "task" } else { "desk" }, "ticketId": t.id, "title": t.title, "status": t.status, "outcome": t.get("outcome"), "state": of("state"), "restsTill": of("restsTill"),
-                    "attention": attention, "step": of("step"), "steps": of("steps"), "running": running,
-                }),
-            ));
+            let mut item = json!({
+                "kind": if t.tool { "task" } else { "desk" }, "ticketId": t.id, "title": t.title, "status": t.status, "outcome": t.get("outcome"), "state": of("state"), "restsTill": of("restsTill"),
+                "attention": attention, "step": of("step"), "steps": of("steps"), "running": running,
+            });
+            if super::now::plan_ready(t, session.as_ref(), &attention) {
+                item["planReady"] = true.into();
+            }
+            out.push((t.id.clone(), item));
         }
         out
     }
