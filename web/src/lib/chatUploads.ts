@@ -2,7 +2,7 @@ import { browserStore, loadSaved, save } from "./drafts";
 import { swapHolder } from "./imageText";
 
 // Only live requests and mounted composers. The draft key comes from the composer.
-export type UploadDraft = { key: string; text: string; target?: { current: HTMLTextAreaElement | null } };
+export type UploadDraft = { key: string; text: string; resumable?: string[]; failed?: ReadonlySet<string>; target?: { current: HTMLTextAreaElement | null } };
 type Finish = (token: string, replacement: string, error?: string) => void;
 export const composers = new Map<string, Finish>();
 export const pendingUploads = new Map<string, Map<string, AbortController>>();

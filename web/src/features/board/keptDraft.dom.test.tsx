@@ -31,11 +31,14 @@ const words = () => [find<HTMLInputElement>("#new-ticket-title")!.value, find<HT
 
 let visible = "visible";
 let app = false;
+let down = false;
+let waiting = "";
 let create: () => Promise<void> = async () => {};
 let go: { open(board?: string): void; form: SharedForm | null; ask: ReturnType<typeof useShareIn>["ask"] };
 function Page({ initial }: { initial?: { title: string; body: string } }) {
   const [board, setBoard] = useState<string | null>(null);
-  const share = useShareIn(!board, (b) => setBoard(b ?? "red"));
+  const share = useShareIn(!board, (b) => setBoard(b ?? "red"), { page: { on: false, home: null, homeName: null, fresh: 0, chats: [] }, down, board: "red", chat() {} });
+  waiting = share.message;
   go = { open: (b = "red") => setBoard(b), form: share.form, ask: share.ask };
   const close = () => { share.done(); setBoard(null); };
   return board && createElement(NewTicketDialog, { key: board, slug: board, mates, initial: share.form ?? initial, shared: share.form?.shared,
@@ -65,6 +68,7 @@ const otherTab = () => sessionStorage.clear();
 
 beforeEach(() => {
   visible = "visible";
+  down = false;
   app = false;
   create = async () => {};
   Object.defineProperty(document, "visibilityState", { configurable: true, get: () => visible });
@@ -285,7 +289,7 @@ async function shared(text: string) {
   const id = `${Date.now()}-00000000-0000-4000-8000-000000000000`;
   const entries = new Map([[`/share-target/${id}`, new Response(JSON.stringify({ title: "", text, url: "", files: [], more: 0 }))]]);
   Object.assign(globalThis, { caches: { has: async () => true, open: async () => ({
-    match: async (k: string) => entries.get(k)?.clone(), delete: async (k: string) => entries.delete(k), keys: async () => [],
+    put: async (k: string, v: Response) => entries.set(k, v), match: async (k: string) => entries.get(k)?.clone(), delete: async (k: string) => entries.delete(k), keys: async () => [],
   }) } });
   app = true;
   history.replaceState(null, "", `/?share=${id}`);
@@ -321,10 +325,11 @@ test("a share's question left without an answer keeps the unsaved ticket, for th
   await shared("Buy eggs");
   expect(go.ask!.title).toBe("Bread");
   await reload();
+  expect(go.ask!.title).toBe("Bread");
+  await act(async () => go.ask!.keep());
   expect(go.ask).toBeNull();
-  await open();
   expect(words()).toEqual(["Bread", "Three loaves"]);
-  expect(find(".new-ticket-kept")).toBeTruthy();
+  expect(find("#new-ticket-shared")).toBeNull();
 });
 
 test("an answered question leaves nothing kept once its form is discarded", async () => {
@@ -355,4 +360,14 @@ test("shared words kept over a reload still say so and wait a second in front; e
   expect(find("#new-ticket-shared")).toBeNull();
   await type("#new-ticket-title", "My own");
   expect(button("Save for later").disabled).toBe(false);
+});
+
+test("an unreachable board leaves the share waiting until the board answers", async () => {
+  down = true;
+  await shared("Buy bread");
+  expect(waiting).toContain("on this phone for up to an hour");
+  expect(find("#new-ticket-title")).toBeNull();
+  down = false;
+  await act(async () => root!.render(createElement(Page)));
+  expect(words()[1]).toContain("> Buy bread");
 });

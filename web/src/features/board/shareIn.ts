@@ -1,16 +1,11 @@
-import { cleanFileName, isImageFile, refusal, uploadTokens } from "../../lib/attachText";
+import { cleanFileName, extOf, refusal, uploadTokens } from "../../lib/attachText";
 import { isStandalone } from "../helper/push";
 import type { TicketFields } from "./newTicketText";
 
-/*
- * Shared from another app (Android: Share, then ckanban). The service worker (public/sw.js, same names and limits) keeps
- * the shared things in a cache of their own and opens the board at /?share=<id>; this takes them once, deletes them and
- * fills in New ticket, in the installed app only (useShareIn.ts). The worker drops a website's form, but everything here
- * is outside content: it only ever lands in the form's fields, and the user starts the ticket.
- */
+// Android shares are read without consuming them. useShareIn owns the pick until delivery or discard.
 const PATH = "/share-target";
 const CACHE = "ckanban-share";
-const KEEP_MS = 60 * 60 * 1000;
+export const KEEP_MS = 60 * 60 * 1000;
 const MAX_TEXT = 20_000;
 const ID = /^\d{13}-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 
@@ -18,8 +13,12 @@ const ID = /^\d{13}-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 const DRAFT = "ckanban.shareDraft";
 const TAB = "ckanban.tab";
 
-/** What a shared form attaches: the pictures, and what was left out and why. */
-export interface SharedFiles { pictures: File[]; left: string[] }
+/** What a shared form attaches: the files, and what was left out and why. */
+export interface SharedFiles {
+  delivery?: { id: string; files: File[]; parts: import("./sharedDraft").Part[]; done: () => void };
+  pictures: File[];
+  left: string[];
+}
 export interface Shared extends SharedFiles { title: string; text: string; url: string }
 /**
  * A ticket being written; `outside`: it was itself filled in by a share, so it keeps saying so. `form` is the window it
@@ -29,28 +28,123 @@ export type Draft = TicketFields & { profile: string; files: string; outside: bo
 /** Uploads that were cut off with the page. */
 export interface Lost { photos: number; files: number }
 
-const old = (id: string) => !(Math.abs(Date.now() - parseInt(id, 10)) < KEEP_MS);
+export const expired = (id: string) => !(Math.abs(Date.now() - parseInt(id, 10)) < KEEP_MS);
 
-/** Takes a share out of the browser's store: a second call, another tab or an hour later gets null. */
+// Android content providers sometimes give Chrome a display name without a suffix.
+const endings: Record<string, string> = {
+  "image/png": "png",
+  "image/jpeg": "jpg",
+  "image/gif": "gif",
+  "image/webp": "webp",
+  "application/pdf": "pdf",
+  "audio/mpeg": "mp3",
+  "audio/mp3": "mp3",
+  "audio/mp4": "m4a",
+  "audio/x-m4a": "m4a",
+  "audio/m4a": "m4a",
+  "audio/wav": "wav",
+  "audio/x-wav": "wav",
+  "audio/ogg": "ogg",
+  "application/ogg": "ogg",
+  "audio/opus": "opus",
+  "video/mp4": "mp4",
+  "application/vnd.openxmlformats-officedocument.wordprocessingml.document": "docx",
+  "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": "xlsx",
+  "application/vnd.openxmlformats-officedocument.presentationml.presentation": "pptx",
+  "text/plain": "txt",
+  "text/markdown": "md",
+  "text/csv": "csv",
+  "text/tab-separated-values": "tsv",
+  "text/javascript": "js",
+  "text/jsx": "jsx",
+  "text/typescript": "ts",
+  "text/tsx": "tsx",
+  "text/x-python": "py",
+  "text/x-ruby": "rb",
+  "text/x-go": "go",
+  "text/x-java-source": "java",
+  "text/x-c": "c",
+  "text/x-c++": "cpp",
+  "text/x-csharp": "cs",
+  "text/x-php": "php",
+  "text/x-swift": "swift",
+  "text/x-kotlin": "kt",
+  "text/x-rust": "rs",
+  "text/html": "html",
+  "text/css": "css",
+  "text/yaml": "yaml",
+  "text/xml": "xml",
+  "text/x-ini": "ini",
+  "text/x-log": "log",
+  "text/x-sql": "sql",
+  "text/x-shellscript": "sh",
+  "application/json": "json",
+  "application/javascript": "js",
+  "application/typescript": "ts",
+  "application/x-yaml": "yaml",
+  "application/yaml": "yaml",
+  "application/xml": "xml",
+  "application/toml": "toml",
+  "application/sql": "sql",
+  "application/x-sh": "sh",
+  "application/x-httpd-php": "php",
+};
+
+function fileName(f: { name: string; type: string }) {
+  const name = cleanFileName(f.name);
+  const ext = Object.hasOwn(endings, f.type.split(";")[0]) ? endings[f.type.split(";")[0]] : "";
+  return ext && !extOf(name) ? name.replace(/\.$/, "").slice(0, 119 - ext.length) + "." + ext : name;
+}
+
+export const sharePath = (id: string) => `${PATH}/${id}`;
+export const shareCache = () => caches.open(CACHE);
+// A page of ids only. The worker fills this index after it has stored every file.
+async function indexed<T>(request: (store: IDBObjectStore) => IDBRequest<T>): Promise<T> {
+  return new Promise((resolve, reject) => {
+    const open = indexedDB.open(CACHE, 1);
+    open.onupgradeneeded = () => open.result.createObjectStore("waiting");
+    open.onerror = () => reject(open.error);
+    open.onsuccess = () => {
+      const db = open.result;
+      const tx = db.transaction("waiting", "readwrite");
+      const r = request(tx.objectStore("waiting"));
+      tx.oncomplete = () => resolve(r.result);
+      tx.onabort = () => reject(tx.error);
+      db.close();
+    };
+  });
+}
+
+export async function waitingShares(after?: string) {
+  if (!("caches" in globalThis) || !(await caches.has(CACHE))) return [];
+  if (typeof indexedDB !== "undefined") {
+    const ids = await indexed(store => store.getAllKeys(after ? IDBKeyRange.lowerBound(after, true) : undefined, 16));
+    return ids.map(String).filter(id => ID.test(id));
+  }
+  // Older cache-only browsers.
+  const keys = await (await shareCache()).keys();
+  return keys.map(r => new URL(r.url).pathname.slice(PATH.length + 1))
+    .filter(id => ID.test(id) && (!after || id > after)).sort().slice(0, 16);
+}
+
 export async function takeShare(id: string): Promise<Shared | null> {
   if (!ID.test(id) || !("caches" in globalThis) || !(await caches.has(CACHE))) return null;
   const store = await caches.open(CACHE);
   const key = `${PATH}/${id}`;
   const found = await store.match(key);
-  // Whoever deletes the entry has the share.
-  if (!found || !(await store.delete(key)) || old(id)) return null;
-  const kept: { title: string; text: string; url: string; files: { name: string; type: string; size: number; kept: boolean }[]; more: number } = await found.json();
+  if (!found || (expired(id) && !(await store.match(key + "/picked")))) return null;
+  const kept: { title: string; text: string; url: string; files: { name: string; type: string; size: number; kept: boolean }[]; more: number; extra?: string[] } = await found.json();
   const pictures: File[] = [];
   const left: string[] = [];
   for (const [i, f] of kept.files.entries()) {
-    const name = cleanFileName(f.name);
-    const why = refusal({ ...f, name }) ?? (isImageFile(f) ? null : `${name}: only pictures can be shared`);
+    const name = fileName(f);
+    const why = refusal({ ...f, name });
     const data = why || !f.kept ? null : await store.match(`${key}/${i}`);
-    if (data) pictures.push(new File([await data.arrayBuffer()], name, { type: f.type }));
+    if (data) pictures.push(new File([await data.blob()], name, { type: f.type }));
     else left.push(why ?? `${name}: it didn't arrive`);
-    await store.delete(`${key}/${i}`);
   }
-  if (kept.more > 0) left.push(`${kept.more} more (5 pictures at a time)`);
+  for (const name of kept.extra ?? []) left.push(`${cleanFileName(name)}: 5 files at a time`);
+  if (kept.more > 0) left.push(`${kept.more} more (5 files at a time)`);
   if ([kept.title, kept.text, kept.url].some((t) => t.length > MAX_TEXT)) left.push("the end of the text (it is too long)");
   const cut = (t: string) => t.slice(0, MAX_TEXT);
   return { title: cut(kept.title), text: cut(kept.text), url: cut(kept.url), pictures, left };
@@ -60,14 +154,17 @@ export async function takeShare(id: string): Promise<Shared | null> {
 export async function dropShare(id: string) {
   if (!ID.test(id) || !("caches" in globalThis) || !(await caches.has(CACHE))) return;
   const store = await caches.open(CACHE);
-  for (const r of await store.keys()) if (new URL(r.url).pathname.split("/")[2] === id) await store.delete(r);
+  // Remove the index first. A reload during cleanup must never offer the share again.
+  await store.delete(sharePath(id));
+  if (typeof indexedDB !== "undefined") await indexed(store => store.delete(id));
+  for (const part of ["0", "1", "2", "3", "4", "picked"]) await store.delete(sharePath(id) + "/" + part);
 }
 
 /** Deletes shares nobody took within the hour. The worker does the same when it gets a new one. */
 export async function sweepShares() {
   if (!("caches" in globalThis) || !(await caches.has(CACHE))) return;
   const store = await caches.open(CACHE);
-  for (const r of await store.keys()) if (old(new URL(r.url).pathname.split("/")[2] ?? "")) await store.delete(r);
+  for (const id of await waitingShares()) if (expired(id) && !(await store.match(sharePath(id) + "/picked"))) await dropShare(id);
 }
 
 /** localStorage or sessionStorage, whichever is given; nothing breaks where the browser refuses it. */
@@ -143,17 +240,23 @@ export function keepDraft(read: () => Pick<Draft, "profile" | "title" | "body" |
     if (!d) return;
     const draft: Draft = { ...d, ...cleanDraft(d, d.lost), at: Date.now(), form, tab: tabId(), app: isStandalone(), left };
     profile = d.profile;
-    if (draft.title.trim() || draft.body.trim() || draft.files.trim() || draft.lost) setDrafts({ ...allDrafts(), [profile]: draft });
+    if (draft.title.trim() || draft.body.trim() || draft.files.trim() || draft.lost) {
+      setDrafts({ ...allDrafts(), [profile]: draft });
+      return allDrafts()[profile]?.form === form;
+    }
+    drop();
+    return true;
   };
   const drop = () => dropDraft({ profile, form });
-  const seen = () => (document.visibilityState === "hidden" ? hide() : drop());
+  // A shared form is also checkpointed while visible. A crash need not send pagehide.
+  const seen = () => (document.visibilityState === "hidden" || read()?.outside ? hide() : drop());
   const leave = () => { left = true; hide(); };
-  const back = () => { left = false; drop(); };
+  const back = () => { left = false; seen(); };
   document.addEventListener("visibilitychange", seen);
   window.addEventListener("pagehide", leave);
   window.addEventListener("pageshow", back);
   let closed = false;
-  return (stay = false) => {
+  const close = (stay = false) => {
     if (closed) return;
     closed = true;
     document.removeEventListener("visibilitychange", seen);
@@ -162,6 +265,7 @@ export function keepDraft(read: () => Pick<Draft, "profile" | "title" | "body" |
     if (stay) leave();
     else drop();
   };
+  return Object.assign(close, { checkpoint: hide, drop });
 }
 
 /**

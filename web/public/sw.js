@@ -5,36 +5,85 @@ const CACHE = "ckanban-shell-v4";
 /** The most files kept, over all builds. */
 const KEEP = 40;
 
-// Shared from another app (Android's Share, "share_target" in manifest.webmanifest): the pictures, link and text wait in
-// a cache of their own until the page takes them, once (web/src/features/board/shareIn.ts, which has the same names and
+// Shared from another app (Android's Share, "share_target" in manifest.webmanifest): the files, link and text wait in
+// a cache of their own until the page saves their links (web/src/features/board/shareIn.ts, which has the same names and
 // limits). A form from a web page is dropped; anything else is still outside content, so this only keeps what it gets and
-// opens the board: nothing is sent to the daemon, the page fills in New ticket and the user decides.
+// opens the board: nothing is sent to the daemon, the page offers destinations and the user decides.
 const SHARE_PATH = "/share-target";
 const SHARES = "ckanban-share";
 const SHARE_MS = 60 * 60 * 1000;
 const SHARE_PICTURES = 5;
 const SHARE_BYTES = 25 * 1024 * 1024;
 const SHARE_TEXT = 20000;
-const SHARE_TYPES = ["image/png", "image/jpeg", "image/gif", "image/webp"];
+// Cache Storage has no paged keys. Index only the waiting ids, so a failed upload never
+// has to be evicted to make room for a later share. Older workers kept at most five.
+function shareIndex() {
+  return new Promise((resolve, reject) => {
+    const open = indexedDB.open(SHARES, 1);
+    open.onupgradeneeded = () => open.result.createObjectStore("waiting");
+    open.onerror = () => reject(open.error);
+    open.onsuccess = () => resolve(open.result);
+  });
+}
 
-/** Deletes shares older than an hour, and all but the newest four, so a new one makes five at most. */
+async function indexShare(id, remove = false) {
+  if (!self.indexedDB) return;
+  const db = await shareIndex();
+  try {
+    await new Promise((resolve, reject) => {
+      const tx = db.transaction("waiting", "readwrite");
+      const store = tx.objectStore("waiting");
+      if (remove) store.delete(id);
+      else store.put(true, id);
+      tx.oncomplete = resolve;
+      tx.onabort = () => reject(tx.error);
+    });
+  } finally { db.close(); }
+}
+
 async function sweepShares() {
   if (!(await caches.has(SHARES))) return;
   const c = await caches.open(SHARES);
-  // A key is /share-target/<time>-<random id>, or that with /<number> for a picture.
-  const idOf = (r) => new URL(r.url).pathname.split("/")[2] || "";
-  const keys = await c.keys();
-  const fresh = [...new Set(keys.map(idOf))].filter((id) => Math.abs(Date.now() - parseInt(id, 10)) < SHARE_MS).sort().slice(-4);
-  await Promise.all(keys.filter((r) => !fresh.includes(idOf(r))).map((r) => c.delete(r)));
+  const until = String(Date.now() - SHARE_MS + 1);
+  let after;
+  do {
+    let ids;
+    if (self.indexedDB) {
+      const db = await shareIndex();
+      const range = after ? IDBKeyRange.bound(after, until, true) : IDBKeyRange.upperBound(until);
+      const read = db.transaction("waiting").objectStore("waiting").getAllKeys(range, 16);
+      db.close();
+      ids = await new Promise((resolve, reject) => {
+        read.onsuccess = () => resolve(read.result);
+        read.onerror = () => reject(read.error);
+      });
+    } else {
+      ids = (await c.keys()).map(r => new URL(r.url).pathname.slice(SHARE_PATH.length + 1))
+        .filter(id => !id.includes("/") && id < until);
+    }
+    for (const id of ids) {
+      const key = SHARE_PATH + "/" + id;
+      const clean = async lock => {
+        if (!lock || await c.match(key + "/picked")) return;
+        await c.delete(key);
+        for (let i = 0; i < SHARE_PICTURES; i++) await c.delete(key + "/" + i);
+        await indexShare(id, true);
+      };
+      if (self.navigator?.locks) await self.navigator.locks.request("share:" + id, { ifAvailable: true }, clean);
+      else await clean(true);
+    }
+    after = self.indexedDB && ids.length === 16 ? ids[15] : null;
+  } while (after);
 }
 
 /**
  * A web page sent this form, not Android's Share: dropped unread. Chrome on Android moves the board's address into the
  * installed app, so the page's own check for the app isn't enough. A page can hide that it is behind the form (a popup, a
- * sealed frame), but its form always has the boundary Chrome gives to pages; a share has another one.
+ * sealed frame). Reject WebKit, Gecko and older numeric Firefox form boundaries.
+ * Android WebAPK uses net::GenerateMimeMultipartBoundary (----MultipartBoundary--...).
  */
 const fromPage = (e) => !!e.clientId || !!e.request.referrer
-  || !/^multipart\/form-data; *boundary=(?!-*WebKitFormBoundary)/i.test(e.request.headers.get("content-type") || "");
+  || !/^multipart\/form-data; *boundary=(?!["\x27]?-*(?:WebKitFormBoundary|geckoformboundary|\d))/i.test(e.request.headers.get("content-type") || "");
 
 async function keepShare(request) {
   try {
@@ -45,18 +94,19 @@ async function keepShare(request) {
       return typeof v === "string" ? v.slice(0, SHARE_TEXT + 1) : "";
     };
     const sent = form.getAll("pictures").filter((f) => typeof f !== "string" && (f.size || f.name));
-    await sweepShares();
+
     const id = `${Date.now()}-${crypto.randomUUID()}`;
     const c = await caches.open(SHARES);
     const files = [];
     for (const [i, f] of sent.slice(0, SHARE_PICTURES).entries()) {
-      const kept = SHARE_TYPES.includes(f.type) && f.size > 0 && f.size <= SHARE_BYTES;
+      const kept = f.size > 0 && f.size <= SHARE_BYTES;
       // Never under the type it came with: nothing here can be opened as a page.
       if (kept) await c.put(`${SHARE_PATH}/${id}/${i}`, new Response(f, { headers: { "content-type": "application/octet-stream" } }));
       files.push({ name: String(f.name || "").slice(0, 200), type: f.type, size: f.size, kept });
     }
     // Last, so a share the page can see is complete.
-    await c.put(`${SHARE_PATH}/${id}`, Response.json({ title: words("title"), text: words("text"), url: words("url"), files, more: sent.length - files.length }));
+    await c.put(`${SHARE_PATH}/${id}`, Response.json({ title: words("title"), text: words("text"), url: words("url"), files, extra: sent.slice(SHARE_PICTURES).map(f => f.name.slice(0, 200)) }));
+    await indexShare(id);
     return Response.redirect(`/?share=${id}`, 303);
   } catch {
     return Response.redirect("/?share=lost", 303); // the page says it didn't arrive
@@ -74,6 +124,7 @@ self.addEventListener("activate", (e) => {
 self.addEventListener("fetch", (e) => {
   const url = new URL(e.request.url);
   if (e.request.method === "POST" && e.request.mode === "navigate" && url.origin === location.origin && url.pathname === SHARE_PATH) {
+    if (!fromPage(e)) e.waitUntil?.(sweepShares().catch(() => {}));
     e.respondWith(fromPage(e) ? Promise.resolve(Response.redirect("/?share=lost", 303)) : keepShare(e.request));
     return;
   }

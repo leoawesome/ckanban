@@ -86,7 +86,8 @@ import { parkNeedsConfirm, parkText, parkTitle } from "../features/family/family
 import { NewTicketDialog } from "../features/board/NewTicketDialog";
 import { AlreadyMade } from "../features/board/unsentTicket";
 import { useUnsentTicket } from "../features/board/useUnsentTicket";
-import { useShareIn } from "../features/board/useShareIn";
+import { SharePicker } from "../features/board/SharePicker";
+import { useSettled, useShareIn } from "../features/board/useShareIn";
 import { keptDraft } from "../features/board/shareIn";
 import { ProfileDialog } from "../features/settings/ProfileDialog";
 import { BoardSettingsDialog } from "../features/settings/BoardSettingsDialog";
@@ -672,15 +673,6 @@ export function App() {
     // Which version each model alias means (learned from runs), for labels like "Fable (5.2)".
     api.claudeDefaults().then((d) => setLearnedVersions(d.versions, d.versionsSince)).catch(() => {});
   }, [loadProfiles, loadInbox]);
-  // First visit with no boards yet: open New board straight away (it lists recent Claude Code folders).
-  const autoOpened = useRef(false);
-  useEffect(() => {
-    if (framed || profiles?.length !== 0 || autoOpened.current) return;
-    autoOpened.current = true;
-    // On the Chat page, or with a ticket open, nothing asks for a board.
-    if (phoneTab === "board" && !openId) setProfileDialog("new");
-  }, [profiles]);
-
   /** The Inbox, asked for by its address: opened once that address is gone (below, where openPage is). */
   const inboxNext = useRef(false);
   const [inboxAsked, askInbox] = useState(0);
@@ -1204,16 +1196,40 @@ export function App() {
     setNewTicket(false);
     if (!to) setProfileDialog("new");
   }, [newTicket, ownBoard]);
-  // Shared from another app (Android): New ticket opens filled in, on the board used last.
-  const share = useShareIn(!framed && !!profile && !newTicket, (board) => {
+  // Shared from another app (Android): wait for both destination lists.
+  const share = useShareIn(!framed && (!!profile || noBoards) && !newTicket, (board) => {
     if (board && profiles?.some((p) => p.slug === board)) switchBoard(board);
     setNewTicket(true);
-  });
+  }, { page: chatPage.state, board: profiles?.length ? (ownBoard ? profiles[0].slug : profile?.slug) : undefined, down: boardDown, chat: bot => openChatPage({ bot, ticket: null }) });
+  const answerReady = useSettled(!!share.ask);
+  // A successful connectivity probe need not mean the event stream reconnected.
+  // Retry missing destinations if the app first opened offline with a pending share.
+  const lastConnection = useRef(downState);
+  useEffect(() => {
+    const previous = lastConnection.current;
+    lastConnection.current = downState;
+    if (previous === "up" || downState !== "up" || share.settled) return;
+    if (!profiles) void loadProfiles().catch(loadFailed);
+    if (!chatPage.state) chatPage.reload();
+  }, [downState]);
+  // First visit with no boards yet: open New board straight away (it lists recent Claude Code folders).
+  const autoOpened = useRef(false);
+  useEffect(() => {
+    if (!share.settled || framed || profiles?.length !== 0 || autoOpened.current) return;
+    autoOpened.current = true;
+    // On the Chat page, or with a ticket open, nothing asks for a board.
+    if (phoneTab === "board" && !openId) setProfileDialog("new");
+  }, [profiles, share.settled]);
+
   // A new ticket whose save never got an answer: New ticket opens by itself with it, unless the board has it.
   const unsent = useUnsentTicket(!framed && share.settled && loadedSlug === slug && !!profile && !newTicket && !openId && !msgRoute && !profileDialog && !setup, (board) => {
     if (board !== slug && !switchBoard(board)) return;
     setNewTicket(true);
   });
+  const resumeShare = newTicket && !botDraft && !unsent.found && share.resume;
+  useEffect(() => {
+    if (resumeShare) { setNewTicket(false); resumeShare(); }
+  }, [resumeShare]);
   // Take over More's entry even while PhonePanels loads. Switching panels keeps this same step.
   useBackEntry(!!(phone && profile && phonePanel), () => setPhonePanel(null));
   useAlertShuts(() => setPhonePanel(null), phone && !!phonePanel);
@@ -2036,6 +2052,8 @@ export function App() {
       <ClaudeSignInStrip used={!!mates && (mates.teammates.some((m) => m.runsOn.ai === "claude") || (!mates.default && !mates.needsFirst && (profile?.provider ?? "claude") === "claude"))} />
       <LowDiskBanner />
       <DiskAccessNotice />
+      {share.message && <div role="status" className={boardDown ? "banner down-strip" : "banner warn"}>{share.message}</div>}
+      {share.retry && <div role="alert" className="banner warn">Couldn't finish the share. <button className="btn" onClick={share.retry}>Try again</button></div>}
       <UpdateBanner version={version} restart={restart} newHidden={dismissed.has(updateKey)} onHideNew={() => dismiss(updateKey)} phone={phone} hidden={boardDown} />
       {missing && !dismissed.has(pathKey) && (
         <div className="banner info tools-banner" role="status">
@@ -2384,12 +2402,14 @@ export function App() {
           }}
         />
       )}
+      {share.picker && <SharePicker picker={share.picker} />}
       {share.ask && (
-        <ConfirmDialog title="You have an unsaved ticket" tone="primary" confirmLabel="Add to my ticket" cancelLabel="Keep only mine" onConfirm={share.ask.add} onCancel={share.ask.keep}>
+        <ConfirmDialog title="You have an unsaved ticket" tone="primary" confirmLabel="Add to my ticket" cancelLabel="Keep only mine" onConfirm={share.ask.add} onCancel={share.ask.keep}
+          onDismiss={share.ask.dismiss} cancelDisabled={!answerReady || share.ask.busy} confirmDisabled={!answerReady || share.ask.busy}>
           <p>{share.ask.title ? <>“{share.ask.title}” isn’t saved yet.</> : "It isn’t saved yet."} Add what you shared to it, or leave the shared things out.</p>
         </ConfirmDialog>
       )}
-      {newTicket && profile && (
+      {newTicket && !resumeShare && profile && (
         <NewTicketDialog reopened={!share.form && unsent.found?.unsent.profile === profile.slug ? unsent.found : undefined} initial={share.form ?? (botDraft?.profile === profile.slug ? botDraft : undefined)} shared={share.form?.shared} key={"new-ticket:" + profile.slug}
           slug={profile.slug}
           profile={profile}
@@ -2404,6 +2424,7 @@ export function App() {
           mates={mates}
           onAddMate={() => setAddMate(true)}
           onSetup={openSetup}
+          onPutAway={() => { share.putAway(); unsent.done(); setNewTicket(false); }}
           onClose={() => { share.done(); unsent.done(); setNewTicket(false); }}
           onOpenTicket={openTicket}
           onCreate={async (input, signal, { requestId, changed }) => {

@@ -11839,3 +11839,20 @@ button.tk-go:active { opacity: 0.75; }
 .speech-bar { grid-area: 4 / 1 / 5 / -1; font-variant-numeric: tabular-nums; color: var(--text); }
 .speech-wave { display: flex; align-items: center; flex: 1; min-width: 0; gap: var(--sp-2h); }
 .speech-wave::before { content: ""; flex: none; width: var(--sp-2); height: var(--sp-2); border-radius: 50%; background: var(--err); }
+
+/* Android share sheet and its destination in the message box. */
+.share-scroll { overflow-y: auto; padding: var(--sp-3) var(--sp-5) var(--sp-5); }
+.share-summary { display: flex; align-items: flex-start; gap: var(--sp-4); }
+.share-preview { display: grid; min-width: 0; gap: var(--sp-2); color: var(--muted); font-size: var(--fs-sm); overflow-wrap: anywhere; padding-bottom: var(--sp-4); }
+.share-preview strong { font-size: var(--fs-md); color: var(--text); white-space: pre-line; }
+.share-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--sp-3); }
+.share-grid button { display: flex; flex-direction: column; align-items: center; gap: var(--sp-2h); padding: var(--sp-4) var(--sp-2); border-radius: var(--r-md); background: transparent; color: var(--text); font: inherit; font-weight: 600; overflow-wrap: anywhere; border: 1px solid transparent; cursor: pointer; }
+.share-grid button[aria-current], .share-grid button:enabled:is(:hover,:active) { background: var(--surface-2); border-color: var(--border); }
+.share-grid button:disabled { opacity: .65; cursor: default; }
+.share-plus { display: grid; place-items: center; width: var(--ai-face); height: var(--ai-face); background: var(--surface-2); border: 1px dashed var(--muted); border-radius: 50%; }
+.shared-for { padding-inline: var(--sp-3); display: flex; align-items: center; justify-content: space-between; gap: var(--sp-3); color: var(--text); font-size: var(--fs-sm); overflow-wrap: anywhere; }
+.shared-for > span { flex: 1; }
+.shared-for button.btn { position: relative; border-radius: var(--r-pill); padding: var(--sp-2) var(--sp-4); min-height: var(--sp-7); }
+.shared-for button.btn::after { content: ""; position: absolute; inset-inline: 0; top: 50%; transform: translateY(-50%); height: var(--tap); }
+.shared-for { min-height: var(--tap); }
+.share-picker .modal-head .icon-btn { min-height: var(--ai-face); min-width: var(--ai-face); }

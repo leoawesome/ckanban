@@ -6,7 +6,8 @@ import { CloseIcon } from "../../components/icons";
 import { KeyHint } from "../../components/KeyHint";
 import { toast } from "../../components/toast";
 import { useChatFollow } from "../../hooks/useChatFollow";
-import { usePersistentState } from "../../hooks/usePersistentState";
+import { useSettled } from "../board/useShareIn";
+import { useBox, pending as pendingPart, MOVE_SHARE, RETRY_SHARE, boxAt, writeBox } from "../board/sharedDraft";
 import { uploadTokens } from "../../lib/attachText";
 import { onTouch, usedLately } from "../../app/newVersion";
 import { api, subscribe, type ChatFresh, type ChatSaid, type PageChat, type PageTicket, type QuickChat } from "../../lib/api";
@@ -116,10 +117,15 @@ export function LiveChat({ chat, home, data, newFrom, phone, covered, current, o
   /** Older pages come by themselves, unless a line hides them. */
   const more = !line || earlier;
   const key = draftKey(home, `chatpage-${bot}`);
-  const [draft, setDraft] = usePersistentState<string>(key, () => "", (v) => !v.trim(), (v) => typeof v === "string");
+  const box = useBox(key);
+  const { v: draft, set: setDraft } = box;
+  const mark = box.marks?.at(-1);
+  const retry = box.marks?.find(m => m.failed);
+  const settled = useSettled(!!mark, mark?.id);
   const composer = useRef<HTMLTextAreaElement>(null);
   useMessageBox({ box: composer, setDraft });
-  const images = useImagePaste(setDraft, "inline", { key, text: draft, target: composer });
+  const failedTokens = retry ? new Set(box.marks?.flatMap(m => m.failed ? m.parts.filter(pendingPart).map(p => p.token) : [])) : undefined;
+  const images = useImagePaste(setDraft, "inline", { key, text: draft, target: composer, failed: failedTokens, resumable: box.marks?.flatMap(m => m.parts.map(p => p.token)) });
   const [pending, setPending] = useState<Pending[]>([]);
   const [block, setBlock] = useState<(Unsent & { inBox?: boolean }) | null>(null);
   const [sending, setSending] = useState(false);
@@ -359,6 +365,7 @@ export function LiveChat({ chat, home, data, newFrom, phone, covered, current, o
   freshen.current = () => void startFresh();
   /** Sends the box, `given` (a tapped answer, Retry) without touching it, or a cut-off reply's question again (`token`). */
   const send = async (o: { given?: string; retry?: Failure; token?: string; tapped?: boolean; answers?: string } = {}) => {
+    if (!settled || !box.current()) return;
     if (o.given === undefined && !o.token && (picker.open || draft.trim() === COMMAND)) return startFresh();
     const text = (o.given ?? (o.token ? "" : draft)).trim();
     if (sendingNow.current || stopping) return;
@@ -395,7 +402,7 @@ export function LiveChat({ chat, home, data, newFrom, phone, covered, current, o
       gone();
       const b = accountBlock(e);
       const late = !!answers && e.status === 409 && e.message === TOO_LATE;
-      const inStrip = !!attempt && !attempt.fail(b ? { status: e.status, message: b.error, body: e.body } : e, fromBox ? () => { suggested.current = was; setDraft(before); } : undefined);
+      const inStrip = !!attempt && !attempt.fail(b ? { status: e.status, message: b.error, body: e.body } : e, fromBox ? () => { suggested.current = was; if (!boxAt(key).v) writeBox(key, { v: before, marks: box.marks }); } : undefined);
       if (inStrip && !late) return;
       if (late) {
         if (inStrip) attempt.giveUp();
@@ -558,8 +565,13 @@ export function LiveChat({ chat, home, data, newFrom, phone, covered, current, o
       <SendRecovery failure={recovery.failure} others={recovery.others} retry={() => void send({ given: recovery.failure?.text, retry: recovery.failure })}
         dismiss={recovery.dismiss} focus={() => { if (!isTouch()) composer.current?.focus(); }} disabled={sending || stopping || images.uploading || images.interrupted} />
       {undoable && <UndoFresh key={undoable} bot={bot} id={undoable} onDone={reload} />}
-      <ChatComposer speechDraft={setDraft} pickers={<>{picker.list(label)}{at.popup}</>} extra={at.extra} phone={phone} target={composer} images={images} draft={draft} setDraft={setDraft}
-        running={running} stopping={stopping} onStop={stop} onSend={() => { if (isTouch()) composer.current?.blur(); void send(); }} sendOff={sending} context={null}
+      <ChatComposer speechDraft={setDraft} pickers={<>{picker.list(label)}{at.popup}
+        {mark && <div className="shared-for"><span>Shared, for <b>{label}</b></span>
+          {retry && <button type="button" className="btn" disabled={!settled} onClick={() => window.dispatchEvent(new CustomEvent(RETRY_SHARE, { detail: retry.id }))}>Try again</button>}
+          <button type="button" className="btn" disabled={!settled || images.uploading || !!retry || sending}
+            onClick={() => window.dispatchEvent(new CustomEvent(MOVE_SHARE, { detail: { key, bot, id: mark.id, text: draft } }))}>Change</button>
+        </div>}</>} extra={at.extra} phone={phone} target={composer} images={images} draft={draft} setDraft={setDraft}
+        running={running} stopping={stopping} onStop={stop} onSend={() => { if (isTouch()) composer.current?.blur(); void send(); }} sendOff={sending} settling={!settled} context={null}
         hint={<KeyHint keys="C" inset className="qc-compose-hint" />}
         field={{
           placeholder: `Message ${label}`,

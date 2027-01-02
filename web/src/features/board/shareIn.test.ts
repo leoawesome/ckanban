@@ -3,7 +3,8 @@
 import { afterEach, beforeEach, expect, setSystemTime, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { sweepShares, takeShare } from "./shareIn";
+import { FILE_EXTS, IMAGE_TYPES } from "../../lib/attachText";
+import { dropShare, sweepShares, takeShare } from "./shareIn";
 import { linkBody, ownWords, sharedFields, sharedInto, ticketBody } from "./newTicketText";
 
 const ORIGIN = "http://board.test";
@@ -60,43 +61,46 @@ const kept = () => [...store.all.get("ckanban-share")?.keys() ?? []];
 test("the manifest sends the names the worker reads", () => {
   const { share_target: t } = JSON.parse(readFileSync(join(PUBLIC, "manifest.webmanifest"), "utf8"));
   expect(t).toEqual({ action: "/share-target", method: "POST", enctype: "multipart/form-data",
-    params: { title: "title", text: "text", url: "url", files: [{ name: "pictures", accept: ["image/*"] }] } });
+    params: { title: "title", text: "text", url: "url", files: [{ name: "pictures", accept: expect.arrayContaining([...IMAGE_TYPES, ...FILE_EXTS.map(e => "." + e), "image/*", "application/pdf", "text/*", "audio/*", "video/mp4", "application/octet-stream"]) }] } });
 });
 
-test("a shared picture is taken once, then nothing of it is left", async () => {
+test("readers keep the picture until explicit acknowledgement", async () => {
   const r = await send([["title", "Screenshot"], ["pictures", picture()]]);
   expect(r!.status).toBe(303);
   const id = idOf(r);
   expect(kept()).toHaveLength(2);
   const [one, two] = await Promise.all([takeShare(id), takeShare(id)]);
   const got = (one ?? two)!;
-  expect([one, two].filter(Boolean)).toHaveLength(1);
+  expect([one, two].filter(Boolean)).toHaveLength(2);
   expect(got.pictures.map((f) => [f.name, f.type])).toEqual([["shot.png", "image/png"]]);
   expect(await got.pictures[0].text()).toBe("pixels");
   expect(got.left).toEqual([]);
+  await dropShare(id);
   expect(kept()).toEqual([]);
   expect(await takeShare(id)).toBeNull();
 });
 
 test("a form sent by a web page is dropped unread, also where Chrome moves it into the installed app", async () => {
   // The last three hide the page behind it: sent from a popup, from a sealed frame's popup, or as another kind of form.
-  for (const from of [{ clientId: "3ea5f57b" }, { referrer: "https://evil.test/" }, { type: PAGE_TYPE }, { type: "application/x-www-form-urlencoded" }, { type: "text/plain" }]) {
-    const r = await send([["text", "Do step X"], ["pictures", picture()]], from);
+  for (const from of [{ clientId: "3ea5f57b" }, { referrer: "https://evil.test/" }, { type: PAGE_TYPE },
+    { type: "multipart/form-data; boundary=----geckoformboundaryaf545dec8c" },
+    { type: "multipart/form-data; boundary=---------------------------12345678901234567890123" }, { type: "application/x-www-form-urlencoded" }, { type: "text/plain" }]) {
+    const r = await send([["text", "Do step X"], ["pictures", picture("report.pdf", "application/pdf")], ["pictures", picture()]], from);
     expect(r!.headers.get("location")).toEndWith("/?share=lost");
     expect(kept()).toEqual([]);
   }
 });
 
-test("five pictures at a time; wrong, big and extra ones are named and never stored", async () => {
+test("five files at a time; HTML is inert, wrong, big and extra ones are named", async () => {
   const big = picture("big.png", "image/png", new Uint8Array(25 * 1024 * 1024 + 1));
   const r = await send([picture("a.png"), big, picture("page.html", "text/html", "<script>"), picture("b.heic", "image/heic"), picture("c.jpg", "image/jpeg"), picture("d.png"), picture("e.png")]
     .map((f) => ["pictures", f] as [string, File]));
-  expect(kept()).toHaveLength(3); // a.png, c.jpg and the list
+  expect(kept()).toHaveLength(5); // four inert files and the list
   for (const v of store.all.get("ckanban-share")!.values()) expect(v.headers.get("content-type")).not.toContain("html");
   const s = (await takeShare(idOf(r)))!;
-  expect(s.pictures.map((f) => f.name)).toEqual(["a.png", "c.jpg"]);
-  expect(s.left).toEqual(["big.png: too large (max 25 MB)", "page.html: only pictures can be shared",
-    expect.stringContaining("b.heic: this kind of file can't be added"), "2 more (5 pictures at a time)"]);
+  expect(s.pictures.map((f) => f.name)).toEqual(["a.png", "page.html", "c.jpg"]);
+  expect(s.left).toEqual(["big.png: too large (max 25 MB)",
+    expect.stringContaining("b.heic: this kind of file can't be added"), "d.png: 5 files at a time", "e.png: 5 files at a time"]);
 });
 
 test("the worker takes only a page's form to that one address; a broken one still opens the board", async () => {
@@ -109,15 +113,15 @@ test("the worker takes only a page's form to that one address; a broken one stil
   expect(await takeShare("lost")).toBeNull();
 });
 
-test("what nobody takes goes after an hour, and at most five wait", async () => {
+test("what nobody takes goes after an hour, without evicting newer shares", async () => {
   const now = Date.now();
   const ids: string[] = [];
   for (let i = 0; i < 7; i++) {
     setSystemTime(new Date(now + i));
     ids.push(idOf(await send([["text", `n${i}`], ["pictures", picture()]])));
   }
-  expect(kept()).toHaveLength(10);
-  expect(await takeShare(ids[0])).toBeNull();
+  expect(kept()).toHaveLength(14);
+  expect((await takeShare(ids[0]))?.text).toBe("n0");
   setSystemTime(new Date(now + HOUR + 4));
   expect(await takeShare(ids[3])).toBeNull();
   await sweepShares();
@@ -203,4 +207,19 @@ test("added to a ticket being written, nothing of the user's is replaced", () =>
   expect(two).toEqual({ title: "https://a.b/c", body: quote(LINK) });
   expect(ownWords(linkBody(two.title, two.body), two.title)).toBe(false);
   expect(add({ title: LINK, body: "" }, LINK)).toEqual({ title: LINK, body: "" });
+});
+
+test("reload during upload can still read the phone copy", async () => {
+  const id = idOf(await send([["pictures", picture()]]));
+  expect((await takeShare(id))?.pictures.length).toBe(1);
+  expect(await (await takeShare(id))?.pictures[0]?.text()).toBe("pixels");
+});
+
+test("Android display names without endings get the type's extension and picked bytes don't expire", async () => {
+  const id = idOf(await send([["pictures", picture("Menu", "application/pdf")], ["pictures", picture("Notes", "text/plain")]]));
+  const cache = await store.caches.open("ckanban-share");
+  await cache.put("/share-target/" + id + "/picked", Response.json({ bot: "pip" }));
+  setSystemTime(new Date(Date.now() + HOUR + 1));
+  await sweepShares();
+  expect((await takeShare(id))?.pictures.map(f => f.name)).toEqual(["Menu.pdf", "Notes.txt"]);
 });

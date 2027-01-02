@@ -19,18 +19,19 @@ function useSizeLine(stored: string | null, type: string): string {
   return size === null ? type : `${type} · ${formatSize(size)}`;
 }
 
-function Chip({ file, onRemove }: { file: DraftFile; onRemove: () => void }) {
+function Chip({ file, failed, onRemove }: { file: DraftFile; failed?: boolean; onRemove: () => void }) {
+  const uploading = file.state === "uploading" && !failed;
   const kind = fileKind(file.name);
   const sizeLine = useSizeLine(file.state === "done" ? file.stored : null, kind.type);
   return (
-    <div className={`file-card${file.state === "uploading" ? " uploading" : ""}`}>
+    <div className={`file-card${uploading ? " uploading" : ""}`}>
       <span className={`file-tile ${kind.cls}`}>{kind.tile}</span>
       <span className="file-meta">
         <span className="file-name" title={file.name}>{file.name}</span>
-        {file.state === "uploading" ? <span className="file-bar"><i /></span> : <span className="file-size">{sizeLine}</span>}
+        {uploading ? <span className="file-bar"><i /></span> : <span className="file-size">{failed ? "Didn't upload" : sizeLine}</span>}
       </span>
-      <button type="button" className="file-btn" title={file.state === "uploading" ? "Cancel upload" : "Remove"}
-        aria-label={file.state === "uploading" ? `Cancel uploading ${file.name}` : `Remove ${file.name}`}
+      <button type="button" className="file-btn" title={uploading ? "Cancel upload" : "Remove"}
+        aria-label={uploading ? `Cancel uploading ${file.name}` : `Remove ${file.name}`}
         onMouseDown={(e) => e.preventDefault()} onClick={onRemove}>✕</button>
     </div>
   );
@@ -41,8 +42,9 @@ function Chip({ file, onRemove }: { file: DraftFile; onRemove: () => void }) {
  * drops its line from the text. While it uploads the tile is dimmed with a moving bar and its ✕ cancels the upload.
  * A photo that arrived incomplete keeps its tile, with the words beside it.
  */
-function PhotoTile({ photo, n, broken, locked, onOpen, onRemove, onBroken }: {
+function PhotoTile({ photo, failed, n, broken, locked, onOpen, onRemove, onBroken }: {
   photo: DraftPhoto;
+  failed?: boolean;
   n: number;
   broken: boolean;
   locked?: boolean;
@@ -50,15 +52,15 @@ function PhotoTile({ photo, n, broken, locked, onOpen, onRemove, onBroken }: {
   onRemove: () => void;
   onBroken: (src: string) => void;
 }) {
-  const uploading = photo.state === "uploading";
+  const uploading = photo.state === "uploading" && !failed;
   const noteId = useId();
   const incomplete = photo.state === "done" && incompletePhotos.has(photo.src);
   const tile = (
     <div className={`draft-photo${uploading ? " uploading" : ""}`}>
       {photo.state === "uploading"
-        ? <div className="qthumb draft-thumb" role="img" aria-label={`Photo ${n}, uploading`}>
+        ? <div className="qthumb draft-thumb" role="img" aria-label={uploading ? `Photo ${n}, uploading` : `Photo ${n}`}>
             <span className="qthumb-broken" aria-hidden><ImageIcon size={20} /></span>
-            <span className="file-bar" aria-hidden><i /></span>
+            {uploading && <span className="file-bar" aria-hidden><i /></span>}
           </div>
         : <button type="button" className="qthumb draft-thumb"
             // iPhone Safari doesn't focus a tapped button: focus it, so closing the viewer brings focus back here.
@@ -74,11 +76,11 @@ function PhotoTile({ photo, n, broken, locked, onOpen, onRemove, onBroken }: {
         onMouseDown={(e) => e.preventDefault()} onClick={onRemove}><span aria-hidden>✕</span></button>
     </div>
   );
-  if (!incomplete) return tile;
+  if (!incomplete && !failed) return tile;
   return (
     <div className="draft-photo-row">
       {tile}
-      <span className="draft-photo-note" id={noteId} role="status">This photo is incomplete. Pick it again, or send it as it is.</span>
+      <span className="draft-photo-note" id={noteId} role="status">{failed ? "Didn't upload" : "This photo is incomplete. Pick it again, or send it as it is."}</span>
     </div>
   );
 }
@@ -124,7 +126,7 @@ function useRow(tokens: string[]) {
  * viewer with the box's photos) and a chip for each other file. ✕ removes the line from the text or cancels the upload.
  * One row that slides sideways, so many files never push the box's button off the screen.
  */
-export function AttachmentChips({ text, images, locked }: { text: string; images: Pick<ReturnType<typeof useImagePaste>, "remove">; /** The box is off: nothing can be taken out. */ locked?: boolean }) {
+export function AttachmentChips({ text, images, locked }: { text: string; images: Pick<ReturnType<typeof useImagePaste>, "remove"> & { failed?: ReadonlySet<string> }; /** The box is off: nothing can be taken out. */ locked?: boolean }) {
   const [open, setOpen] = useState<number | null>(null);
   const [broken, setBroken] = useState<ReadonlySet<string>>(() => new Set());
   const fail = (src: string) => setBroken((s) => (s.has(src) ? s : new Set(s).add(src)));
@@ -147,12 +149,13 @@ export function AttachmentChips({ text, images, locked }: { text: string; images
           seen.set(token, nth + 1);
           const key = `${token}-${nth}`;
           const remove = () => { removing(i); images.remove(token); };
-          if (a.kind === "file") return <Chip key={key} file={a.file} onRemove={remove} />;
+          const failed = images.failed?.has(token);
+          if (a.kind === "file") return <Chip key={key} failed={failed} file={a.file} onRemove={remove} />;
           const p = a.photo;
           const n = ++photoN;
           // Its own place among the uploaded photos.
           const at = p.state === "done" ? readyN++ : -1;
-          return <PhotoTile key={key} photo={p} n={n} locked={locked} broken={p.state === "done" && broken.has(p.src)} onBroken={fail}
+          return <PhotoTile key={key} failed={failed} photo={p} n={n} locked={locked} broken={p.state === "done" && broken.has(p.src)} onBroken={fail}
             onOpen={() => at >= 0 && setOpen(at)} onRemove={remove} />;
         })}
       </div>

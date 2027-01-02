@@ -14,12 +14,13 @@ import { boardStarter, startLabel, startsFirst, readsThen } from "./startWords";
 import { Select } from "../../components/Select";
 import { DescriptionEditor } from "../ticket/DescriptionEditor";
 import { useImagePaste } from "../../lib/imagePaste";
-import { keepDraft, keptDraft, lostWords, type Lost, type SharedFiles } from "./shareIn";
+import { dropShare, keepDraft, keptDraft, lostWords, type Lost, type SharedFiles } from "./shareIn";
 import { AlreadyMade, ALREADY, dropUnsent, expired, followUnsent, GONE, here, putUnsent, SAFE, TOO_OLD, wordsOf, type TicketForm, type Unsent } from "./unsentTicket";
 import type { Reopened } from "./useUnsentTicket";
 import { ALERT_OPENS } from "../helper/push";
 import { refused } from "../../lib/refused";
-import { useSettled, type SharedForm } from "./useShareIn";
+import { upload } from "./shareDelivery";
+import { ticketSnapshot, useSettled, type SharedForm } from "./useShareIn";
 import { afterBackSteps } from "../../app/backEntry";
 import { orderBoards } from "../../lib/boardOrder";
 import { firstWords, linkTicket, picturesOnly, ticketBody, ownWords } from "./newTicketText";
@@ -38,7 +39,7 @@ function effortLabel(value: string) {
   return value === "xhigh" ? "Extra high" : value.charAt(0).toUpperCase() + value.slice(1);
 }
 
-export function NewTicketDialog({ initial, reopened, shared, slug, profile, boards = [], onBoard, mates, onAddMate, onSetup, onClose, onOpenTicket, onCreate }: {
+export function NewTicketDialog({ initial, reopened, shared, slug, profile, boards = [], onBoard, mates, onAddMate, onSetup, onClose, onPutAway, onOpenTicket, onCreate }: {
   initial?: { title: string; body: string; teammate?: string; files?: string; mode?: TicketMode; lost?: Lost };
   /** A save of this form that got no answer (useUnsentTicket.ts): it opens as it was. */
   reopened?: Reopened;
@@ -60,6 +61,7 @@ export function NewTicketDialog({ initial, reopened, shared, slug, profile, boar
   /** Nobody has been picked yet: setup's first teammate, over this form. */
   onSetup: () => void;
   onClose: () => void;
+  onPutAway?: () => void;
   /** The ticket an earlier try had made, after this form closed. */
   onOpenTicket?: (id: string) => void;
   /** `requestId`: this ticket's id for every try. `changed`: an earlier try may have gone in with other words; if it
@@ -77,7 +79,41 @@ export function NewTicketDialog({ initial, reopened, shared, slug, profile, boar
   const noteRef = useRef<HTMLTextAreaElement>(null);
   const [note, setNote] = useState(start?.body ?? "");
   const [files, setFiles] = useState(start?.files ?? "");
-  const images = useImagePaste(setNote, setFiles);
+  const pasted = useImagePaste(setNote, setFiles);
+  const delivery = shared?.delivery;
+  const [retry, setRetry] = useState(0);
+  const [failure, setFailure] = useState("");
+  const [finished, setFinished] = useState(!delivery);
+  const images = { ...pasted, uploading: pasted.uploading || !finished };
+  // Keep the form and its file slots together until every remaining slot has a board link.
+  const slot = delivery?.parts.find(p => (note + files).includes(p.token));
+  useLayoutEffect(() => {
+    if (!delivery || finished) return;
+    try { localStorage.setItem(ticketSnapshot(delivery.id), JSON.stringify({ title: subject, body: note, files, mode })); }
+    catch { setFailure("Couldn't save the form on this phone."); }
+  }, [subject, note, files, mode, retry]);
+  useEffect(() => {
+    if (!delivery || finished || failure) return;
+    const abort = new AbortController();
+    const part = slot;
+    const run = async () => {
+      if (part) {
+        const file = delivery.files[part.index];
+        if (!file) throw new Error("The file isn't available.");
+        const link = await upload(file, abort.signal);
+        if (!abort.signal.aborted) (part.token.startsWith("!") ? setNote : setFiles)(v => v.replace(part.token, () => link));
+        return;
+      }
+      if (!checkpoint.current()) throw new Error("Couldn't keep the draft. Free some space and try again.");
+      await dropShare(delivery.id);
+      if (abort.signal.aborted) return;
+      localStorage.removeItem(ticketSnapshot(delivery.id));
+      delivery.done();
+      setFinished(true);
+    };
+    void run().catch(e => { if (!abort.signal.aborted) setFailure(e.message); });
+    return () => abort.abort();
+  }, [delivery, retry, failure, finished, slot?.token]);
   const body = ticketBody(note, files);
   const added = useRef(false);
   useEffect(() => {
@@ -101,14 +137,18 @@ export function NewTicketDialog({ initial, reopened, shared, slug, profile, boar
   // Sharing from another app opens the board anew, in place of this window, and a reload ends it: what is typed here is
   // offered back then.
   const typed = useRef<Parameters<typeof keepDraft>[0]>(() => null);
-  typed.current = () => (busy || unsent.current ? null : { profile: slug, title: subject, body: note, files, outside, lost });
+  typed.current = () => ((!finished && !!slot) || busy || unsent.current ? null : { profile: slug, title: subject, body: note, files, outside, lost });
   const formNow = useRef<() => TicketForm>(null!);
   const closeForm = useRef(onClose);
-  closeForm.current = onClose;
+  closeForm.current = onPutAway ?? onClose;
   /** Closes the form without a question; its words wait for the next one. */
   const putAway = useRef(() => {});
-  useEffect(() => {
+  const checkpoint = useRef<() => boolean | undefined>(() => false);
+  const clearCheckpoint = useRef(() => {});
+  useLayoutEffect(() => {
     const endDraft = keepDraft(() => typed.current(), kept);
+    checkpoint.current = endDraft.checkpoint;
+    clearCheckpoint.current = endDraft.drop;
     const follow = followUnsent(() => unsent.current && { unsent: unsent.current, form: formNow.current() });
     if (reopened) {
       dropUnsent(reopened.unsent);
@@ -128,6 +168,9 @@ export function NewTicketDialog({ initial, reopened, shared, slug, profile, boar
       endDraft();
     };
   }, []);
+  useLayoutEffect(() => {
+    if (outside && finished && shared && !busy && !unsent.current) checkpoint.current();
+  }, [subject, note, files, outside, finished, busy]);
   const [emptying, setEmptying] = useState(false);
   const startEmpty = () => {
     for (const token of uploadTokens(note + files)) images.remove(token);
@@ -244,6 +287,7 @@ export function NewTicketDialog({ initial, reopened, shared, slug, profile, boar
       if (old) throw Object.assign(new Error(TOO_OLD), { settled: true });
       // Before the request: the phone may put the app away at any moment.
       putUnsent(unsent.current = sending);
+      if (shared) clearCheckpoint.current();
       try {
         await create(signal);
         // An answer that came as the time ran out: the form says it is open, so it stays open.
@@ -281,6 +325,8 @@ export function NewTicketDialog({ initial, reopened, shared, slug, profile, boar
           </p>
         )}
         {outside && <p id="new-ticket-shared" className="new-ticket-shared">Shared from another app, check it before you start.</p>}
+        {failure && <div className="form-error" role="alert">{failure} <button type="button" className="btn" disabled={!settled}
+          onClick={() => { setFailure(""); setRetry(n => n + 1); }}>Try again</button></div>}
         {lost && <p id="new-ticket-lost" className="new-ticket-shared">{lostWords(lost)}</p>}
         {pickBoard && (
           <fieldset disabled={boardLocked} key={"board:" + boardLocked} style={{ display: "contents" }} {...(boardLocked && { inert: "" })}>

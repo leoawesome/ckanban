@@ -132,3 +132,9 @@ export function sharedInto(own: TicketFields, s: Share): TicketFields {
   const title = own.title.trim() ? own.title : link;
   return { title, body: [own.body, quoted([title.trim() === link ? "" : link, ...words])].filter((t) => t.trim()).join("\n\n") };
 }
+
+/** In chat even a link belongs inside the outside quote. */
+export function sharedMessage(s: Share) {
+  const { link, words } = shareParts(s);
+  return quoted([link, ...words]);
+}

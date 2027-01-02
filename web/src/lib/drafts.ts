@@ -1,3 +1,4 @@
+import { editBox } from "./shareMarks";
 /** Unsent input saved in localStorage (kept free of React/DOM so it can be unit tested). */
 
 export type Store = Pick<Storage, "getItem" | "setItem" | "removeItem" | "key" | "length">;
@@ -45,7 +46,15 @@ export function loadSaved<T>(store: Store | null, key: string): T | null {
 
 export function save(store: Store | null, key: string, value: unknown, now = Date.now()) {
   try {
-    store?.setItem(key, JSON.stringify({ v: value, at: now }));
+    // Unmounted chat uploads and dictation also edit the text. Keep its share boundaries.
+    let marks;
+    if (key.includes(".chatpage-") && typeof value === "string") {
+      try {
+        const old = JSON.parse(store?.getItem(key) || "{}");
+        marks = editBox(old, value).marks;
+      } catch { /* replace unreadable draft */ }
+    }
+    store?.setItem(key, JSON.stringify({ v: value, at: now, marks }));
   } catch {}
 }
 
@@ -67,7 +76,16 @@ export function prune(store: Store | null, now = Date.now()) {
       try {
         at = Number(JSON.parse(store.getItem(key) ?? "").at) || 0;
       } catch {}
-      if (now - at > MAX_AGE) stale.push(key);
+      if (now - at > MAX_AGE) {
+        if (key.includes(".chatpage-")) {
+          try {
+            const box = JSON.parse(store.getItem(key) || "{}");
+            if (box.marks?.some((m: { parts: { token: string }[] }) =>
+              m.parts.some(p => p.token.includes("#upload-") || p.token.startsWith("![uploading image ")))) continue;
+          } catch { /* unreadable */ }
+        }
+        stale.push(key);
+      }
     }
     stale.forEach((k) => store.removeItem(k));
   } catch {}

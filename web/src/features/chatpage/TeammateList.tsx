@@ -1,5 +1,6 @@
 import { DndContext, DragOverlay, MouseSensor, useDraggable, useDroppable, useSensor, useSensors, type CollisionDetection } from "@dnd-kit/core";
-import { Fragment, useState, type ReactNode } from "react";
+import { boxKey, sharedLabel, useBox } from "../board/sharedDraft";
+import { createContext, useContext, Fragment, useState, type ReactNode } from "react";
 import { afterBackSteps } from "../../app/backEntry";
 import { ChevronDownIcon, GearIcon, PlusIcon, StarIcon } from "../../components/icons";
 import { Modal } from "../../components/Modal";
@@ -92,6 +93,7 @@ function leadWords(needs: number, working: number): RowStatus | null {
 
 const onTickets = (n: number) => `on ${n} ${n === 1 ? "ticket" : "tickets"}`;
 
+const DraftHome = createContext("");
 interface MateProps { c: PageChat; tickets: PageTicket[] | null; open: boolean; /** Everybody in the list, for the main one's count. */ mates?: ReadonlySet<string> }
 
 /** The face, with a blue dot while it works on a ticket. The name with its count or dot, then what waits or runs, the last message and its time. Which model it runs on and
@@ -102,8 +104,11 @@ function RowInside({ c, tickets, open, mates }: MateProps) {
   const works = tickets ? worksOn(tickets, c.bot).length : 0;
   const asked = asking(questions, c.bot), ask = askNow(c, tickets, asked, mates);
   const said = c.running ? { text: "Writing…", status: null } : lastLine(c, tickets);
-  const status = leadWords((n?.needs ?? 0) + asked.length, works) ?? said.status;
-  const needs = status?.kind === "needs", text = needs && !c.running && ask ? oneLine(ask) : said.text;
+  const mark = useBox(boxKey(useContext(DraftHome), c.bot)).marks?.at(-1);
+  const lead = leadWords((n?.needs ?? 0) + asked.length, works);
+  const unsent = mark && !c.running && lead?.kind !== "needs";
+  const status = unsent ? { kind: "rest", words: "Not sent" } : lead ?? said.status;
+  const needs = status?.kind === "needs", text = unsent ? sharedLabel(mark) : needs && !c.running && ask ? oneLine(ask) : said.text;
   const model = modelWords(c.runsOn), replied = unread(c, open);
   return <>
     <span className="chatp-mate-face"><MateFace who={c.bot} size={40} />{works > 0 && <span className="chatp-works" />}</span>
@@ -198,7 +203,7 @@ function MateRows({ page, chat, tickets, onPick, settings }: Mates & { settings?
   const others = list.filter((c) => c !== main);
   const dragged = others.find((c) => c.bot === drag) ?? null;
   const rows = (
-    <div className={`chatp-mates-list${dragged ? " dragging" : ""}`} {...hold}>
+    <DraftHome.Provider value={page.state?.home ?? ""}><div className={`chatp-mates-list${dragged ? " dragging" : ""}`} {...hold}>
       {main && <MainTile c={main} tickets={tickets} mates={new Set(list.map((c) => c.bot))} open={main.bot === chat?.bot} onPick={onPick} dragged={dragged} />}
       {main && main.bot === chat?.bot && settings}
       {byBoard(others).map(({ slug, name, chats }) => (
@@ -212,7 +217,7 @@ function MateRows({ page, chat, tickets, onPick, settings }: Mates & { settings?
           ))}
         </Fragment>
       ))}
-    </div>
+    </div></DraftHome.Provider>
   );
   if (settings) return rows;
   return (

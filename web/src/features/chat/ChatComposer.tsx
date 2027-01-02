@@ -11,6 +11,8 @@ import { SendOrStop } from "./ConvTurn";
 
 type Props = Pick<ComponentProps<typeof ImagePickButton>, "images" | "target" | "extra"> &
   Pick<ComponentProps<typeof SendOrStop>, "running" | "stopping" | "onStop" | "onSend" | "sendOff"> & {
+    /** A fresh outside share disables Send without announcing a send in progress. */
+    settling?: boolean;
     speechDraft?: SpeechDraft;
     speechFace?: string;
     phone: boolean;
@@ -68,7 +70,7 @@ function useRemovedLine(draft: string, images: Props["images"], target: Props["t
 
 /** Each chat owns its draft, uploads, keyboard shortcuts and send rules. */
 export function ChatComposer({ images, target, extra, running, stopping, onStop, onSend, sendOff,
-  speechDraft, speechFace, phone, draft, setDraft, field, hint, context, meta, pickers, warning, aside }: Props) {
+  settling, speechDraft, speechFace, phone, draft, setDraft, field, hint, context, meta, pickers, warning, aside }: Props) {
   const editor = useImageField(draft, target, images, true, useRemovedLine(draft, images, target));
   const errorId = useId();
   const speech = useSpeechControls(images.key, speechDraft, target, field.disabled, speechFace);
@@ -97,7 +99,7 @@ export function ChatComposer({ images, target, extra, running, stopping, onStop,
         {context}
         <span className="composer-actions">
           <SendOrStop microphone={speech.button} running={running && !aside} hasDraft={!!draft.trim()} stopping={stopping} onStop={onStop} onSend={onSend}
-            sendOff={sendOff || images.interrupted} sending={sendOff && !stopping} uploading={images.uploading} label={aside ? (aside.busy ? "Asking…" : "Ask aside") : undefined} busy={aside?.busy} keyHint={phone ? null : <KeyHint keys="↵" />} />
+            sendOff={sendOff || settling || images.interrupted} sending={sendOff && !stopping} uploading={images.uploading} label={aside ? (aside.busy ? "Asking…" : "Ask aside") : undefined} busy={aside?.busy} keyHint={phone ? null : <KeyHint keys="↵" />} />
         </span>
         {!phone && meta && <span className="composer-meta">{meta}</span>}
       </div>

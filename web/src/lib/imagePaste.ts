@@ -40,11 +40,11 @@ export function useImagePaste(setValue: Dispatch<SetStateAction<string>>, placem
   const edit = (el: HTMLTextAreaElement, f: (v: string, start: number, end: number) => Edit, picked = false) =>
     setValue((v) => {
       const shown = el.value;
-      const before = imageNote(v);
+      const before = imageNote(v, chat?.failed);
       const start = mapIndex(shown, before.text, el.selectionStart);
       const end = mapIndex(shown, before.text, el.selectionEnd);
       const r = f(v, imageIndex(before, start, true, start !== end), imageIndex(before, end, true));
-      const after = imageNote(r.value);
+      const after = imageNote(r.value, chat?.failed);
       caret.current = { el, value: after.text, start: imageIndex(after, r.start, false),
         end: imageIndex(after, r.end, false), picked };
       return r.value;
@@ -61,7 +61,7 @@ export function useImagePaste(setValue: Dispatch<SetStateAction<string>>, placem
   const tokens = chat ? uploadTokens(chat.text) : [];
   const previous = useRef(chat);
   const requests = key ? pendingUploads.get(key) : undefined;
-  const abandoned = tokens.filter(t => !requests?.has(t));
+  const abandoned = tokens.filter(t => !requests?.has(t) && !chat?.resumable?.includes(t));
   const damaged = requests && chat ? [...requests.keys()].filter(t => !chat.text.includes(t)) : [];
   const [warning, setWarning] = useState<string | null>(null);
   const noticeKey = key + ".upload-interrupted";
@@ -265,8 +265,9 @@ export function useImagePaste(setValue: Dispatch<SetStateAction<string>>, placem
 
   return {
     key, handlers, zone, pick, shoot, remove, restore, error: warning && error ? `${error}. ${warning}` : warning ?? error, dragOver,
-    uploading: chat ? !!requests?.size || tokens.length > 0 : uploading,
-    interrupted: !!warning,
+    failed: chat?.failed,
+    uploading: chat ? !!requests?.size || tokens.some(t => !chat.failed?.has(t)) : uploading,
+    interrupted: !!warning || !!chat?.failed?.size,
     /** The files `error` names as left out, for `pick`'s `left` in a form that takes this one's place. */
     leftOut: () => (error ? failures.current.filter((f) => f.startsWith(NOT_ADDED)).map((f) => f.slice(NOT_ADDED.length)) : []),
     clearError: () => {

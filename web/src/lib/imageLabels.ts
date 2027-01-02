@@ -76,7 +76,7 @@ function replaceRange(prev: Note, start: number, end: number, inserted: string):
 
 // Keep Markdown in saved drafts and messages. Only the textarea sees labels: "[Image 1]", "[prices.pdf]", and
 // "[prices.pdf 2]" for a second file of that name. No two are the same, as editNote finds them by their words.
-export function imageNote(markdown: string): Note {
+export function imageNote(markdown: string, failed?: ReadonlySet<string>): Note {
   let offset = 0, text = "";
   const images = photosAt(markdown).map(({ at, p }, i) => ({ at, token: p.token, label: `[Image ${i + 1}]` }));
   const taken = new Set(images.map(p => p.label));
@@ -85,7 +85,7 @@ export function imageNote(markdown: string): Note {
     let n = 1;
     while (taken.has(label(n))) n++;
     taken.add(label(n));
-    return { at, token: f.token, name: f.name, label: f.state === "uploading" ? `[Uploading ${label(n).slice(1, -1)}…]` : label(n) };
+    return { at, token: f.token, name: f.name, label: f.state === "uploading" && !failed?.has(f.token) ? `[Uploading ${label(n).slice(1, -1)}…]` : label(n) };
   });
   const photos = [...images, ...files].sort((a, b) => a.at - b.at).map((p): Photo => {
     text += markdown.slice(offset, p.at);
@@ -126,8 +126,8 @@ export function imageIndex(note: Note, index: number, toMarkdown: boolean, range
  * rewritten (the labels left were numbered again, a backspace took a whole label).
  * `onDrop` (chats): the finished photos and files that typing or deleting just took out of the text.
  */
-export function useImageField(markdown: string, ref: RefObject<HTMLTextAreaElement>, uploads?: { key?: string; remove: (token: string) => void }, chat = false, onDrop?: (gone: Photo[]) => void) {
-  const note = uploads ? imageNote(markdown) : { text: markdown, photos: [] };
+export function useImageField(markdown: string, ref: RefObject<HTMLTextAreaElement>, uploads?: { key?: string; failed?: ReadonlySet<string>; remove: (token: string) => void }, chat = false, onDrop?: (gone: Photo[]) => void) {
+  const note = uploads ? imageNote(markdown, uploads.failed) : { text: markdown, photos: [] };
   const caret = useRef<number>();
   useLayoutEffect(() => {
     if (caret.current !== undefined) ref.current?.setSelectionRange(caret.current, caret.current);
@@ -164,7 +164,7 @@ export function useImageField(markdown: string, ref: RefObject<HTMLTextAreaEleme
     own.current = next;
     // Cmd+Z leaves what came back selected: the next letter would take it out again.
     const at = changed.caret ?? (back.length ? el?.selectionEnd : el?.selectionStart);
-    caret.current = at === undefined ? at : imageIndex(imageNote(next), imageIndex(changed, at, true), false);
+    caret.current = at === undefined ? at : imageIndex(imageNote(next, uploads?.failed), imageIndex(changed, at, true), false);
     return next;
   }
   return { text: note.text, read };
