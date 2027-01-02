@@ -355,7 +355,7 @@ describe("dreaming: a night", () => {
       const x = await day();
       return x.nights.length > cut && x.nights.at(-1).state !== "running" && x;
     }, 30_000, "the night that catches up");
-    expect(v.nights[cut - 1]).toMatchObject({ state: "failed", error: { code: "stopped", text: "The board stopped while the night was running." } });
+    expect(v.nights[cut - 1]).toMatchObject({ state: "failed", error: { code: "stopped", text: "The board stopped before Dreaming was done." } });
     expect(v.nights[cut]).toMatchObject({ state: "nothing", boardsRead: 1, messages: 2 });
     const s = (await d.api("GET", "/api/dreaming")).data;
     expect(Date.parse(s.nextAt)).toBeGreaterThan(Date.now());

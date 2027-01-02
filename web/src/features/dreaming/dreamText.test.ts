@@ -17,7 +17,8 @@ test("the line under the date, for each way a night can end", () => {
   expect(dayLine(day({ state: "nothing", boards: [], nights: [night({ state: "nothing", messages: 1, boardsRead: 1, weekPercent: null })] })))
     .toBe("Nothing to change. Read 1 message on 1 board, took 9 minutes.");
   expect(dayLine(day({ state: "idle", boards: [] }))).toBe("Nothing new. No AI was started.");
-  const failed = (code: "limit" | "no_ai", text: string) => day({ state: "failed", boards: [], nights: [night({ state: "failed", error: { code, text } })] });
+  const failed = (code: "limit" | "no_ai" | "stopped", text: string) => day({ state: "failed", boards: [], nights: [night({ state: "failed", error: { code, text } })] });
+  expect(dayLine(failed("stopped", "The board stopped while the night was running."))).toBe("The board stopped before Dreaming was done.");
   expect(dayLine(failed("limit", "Claude was at its limit"))).toBe("Stopped halfway. Claude was at its limit.");
   expect(dayLine(failed("no_ai", "Nobody is signed in."))).toBe("Couldn’t start. Nobody is signed in.");
   expect(dayLine(day({ state: "running", nights: [night({ state: "running", endedAt: null })] }))).toStartWith("A night is running now, since ");

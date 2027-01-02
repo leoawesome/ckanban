@@ -48,6 +48,7 @@ export function dayLine(d: DreamDay): string {
   const last = d.nights[d.nights.length - 1];
   if (d.state === "running") return `A night is running now, since ${clock(new Date(last.at))}.`;
   if (d.state === "failed") {
+    if (last.error?.code === "stopped") return "The board stopped before Dreaming was done.";
     const head = last.error?.code === "no_ai" ? "Couldn’t start" : last.error?.code === "failed" ? "Didn’t finish" : "Stopped halfway";
     return `${head}. ${last.error?.text ? sentence(last.error.text) : "The reason isn’t known."}`;
   }

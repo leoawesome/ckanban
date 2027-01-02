@@ -16,8 +16,9 @@ const earlier = (a: ActivityRow, b: ActivityRow) => a.at > b.at || (a.at === b.a
 
 // Several round keys and the eventual ticket row can point at the same card.
 // Sent messages open in place and keep their own keys.
+const cardId = (board: string, id: string) => "card:" + board + "/" + id;
 function lineId(row: ActivityRow) {
-  if (row.open.to === "ticket") return "card:" + row.open.board + "/" + row.open.id;
+  if (row.open.to === "ticket") return cardId(row.open.board, row.open.id);
   return row.fold ? day(row.at) + "/" + row.fold : row.key;
 }
 
@@ -34,11 +35,22 @@ export class HistoryList {
   top = 0;
   showAll = false;
   working?: WorkingItem[];
+  needsYou = new Set<string>();
   rules: AlwaysOk[] | null = null;
   before: string | null = null;
   loaded = false;
   missing: ActivityKind[] = [];
   constructor(readonly kind: Filter = "all") {}
+
+  updateNeedsYou(items: WorkingItem[]) {
+    const next = new Set<string>();
+    for (const item of items) {
+      if (item.state === "needs_you" && item.id) next.add(cardId(item.profile, item.id));
+    }
+    if (next.size === this.needsYou.size && [...next].every(id => this.needsYou.has(id))) return false;
+    this.needsYou = next;
+    return true;
+  }
 
   hasNewActivity(page: ActivityPage) {
     return page.rows.some(r => {

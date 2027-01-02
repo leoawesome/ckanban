@@ -99,7 +99,7 @@ fn merge_equal_times_to_end_and_filter() {
     assert!(rows.iter().any(|r| r["key"] == "sent:7" && r["message"]["to"] == "Pat" && r["outcome"] == "sent"));
     assert!(rows.iter().any(|r| r["outcome"] == "did"));
     assert!(rows.iter().any(|r| r["learned"] == 1 && r["outcome"] == "learned"));
-    assert!(rows.iter().any(|r| r["board"].is_null() && r["text"] == "No reply"));
+    assert!(rows.iter().any(|r| r["board"].is_null() && r["outcome"] == "failed" && r["title"] == "No reply" && r["text"] == ""));
     let folds: BTreeSet<_> = rows
         .iter()
         .filter_map(|r| {

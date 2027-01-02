@@ -3,6 +3,18 @@ import { api, onReconnect, safeHref, subscribe, type AlwaysOk, type SentMessage 
 import type { HistoryList } from "./history";
 import { FormError, LoadState } from "../../components/formParts";
 
+// Slack's saved text may identify a person only by id. Never infer a name from the recipient.
+export function messageText(where: string, text: string) {
+  if (where.toLowerCase() !== "slack") return text;
+  return text.replace(/<(@[UW][A-Z0-9]+|!subteam\^S[A-Z0-9]+|#C[A-Z0-9]+|https:\/\/[^\s<>|]+)(?:\|([^<>|]+))?>|<!(here|channel|everyone)>/g,
+    (_, code: string, label: string | undefined, audience: string | undefined) => {
+      if (audience) return "@" + audience;
+      if (code.startsWith("https:")) return label || code;
+      if (code.startsWith("#")) return "#" + (label || "a channel");
+      return "@" + (label?.replace(/^@/, "") || (code.startsWith("!") ? "a group" : "someone"));
+    });
+}
+
 const VIA: Record<string, string> = {
   ticket: "you pressed Send", phone: "you tapped Send on your phone", alert: "you tapped Send on the alert", always: "always OK", none: "without your Send on its card",
 };
@@ -78,7 +90,7 @@ export function MessageDetails({ m, onOpenTicket, onOpenChat }: { m: SentMessage
     <div className="sent-main">
       <b>{m.title}</b>
         <span className="send-meta">{[m.place ? `${m.where}, ${m.place}` : m.where, how(m)].join(" · ")}{m.files?.length ? ` · ${m.files.length === 1 ? "1 file" : `${m.files.length} files`}` : ""}</span>
-        {m.approvedText && <div className="send-note warn">This is not the text you approved: <q>{m.approvedText}</q></div>}
+        {m.approvedText && <div className="send-note warn">This is not the text you approved: <q>{messageText(m.where, m.approvedText)}</q></div>}
         <div className="sent-foot">
           {safeHref(m.link) && <a className="send-link" href={safeHref(m.link)} target="_blank" rel="noreferrer">Open the chat</a>}
           {m.ticketId ? <button type="button" className="link-btn" title={m.title} onClick={() => onOpenTicket(m.board, m.ticketId!)}>Open the ticket</button>

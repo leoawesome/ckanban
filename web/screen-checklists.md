@@ -56,6 +56,10 @@ Start in `chat`. Expand Done if folded and open “Bigger text on the opening ho
 4. While scrolled down, let a working AI produce output, change the working list and edit a result without changing its time. No New activity button or movement. Return to the top to see the updates. A new history key or later finish does show the button.
 5. Follow two rounds on the same ticket through its finish. Each round opens the card, including the main card for a hidden task. Keep one latest line even after loading an older page. Keep each sent message separately.
 6. Reach the end or tap Show more during a refresh. The next page loads once even if the refresh fails. Changing filters discards both old replies.
+7. Compare waiting, blocked, answered and snoozed tickets. Only current requests say Needs you. Answer while scrolled down. The cue clears on refresh without moving Working now or showing New activity. A failed check keeps the cue.
+8. Compare Slack previews, expanded messages and the approved text. The warning stays even for two different people both shown as @someone. Other apps keep their text.
+9. Check a failed night shows the reason once, including an old stopped night. Check two lines for a long working title on phones and one on desktop.
+10. Check the arrow under the time points down then up on rows with details. Empty rows have no toggle. Ticket and Dreaming links have no arrow.
 
 ## Inbox
 

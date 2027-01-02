@@ -30,6 +30,8 @@ use crate::team::memory;
 use crate::team::jobs::{JobRun, SMALL};
 use crate::team::notes::note_key;
 
+pub(crate) const STOPPED_REASON: &str = "The board stopped before Dreaming was done.";
+
 /// A long prompt with a long answer.
 const CALL_MS: u64 = 900_000;
 /// A restart that waited too long holds new work and then goes on whatever runs. A night starts only with this much time
@@ -229,7 +231,7 @@ impl Dreaming {
             if let Some(n) = d["nights"].as_array_mut().and_then(|l| l.last_mut()) {
                 n["state"] = "failed".into();
                 n["endedAt"] = iso(now_ms()).into();
-                n["error"] = json!({ "code": "stopped", "text": "The board stopped while the night was running." });
+                n["error"] = json!({ "code": "stopped", "text": STOPPED_REASON });
             }
         });
         if let Err(e) = r {

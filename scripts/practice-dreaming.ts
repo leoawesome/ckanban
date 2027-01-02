@@ -100,7 +100,7 @@ export function sampleDays(home: string, bakery: string, id: (key: string) => st
   save(2, [ran(2, "idle", 0, 0, 0, null, null)]);
   save(3, [ran(3, "failed", 2, 0, 0, 0.1, 0.03, { code: "limit", text: "Claude reached its usage limit." })]);
   const retry = { ...ran(6, "done", 6, 88, 2, 0.8, 0.31), at: plus(night(6), 240), endedAt: plus(night(6), 246) };
-  save(6, [ran(6, "failed", 1, 0, 0, null, null, { code: "stopped", text: "The board stopped while the night was running." }), retry], [
+  save(6, [ran(6, "failed", 1, 0, 0, null, null, { code: "stopped", text: "The board stopped before Dreaming was done." }), retry], [
     board(bakery, "Corner bakery", {
       changes: [change(ref(6, "o1"), "fact", "added", null, "Where the cake photos are kept", null, "The cake photos are in photos/cakes, one folder for each cake.", "Four runs searched for them.", [src("don1", "Allergy icons on every cake")])],
     }),

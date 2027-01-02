@@ -612,6 +612,8 @@ Where the rows come from:
   A fired entry whose ticket is gone has outcome `did` and shows its note or "Its ticket was deleted."
   Edits and skipped runs aren't activity. A Look around schedule is left out here: its rounds are in the teammate's file.
 - **Dreaming** (`learned`): one per night and board with a change that stands, and one without a board for a night that failed.
+  For a failed night, `text` is empty and `title` gives the reason, or "The reason isn’t known." if absent.
+  Even for older records, code `stopped` displays "The board stopped before Dreaming was done."
   The first change that stands on that board that night supplies `title`. For one change `text` is empty. For more,
   `text` is "And: " followed by the remaining titles joined with "; ".
   On days with several runs, the reviewers' saved answers identify which changes belong to which night. After those
@@ -2511,7 +2513,7 @@ A day is the local date a night started on. A second night on the same date (Run
 - `more`, of a night: `true` when there was more to read than one night does; the rest is read the next night, from where this one
   ended. Left out otherwise.
 - `error`: null, or `{code, text}` of a failed night. `code`: `limit` (the AI is at its usage limit), `stopped` (the board or the
-  Mac stopped it), `no_ai` (nobody can do it) or `failed`. `text`: one plain sentence. The next night reads those messages again.
+  Mac stopped it, now saved with "The board stopped before Dreaming was done."), `no_ai` (nobody can do it) or `failed`. `text`: one plain sentence. The next night reads those messages again.
 - `suggestions`, of a night: what it did for Suggested work, `{boards, offered, error, ai, weekPercent, costUsd}` (`offered`: new ones it put on
   the boards). Its cost stands apart from the night's own `weekPercent` and `costUsd`. A failure there is only in its `error`: the night's state is that of
   the normal work (`idle` when only suggestions are on). Left out when suggestions are off everywhere or there was no time for them.

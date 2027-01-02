@@ -250,3 +250,46 @@ test("scrolling to a visible end loads once even without another observer notifi
   expect(history.mock.calls.map(([, cursor]) => cursor)).toEqual([null, "cursor"]);
   expect(host.textContent).toContain("Older");
 });
+
+test("only current questions and blocks need you, even while reading older activity", async () => {
+  const waiting = { profile: "b", profileName: "Book", id: "one", title: "Paper", who: null, state: "needs_you" as const, startedAt: null };
+  const work = spyOn(api, "activity").mockResolvedValue({ items: [waiting, { ...waiting, id: "two" }, { ...waiting, id: "four" }] });
+  const ticket = (board: string, id: string, outcome: "asked" | "blocked" | "finished") => ({
+    board, boardName: board, key: board + id, who: null, at: row(1).at, title: id, text: "", outcome,
+    kinds: ["finished" as const], open: { to: "ticket" as const, board, id },
+  });
+  spyOn(api, "activityHistory").mockResolvedValue({ before: null, missing: [], rows: [
+    ticket("b", "one", "asked"), ticket("b", "two", "blocked"), ticket("c", "one", "asked"),
+    ticket("b", "three", "blocked"), ticket("b", "four", "finished"),
+  ] });
+  await act(async () => root.render(<Activity list={new HistoryList()} choose={() => {}} onOpenChat={() => {}} onDream={() => {}} onOpenTicket={() => {}} />));
+  const cues = () => host.textContent!.match(/Needs you · /g)?.length ?? 0;
+  expect(cues()).toBe(2);
+  host.querySelector(".activity-scroll")!.scrollTop = 200;
+  const refresh = () => act(async () => { document.dispatchEvent(new Event("visibilitychange")); });
+  work.mockRejectedValueOnce(Error("Offline"));
+  await refresh();
+  expect(cues()).toBe(2);
+  work.mockResolvedValue({ items: [{ ...waiting, state: "working" }] });
+  await refresh();
+  expect(cues()).toBe(0);
+  expect(host.textContent).not.toContain("New activity");
+  expect(host.textContent).not.toContain("Paper");
+});
+
+test("Slack display hides codes in both versions without hiding the warning", async () => {
+  const text = "<@U123> <@W456> <@U12|mia> <!subteam^S12|@red> <!subteam^S13|blue> <!subteam^S14> <!here> <!channel> <!everyone> <#C12|ink> <#C15> <https://example.org|shop> <https://example.org> a < b <b>";
+  const clean = "@someone @someone @mia @red @blue @a group @here @channel @everyone #ink #a channel shop https://example.org a < b <b>";
+  spyOn(api, "activity").mockResolvedValue({ items: [] });
+  spyOn(api, "activityHistory").mockResolvedValue({ before: null, missing: [], rows: [
+    row(1, { where: "Slack", text, approvedText: text.replace("U123", "U555") }), row(2, { text }),
+  ].map(message => ({ key: message.id, board: "b", boardName: "Book", who: null, at: message.at, message,
+    title: message.title, text, open: { to: "here" as const }, kinds: ["sent" as const], outcome: "sent" as const })) });
+  await act(async () => root.render(<Activity list={new HistoryList()} choose={() => {}} onOpenChat={() => {}} onDream={() => {}} onOpenTicket={() => {}} />));
+  const button = [...host.querySelectorAll("button")].find(b => b.textContent!.includes("Slack"))!;
+  expect(button.textContent).toContain(clean);
+  expect(host.textContent).toContain(text);
+  await act(async () => button.click());
+  expect(button.querySelector(".activity-full")?.textContent).toBe(clean);
+  expect(host.querySelector(".warn q")?.textContent).toBe(clean);
+});

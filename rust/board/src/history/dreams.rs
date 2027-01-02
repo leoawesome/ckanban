@@ -34,10 +34,16 @@ fn rows(root: &Path, date: &str, d: &Value) -> io::Result<Vec<(Position, Arc<Val
         let Some(at) = utc(s(night, "endedAt")).or_else(|| utc(s(night, "at"))) else { continue };
         let key = format!("dream:{date}/{}/", i + 1);
         if night["state"] == "failed" {
+            let error = &night["error"];
+            let title = match s(error, "text").trim() {
+                _ if error["code"] == "stopped" => crate::dreaming::night::STOPPED_REASON,
+                "" => "The reason isn’t known.",
+                reason => reason,
+            };
             out.push((
                 (at.clone(), format!("{key}!")),
-                Arc::new(json!({"kinds":["learned"],"board":null,"boardName":null,"who":null,"title":"Dreaming failed",
-                "text":s(&night["error"],"text"),"open":{"to":"dreaming","board":null,"date":date},"learned":0,"outcome":"failed"})),
+                Arc::new(json!({"kinds":["learned"],"board":null,"boardName":null,"who":null,"title":title,
+                "text":"","open":{"to":"dreaming","board":null,"date":date},"learned":0,"outcome":"failed"})),
             ));
         }
         for b in list(d, "boards") {
@@ -103,5 +109,19 @@ impl History {
             page.add(pos.clone(), Pick::Dream(v.clone()));
         }
         Ok(())
+    }
+}
+
+#[test]
+fn failed_night_shows_the_reason_once() {
+    for (error, expected) in [
+        (json!({"code":"stopped","text":"The board stopped while the night was running."}), "The board stopped before Dreaming was done."),
+        (json!({"code":"limit","text":"Usage limit reached."}), "Usage limit reached."),
+        (Value::Null, "The reason isn’t known."),
+    ] {
+        let day = json!({"nights":[{"at":"2026-10-12T01:00:00.000Z","state":"failed","error":error}]});
+        let result = rows(Path::new("."), "2026-10-12", &day).unwrap();
+        assert_eq!(result[0].1["title"], expected);
+        assert_eq!(result[0].1["text"], "");
     }
 }

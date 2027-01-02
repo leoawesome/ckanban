@@ -63,6 +63,8 @@ export function Activity(props: Actions & { list: HistoryList; choose(kind: Filt
         if (gone) return;
         const items = response.items.filter(i => i.state === "working" || i.state === "stuck");
         workError(false);
+        // A reply clears the cue immediately, even when new work must wait.
+        if (list.updateNeedsYou(response.items)) draw();
         if (down()) {
           pending.current.work = items;
         } else {
@@ -152,7 +154,7 @@ export function Activity(props: Actions & { list: HistoryList; choose(kind: Filt
           </div>
           {kind === "sent" && <Rules list={list} />}
           {!!list.missing.length && <div className="activity-warning" role="alert">Could not load {list.missing.map(k => filters[k]).join(", ")}. <button className="btn" onClick={() => choose(kind)}>Try again</button></div>}
-          {list.blocks.map((block, i, blocks) => <Rows key={block.id} block={block} version={block.version} list={list} actions={actions}
+          {list.blocks.map((block, i, blocks) => <Rows needsYou={list.needsYou} key={block.id} block={block} version={block.version} list={list} actions={actions}
             today={new Date().toDateString()} prev={blocks[i - 1]?.lines.at(-1)?.date} next={blocks[i + 1]?.lines[0].date} />)}
           {failed && <div className="activity-state" role="alert">{failed === "more" ? "Older activity could not be loaded." : "Activity could not be refreshed."}{retry}</div>}
           {failed !== "more" && list.before ? <button className="activity-more" data-before={list.before} disabled={busy} ref={end} onClick={() => load.current(true)}>{busy ? "Loading older days…" : "Show more"}</button>

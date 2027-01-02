@@ -11917,6 +11917,11 @@ button.tk-go:active { opacity: 0.75; }
 .activity-full, .activity-details { display: block; white-space: pre-wrap; }
 .activity-details { padding: var(--sp-2) var(--sp-4) var(--sp-3) calc(var(--tap-desk) + var(--sp-4)); }
 .activity-details > div + div { margin-top: var(--sp-3); }
+.activity-need { color: var(--warn); }
+.activity-need b { display: inline; font-weight: 600; }
+.activity-title { display: flex; gap: var(--sp-3); align-items: flex-start; }
+.activity-title b { flex: 1; min-width: 0; }
+.activity-title .icon { height: 1lh; color: var(--muted); }
 .activity-bad { color: var(--err); }
 .activity-more { justify-content: center; }
 .activity-new { position: absolute; z-index: var(--z-raised); left: 50%; transform: translateX(-50%); bottom: var(--sp-5); }
@@ -11937,6 +11942,7 @@ button.tk-go:active { opacity: 0.75; }
 }
 @media (max-width: 720px) {
   .app-col:has(> .activity) { padding-top: var(--safe-top); padding-inline: max(env(safe-area-inset-left), env(safe-area-inset-right)); }
+  .activity-work b { white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
   .activity-work small span { display: none; }
   .activity-summary { -webkit-line-clamp: 2; }
 }

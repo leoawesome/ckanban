@@ -4,7 +4,7 @@ import type { ActivityRow, WorkingItem } from "../../lib/api";
 import { AI_NAMES, type ProviderId } from "../../lib/models";
 import { MateFace } from "../chatpage/TicketRows";
 import { heading, time, type Block, type HistoryList, type Line } from "./history";
-import { MessageDetails } from "./Sent";
+import { MessageDetails, messageText } from "./Sent";
 
 export interface Actions {
   onOpenTicket(board: string, id: string): void;
@@ -57,7 +57,7 @@ function action(r: ActivityRow) {
   const origin = !o ? "" : o.kind === "look" ? " · Look around" : " · Scheduled";
   return verb + (r.via ? (["finished", "failed"].includes(r.outcome) ? " a task" : " on a task") : "") + origin + (o?.name ? " (" + o.name + ")" : "");
 }
-function Entry({ line, list, actions }: { line: Line; list: HistoryList; actions: Actions }) {
+function Entry({ line, list, actions, waiting }: { waiting: boolean; line: Line; list: HistoryList; actions: Actions }) {
   const { row: r, rounds, id } = line;
   const [open, setOpen] = useState(list.open.has(id));
   const toggle = () => {
@@ -76,25 +76,32 @@ function Entry({ line, list, actions }: { line: Line; list: HistoryList; actions
     {open && <div className="activity-details">{rounds.map(x => <div key={x.key}>{time(x.at)} · {x.boardName && x.boardName + " · "}{x.title}{x.text && " · " + x.text}</div>)}</div>}
   </>;
   const to = r.open;
+  const text = r.message ? messageText(r.message.where, r.message.text || r.text) : r.text;
+  const expandable = to.to === "here" && !!(r.message || text);
+  const Tag = to.to === "here" && !expandable ? "div" : "button";
+  const need = waiting && to.to === "ticket" && (r.outcome === "asked" || r.outcome === "blocked");
+  const title = <b>{r.message ? `To ${r.message.to}, ${r.message.where}` : r.title}</b>;
   return <>
-    <button className="activity-line" aria-expanded={to.to === "here" ? open : undefined}
-      onClick={() => to.to === "ticket" ? actions.onOpenTicket(to.board, to.id) : to.to === "dreaming" ? actions.onDream(to.date) : toggle()}>
+    <Tag className="activity-line" aria-expanded={expandable ? open : undefined}
+      onClick={Tag === "div" ? undefined : () => to.to === "ticket" ? actions.onOpenTicket(to.board, to.id) : to.to === "dreaming" ? actions.onDream(to.date) : toggle()}>
       {face}
       <span>
-        <small><span><span className={r.outcome === "failed" ? "activity-bad" : undefined}>{describe(who, action(r))}</span>{r.boardName && " · " + r.boardName}</span>
+        <small><span><span className={need ? "activity-need" : r.outcome === "failed" ? "activity-bad" : undefined}>
+          {need && <><b>Needs you</b> · </>}{describe(who, action(r))}</span>{r.boardName && " · " + r.boardName}</span>
           <time dateTime={r.at} title={new Date(r.at).toLocaleString()}>{time(r.at)}</time></small>
-        <b>{r.message ? `To ${r.message.to}, ${r.message.where}` : r.title}</b>
+        {expandable ? <span className="activity-title">{title}{open ? <ChevronUpIcon /> : <ChevronDownIcon />}</span> : title}
         {r.via && <span>Task · {r.via.title}</span>}
-        {(r.message?.text || r.text) && <span className={open ? "activity-full" : "activity-summary"}>{r.message?.text || r.text}</span>}
+        {text && <span className={open ? "activity-full" : "activity-summary"}>{text}</span>}
       </span>
-    </button>
+    </Tag>
     {open && r.message && <div className="activity-details"><MessageDetails m={r.message} {...actions} /></div>}
   </>;
 }
 
 // Keep measured space for distant pages. Mount a block before it scrolls into view.
 // The first and last date can continue across a page boundary.
-export const Rows = memo(function Rows({ block, list, prev, next, actions }: {
+export const Rows = memo(function Rows({ block, list, prev, next, actions, needsYou }: {
+  needsYou: ReadonlySet<string>;
   block: Block; version: number; list: HistoryList; prev?: string; next?: string; today: string; actions: Actions;
 }) {
   const ref = useRef<HTMLDivElement>(null);
@@ -119,7 +126,7 @@ export const Rows = memo(function Rows({ block, list, prev, next, actions }: {
       return <div key={line.id}>
         {first && <h2>{heading(line.date)}</h2>}
         <div className={`activity-item${first ? " first" : ""}${last ? " last" : ""}`}>
-          <Entry line={line} list={list} actions={actions} />
+          <Entry waiting={needsYou.has(line.id)} line={line} list={list} actions={actions} />
         </div>
       </div>;
     })}
