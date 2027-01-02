@@ -86,3 +86,9 @@ test("a delayed scroll from a hidden log cannot replace the reading position", (
   expect(readPosition({ hidden: true, scrollTop: 0, scrollHeight: 0, clientHeight: 0 })).toBeNull();
   expect(readPosition({ ...box, scrollTop: 2490 })).toEqual({ top: 2490, stick: true });
 });
+
+test("a scroll from the previous size cannot unpin the newest message before the resize observer runs", () => {
+  const box = { hidden: false, scrollTop: 321, scrollHeight: 546, clientHeight: 123 };
+  expect(readPosition(box, 188)).toBeNull();
+  expect(readPosition(box, 123)).toEqual({ top: 321, stick: false });
+});

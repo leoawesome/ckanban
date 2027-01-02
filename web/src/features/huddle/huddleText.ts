@@ -272,13 +272,19 @@ export function budgetShort(used: number | null, budget: number | null, max: num
   return used !== null ? `${planPct(used)} used · ${dollars(max)} budget` : `${dollars(max)} budget`;
 }
 
-/** The bar's part for helpers on an AI the budget doesn't count, the same on a phone and a desktop: "1 on Codex, your plan". */
-export const onPlanText = (n: number, ai: string): string => `${n} on ${ai}, your plan`;
+/** One line for the seats outside the Claude budget. */
+export function onPlanText(groups: [number, string][], closed: boolean): string {
+  const names = groups.map(([n, ai]) => `${n} on ${ai}`);
+  const subject = names.length > 2 ? names.slice(0, -1).join(", ") + " and " + names.at(-1) : names.join(" and ");
+  const one = groups.length === 1 && groups[0][0] === 1;
+  return `${subject} ${closed ? "ran" : one ? "runs" : "run"} on your plan and ${closed ? "added" : one ? "adds" : "add"} nothing to it.`;
+}
 
 /** The long form: "Used 3% of your 5-hour window so far. It stops at its budget, about 9% (a $20 budget)." */
-export function budgetSentence(used: number | null, budget: number | null, max: number): string {
-  const head = used !== null ? `Used ${planPct(used)} of your 5-hour window so far. ` : "";
-  return `${head}It stops at its budget, ${budget !== null ? `about ${planPct(budget)} (a ${dollars(max)} budget)` : dollars(max)}.`;
+export function budgetSentence(used: number | null, budget: number | null, max: number, state: "live" | "claude" | "closed" | "spent" = "live"): string {
+  const head = used !== null ? `Used ${planPct(used)} of your 5-hour window${state === "closed" ? "" : " so far"}. ` : "";
+  const limit = { live: "It stops at its budget,", claude: "Claude stops at its budget,", closed: "The budget was", spent: "The budget is used up at" }[state];
+  return `${head}${limit} ${budget !== null ? `about ${planPct(budget)} (a ${dollars(max)} budget)` : dollars(max)}.`;
 }
 
 /** A Resume step's button: "About 4% more"; "+$10" without a rate. */

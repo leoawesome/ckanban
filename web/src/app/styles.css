@@ -4904,9 +4904,7 @@ button.pill.host-off { background: transparent; border: 1px dashed var(--border)
   .roster-role, .roster-focus { min-width: 0; }
 }
 .panel-huddle-start .huddle-card-actions { padding-left: 0; padding-right: 0; border-top: 0; }
-/* The start-a-huddle form (HuddleStart.tsx, mockup i-final-start): one list of seats, the cost split by AI, and a dock
-   with Spend up to and Start pinned to the bottom of the panel (on a phone it rides on the keyboard: the ticket drawer
-   fits itself to the keyboard and gets .kb-open, which folds the seats into one faces line). */
+/* Start a huddle: the topic and roster scroll above the sticky seat count and Start button. */
 .panel-scroll.panel-huddle-start.hs { display: flex; flex-direction: column; padding: 0; }
 .hs-body { display: flex; flex-direction: column; gap: var(--sp-5); padding: var(--sp-6) max(var(--sp-7), calc((100% - var(--read-max)) / 2)) var(--sp-5); flex: 1 0 auto; }
 .hs-body .huddle-intro { margin: 0; color: var(--muted); }
@@ -4983,7 +4981,7 @@ button.pill.host-off { background: transparent; border: 1px dashed var(--border)
   .ro-foot:has(.ro-remove) { flex-wrap: wrap; justify-content: space-between; }
   .ro-foot:has(.ro-remove) .btn.primary { flex: 1 0 100%; order: 1; }
   .hs-swap-seg button { min-height: 40px; }
-  /* Typing the topic: the keyboard takes half the screen, so the seats fold into one faces line above the dock. */
+  /* The drawer follows the visual keyboard on iOS. Hide optional details while typing. */
   .kb-open .hs-seats, .kb-open .hs-cost, .kb-open .hs-squad, .kb-open .hs-body .huddle-intro { display: none; }
   .kb-open .hs-faces { display: flex; }
 }
@@ -5001,9 +4999,9 @@ div.huddle { container-type: inline-size; flex: 1; min-height: 0; display: flex;
 .huddle-state.closed { color: var(--muted); background: var(--surface-2); border-radius: var(--r-pill); padding: 0 var(--sp-3); }
 .huddle-state.brake { color: var(--err); }
 .huddle-state.quiet { color: var(--ok); }
-.hd-budget .tap-tip-btn { min-height: var(--sp-6); align-items: center; }
+.hd-budget .tap-tip-btn { min-height: var(--sp-6); align-items: center; gap: var(--sp-2); }
 .hd-budget { font-variant-numeric: tabular-nums; }
-/* The bar's head: faces, then "● Live · 3 helpers · $1.20 of $20". */
+/* Status, activity and budget. The budget opens the breakdown by AI. */
 .hd-head-meta { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .hd-head-meta .huddle-state.closed { background: none; padding: 0; }
 .hd-meter { width: 90px; height: 6px; border-radius: var(--r-sm); background: var(--surface-2); overflow: hidden; }
@@ -5097,13 +5095,40 @@ div.huddle { container-type: inline-size; flex: 1; min-height: 0; display: flex;
 .huddle-feed { flex: 1; min-width: 0; display: flex; flex-direction: column; background: var(--bg); }
 .huddle-log { flex: 1; min-height: 0; overflow-y: auto; padding: var(--sp-5) var(--sp-6); display: flex; flex-direction: column; gap: var(--sp-4); }
 .panel-main .huddle .composer { margin: 0 var(--sp-6) var(--sp-4); position: relative; }
-/* Short screens (a phone on its side): the header and tabs leave the Huddle tab too little height, so the tab scrolls
-   as one page and the huddle keeps a screen-tall layout: a readable feed, with Resume, Write anyway and the reply box
-   a scroll away. Taller screens keep the feed filling the tab. */
-@media (max-height: 500px) {
+/* A sideways phone scrolls the whole tab to reach Resume, Write anyway and the box.
+   Never grow an upright phone's log to its content height, even between blur and keyboard dismissal. */
+@media (max-height: 500px) and (width > 500px) {
   .panel-main:has(> div.huddle) { overflow-y: auto; overscroll-behavior: contain; }
   .panel-main > div.huddle { flex: none; min-height: var(--page-h); }
 }
+/* Android shrinks the window (short-phone), iOS shrinks only the drawer (kb-open).
+   Allow split-screen scrolling until the composer or brief editor needs the space. */
+@media (max-width: 500px) {
+  .panel-main:has(> div.huddle) { overflow-y: auto; }
+  .panel-main > div.huddle { flex: 1 0 auto; }
+  .panel-main > div.huddle .huddle-body { flex: 1 0 calc(5 * var(--tap)); }
+  .panel-main > div.huddle .huddle-log { min-height: calc(2 * var(--tap)); }
+  .huddle-feed > :is(.hd-dock, .hd-stopped-box, .huddle-composer) { flex: none; }
+  :is(.kb-open .panel-main, .panel-main:has(> div.huddle.short-phone)):has(.huddle-composer.typing, .hd-brief textarea) { overflow: hidden; }
+  .panel-main > div.huddle:is(.short-phone, .kb-open .huddle):has(.huddle-composer.typing, .hd-brief textarea) {
+    flex: 1; min-height: 0;
+    & :is(.hd-head, .hd-seg, .hd-viewbar, .hd-banner, .huddle-close-ask, .huddle-add, .hd-look, .hd-dock-body, .hd-dock-more, .hd-dock-chev) { display: none; }
+    & .huddle-body { flex: 1; }
+    & .huddle-log { min-height: 0; }
+  }
+  .hd-brief-edit { display: inline-flex; align-items: center; justify-content: flex-end; }
+  .huddle .hd-send { width: var(--tap); height: var(--tap); }
+  .huddle .hd-pop > div { min-height: var(--tap); display: flex; align-items: center; gap: var(--sp-2); }
+  .hd-stopped-box .link-btn, .hd-dock-write { min-height: var(--tap); }
+  .hs-dock .br-grow .small { display: none; }
+}
+@media (max-width: 375px) {
+  .huddle .composer.huddle-composer .hd-comp-row textarea { padding-inline: var(--sp-3); }
+}
+@media (max-width: 500px) and (max-height: 640px) {
+  .hs-body .huddle-intro { display: none; }
+}
+
 .huddle-closed { margin: 0 var(--sp-6) var(--sp-4); padding: var(--sp-3h) var(--sp-5); border: 1px dashed var(--border); border-radius: var(--r-md); text-align: center; }
 /* System lines: one line of small grey text, no box. */
 .hd-sys { align-self: center; font-size: var(--fs-xs); color: var(--muted); text-align: center; max-width: 90%; overflow-wrap: anywhere; line-height: 1.4; }
@@ -5334,8 +5359,8 @@ button.hd-mode:disabled { cursor: default; }
 .hd-thread h3 .small { font-weight: 500; }
 .hd-thread ol { margin: 0; padding: var(--sp-2) var(--sp-3); list-style: none; display: flex; flex-direction: column; }
 .hd-thread-line {
-  width: 100%; min-height: var(--tap); text-align: left; border: 0; background: none; font: inherit; font-size: var(--fs-sm); color: var(--text);
-  padding: var(--sp-2) var(--sp-3); border-radius: var(--r-sm); cursor: pointer; overflow-wrap: anywhere; transition: background var(--dur-fast) var(--ease-out);
+  width: 100%; min-height: var(--tap-desk); text-align: left; border: 0; background: none; font: inherit; font-size: var(--fs-sm); color: var(--text);
+  padding: var(--sp-3h) var(--sp-3); border-radius: var(--r-sm); cursor: pointer; overflow-wrap: anywhere; transition: background var(--dur-fast) var(--ease-out);
 }
 @media (hover: hover) { .hd-thread-line:hover { background: var(--surface-2); } }
 .hd-thread-line:active { background: var(--accent-soft); }
@@ -5494,7 +5519,6 @@ button.hd-pt:active::before { transform: translate(-50%, -50%) scale(0.9); }
 .hd-note-faces { display: flex; flex: none; }
 .hd-note-faces > * + * { margin-left: calc(-1 * var(--sp-2h)); }
 .hd-byline-ai { color: var(--warn); font-weight: 600; }
-.hd-onplan { color: var(--muted); }
 /* The face sheet: Saved against Now, why, Open teammate, Message. */
 .hd-fs { display: flex; flex-direction: column; gap: var(--sp-4); padding: var(--sp-2) var(--sp-5) var(--sp-5); }
 .hd-fs-head { display: flex; gap: var(--sp-4); align-items: center; }
@@ -6225,6 +6249,7 @@ a.btn.pa-link { align-self: flex-start; color: var(--text); text-decoration: non
   .hd-viewbar { flex-direction: row; align-items: center; padding-left: var(--sp-4); }
   .hd-viewbar.tabs-only { padding: var(--sp-2) var(--sp-4); }
   .hd-viewbar > .hd-strip { flex: 1; padding: var(--sp-2) var(--sp-4) var(--sp-2) var(--sp-3); }
+  .hd-thread-line { padding: var(--sp-4) var(--sp-3); min-height: var(--tap); }
   .hd-threads, .hd-lanes { padding: var(--sp-4) var(--sp-3h); }
   .hd-lane, .hd-axis { grid-template-columns: var(--tap) minmax(0, 1fr); }
   .hd-lane-name { display: none; }
@@ -6249,7 +6274,8 @@ a.btn.pa-link { align-self: flex-start; color: var(--text); text-decoration: non
 
   .hd-p { min-height: 44px; padding: var(--sp-1) 0; }
   .hd-p.viewable { padding: var(--sp-1) 0 var(--sp-1) var(--sp-3); margin: 0 calc(-1 * var(--sp-3)); }
-  .hd-budget .tap-tip-btn { min-height: var(--tap); }
+  .hd-budget .tap-tip-btn { min-height: 0; white-space: normal; }
+  .hd-budget .tap-tip-btn::after { content: ""; position: absolute; inset-inline: 0; top: 50%; transform: translateY(-50%); height: var(--tap); }
   .icon-btn.tiny.hd-p-more::after { content: none; }
   .icon-btn.tiny.hd-p-more { width: var(--tap); height: var(--tap); }
   .hd-p-detail .btn.small { min-height: var(--tap); }

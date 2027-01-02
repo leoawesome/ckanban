@@ -129,8 +129,8 @@ export function groupDots(dots: Dot[], minGap: number): DotGroup[] {
   return out;
 }
 
-export function readPosition(el: { hidden: boolean; scrollTop: number; scrollHeight: number; clientHeight: number }) {
-  // Scroll events can arrive after switching tabs, when all three dimensions are zero.
-  if (el.hidden || !el.clientHeight) return null;
+export function readPosition(el: { hidden: boolean; scrollTop: number; scrollHeight: number; clientHeight: number }, observedHeight = el.clientHeight) {
+  // Scroll events can arrive after hiding the log or before ResizeObserver restores its position.
+  if (el.hidden || !el.clientHeight || el.clientHeight !== observedHeight) return null;
   return { top: el.scrollTop, stick: el.scrollHeight - el.scrollTop - el.clientHeight < 60 };
 }

@@ -18,7 +18,7 @@ import {
 } from "./huddle";
 import { draftError, rosterDraft, usePresets, type RosterDraft } from "./HuddleRoster";
 import { StartHuddle } from "./HuddleStart";
-import { autoGrow } from "../../lib/autoGrow";
+import { autoGrow, growRoom, onRoomChange } from "../../lib/autoGrow";
 import { reducedMotion } from "../../lib/motion";
 import { limitText, planPct } from "../../lib/plan";
 import { usePlanRate } from "../../hooks/usePlanTotals";
@@ -35,7 +35,7 @@ import { roundLabel } from "./HuddleRounds";
 import { SessionPanel } from "./HuddleSession";
 import { HeaderMenu, type MenuItem } from "../../app/HeaderMenu";
 import { MoreSheet } from "../../app/PhoneNav";
-import { usePhone } from "../../hooks/usePhone";
+import { useMedia, usePhone } from "../../hooks/usePhone";
 import { Markdown } from "../chat/Transcript";
 import { usePersistentState } from "../../hooks/usePersistentState";
 import { TapTip } from "../../components/TapTip";
@@ -212,6 +212,7 @@ function HuddleRoom({ slug, ticket, tickets, huddle: h, state, onError, onNew, o
   const [prefill, setPrefill] = useState<{ handle: string; n: number } | null>(null);
   // Phone (≤720px): one pane at a time under a one-line bar; the bar's actions sit in a ⋯ sheet (or its invite/rounds lists).
   const phone = usePhone();
+  const shortPhone = useMedia("(max-width: 500px) and (max-height: 640px)");
   const [pane, setPane] = useState<"chat" | "people" | "findings">("chat");
   const [askOpen, setAskOpen] = useState(false);
   const [sheet, setSheet] = useState<"actions" | "invite" | "rounds" | null>(null);
@@ -338,21 +339,23 @@ function HuddleRoom({ slug, ticket, tickets, huddle: h, state, onError, onNew, o
   ) : (
     <span className={`huddle-state ${h.status}`}>{STATE_LABEL[h.status]}</span>
   );
-  // Desktop: round · status · plan % used of its budget on one line; when it started, the message count and what the
-  // number covers open on hover or a tap.
-  const budgetShortText = budgetShort(plan.used, plan.budget, max);
-  // A mixed huddle: "5 on Claude · 3% used of a 9% budget · 3 on Codex, your plan" (only Claude counts against the budget).
-  const split = aiSplit(members(h));
+  // The bar names the budget once. Its detail explains which runs count, including a room with no Claude seats.
+  const split = aiSplit(viewable);
+  const mixed = split && (split.claude > 0 || split.others.length > 1);
+  const budgetShortText = budgetShort(plan.used, plan.budget, max) + (mixed ? " for Claude" : "");
+  const counted = !split ? "the teammates on Claude" : split.claude === 0 ? null
+    : `the ${split.claude} teammate${split.claude === 1 ? "" : "s"} on Claude`;
+  const limit = closed ? "closed" : overBudget || h.claudeCapped ? "spent" : split ? "claude" : "live";
   const barTip = [
     `${closed && h.closedAt ? `Closed ${clock(h.closedAt)} · read-only` : `Started ${clock(h.createdAt)}`} · ${h.seq} message${h.seq === 1 ? "" : "s"}`,
     quiet && h.idleSince ? `All quiet: nobody is working, no tag is unanswered and no finding is open, idle ${idleFor(h.idleSince, now)}.` : null,
-    `${budgetSentence(plan.used, plan.budget, max)} The budget counts the work of everyone in it, and what the one at the desk answers here. It also shows on the ticket card and its Usage tab.`,
-    split ? `It counts teammates on Claude only: those on ${split.others.map(([a]) => aiName(a)).join(" or ")} run on your plan and add nothing to it.` : null,
-    h.claudeCapped ? "The budget is used up: the teammates on Claude stopped, the others carry on. Resume with more budget to bring them back." : null,
+    `${budgetSentence(plan.used, plan.budget, max, limit)} The budget counts ${counted ? counted + " and " : ""}replies from the desk here on Claude. It also shows on the ticket card and its Usage tab.`,
+    split && onPlanText(split.others.map(([a, n]) => [n, aiName(a)]), closed),
+    h.claudeCapped && h.status === "live" ? "The teammates on Claude stopped. The others can carry on. Resume with more budget to bring the Claude teammates back." : null,
   ].filter(Boolean).join("\n");
   const budget = (
     <TapTip className={`hd-budget${overBudget ? " hd-over" : ""}`} tip={barTip} label={`${budgetShortText}; more about this huddle`}>
-      {budgetShortText}
+      {budgetShortText}<ChevronDownIcon size={12} />
     </TapTip>
   );
   const head = (
@@ -361,15 +364,10 @@ function HuddleRoom({ slug, ticket, tickets, huddle: h, state, onError, onNew, o
         {stateLabel}<span aria-hidden> · </span>
         <span role="status">
           {!phone && <>{count} {count === 1 ? "teammate" : "teammates"} · </>}
-          {working} working · {finished} finished
+          {working} working{finished > 0 && ` · ${finished} finished`}
         </span>
         <span aria-hidden> · </span>
-        {split ? (
-          <>
-            {split.claude} on Claude<span aria-hidden> · </span>{budget}
-            <span className="hd-onplan">{split.others.map(([a, n]) => <span key={a}><span aria-hidden> · </span>{onPlanText(n, aiName(a))}</span>)}</span>
-          </>
-        ) : budget}
+        {budget}
       </span>
     </>
   );
@@ -421,7 +419,7 @@ function HuddleRoom({ slug, ticket, tickets, huddle: h, state, onError, onNew, o
   );
 
   return (
-    <div className="huddle">
+    <div className={shortPhone ? "huddle short-phone" : "huddle"}>
       {phone ? (
         // Status and actions above the phone panes.
         <>
@@ -738,6 +736,8 @@ function Feed({ slug, huddle: h, state, handles, scroller, onSeen, onError, hidd
 }) {
   // Where the log was scrolled, kept while another tab hides it (a hidden box loses its scroll place).
   const pos = useRef({ top: 0, stick: true });
+  const height = useRef(0);
+  const restoredTop = useRef<number | null>(null);
   const keep = useRef<number | null>(null);
   const sent = useRef(0);
   const [loading, setLoading] = useState(false);
@@ -772,7 +772,18 @@ function Feed({ slug, huddle: h, state, handles, scroller, onSeen, onError, hidd
   useLayoutEffect(() => {
     const el = scroller.current;
     if (!el || hidden) return;
-    el.scrollTop = pos.current.stick ? el.scrollHeight : pos.current.top;
+    // The log can briefly fit everything while the keyboard closes. Let the browser
+    // clamp the visible top, but keep the requested top for the next resize.
+    const restore = () => {
+      height.current = el.clientHeight;
+      if (!height.current) return;
+      el.scrollTop = pos.current.stick ? el.scrollHeight : pos.current.top;
+      restoredTop.current = el.scrollTop;
+    };
+    restore();
+    const observer = new ResizeObserver(restore);
+    observer.observe(el);
+    return () => observer.disconnect();
   }, [hidden]);
 
   const earlier = async () => {
@@ -789,8 +800,10 @@ function Feed({ slug, huddle: h, state, handles, scroller, onSeen, onError, hidd
   return (
     <div className="huddle-log" ref={scroller} aria-live="polite" hidden={hidden}
       onScroll={(e) => {
-        const position = readPosition(e.currentTarget);
-        if (!position) return;
+        const position = readPosition(e.currentTarget, height.current);
+        // A delayed scroll from restore is not a decision to follow new messages.
+        if (!position || position.top === restoredTop.current) return;
+        restoredTop.current = null;
         pos.current = position;
         seen();
       }}>
@@ -972,7 +985,7 @@ function BrakeDock({ slug, ticket, huddle: h, reason, spent, max, plan, done, sp
               : <p>Nobody wakes until you act.</p>}
             <span className={`hd-meter wide${spentOut ? " over" : ""}`} aria-hidden><i style={{ width: `${Math.min(100, (spent / max) * 100)}%` }} /></span>
             <p className="hd-dock-spend">
-              {budgetSentence(plan.used, plan.budget, max)}
+              {budgetSentence(plan.used, plan.budget, max, spentOut ? "spent" : "live")}
               {spenders.slice(0, 4).map((p) => <span key={p.handle}> · @{p.handle} {planPct(memberPlan(p, plan.rate))}</span>)}
               {spenders.length > 4 && " · …"}
             </p>
@@ -1009,6 +1022,10 @@ function Composer({ onPosted, slug, ticket, huddle: h, onError, prefill, onPrefi
 }) {
   const [draft, setDraft] = usePersistentState(draftKey(slug, `${ticket.id}.huddle`), () => "", (v) => !v.trim(), (v) => typeof v === "string");
   const [sending, setSending] = useState(false);
+  const narrow = useMedia("(max-width: 500px)");
+  const [typing, setTyping] = useState(false);
+  const unfold = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(() => () => clearTimeout(unfold.current), []);
   const [caret, setCaret] = useState(0);
   const [active, setActive] = useState(0);
   const [closedPopup, setClosedPopup] = useState(false);
@@ -1020,26 +1037,29 @@ function Composer({ onPosted, slug, ticket, huddle: h, onError, prefill, onPrefi
   const options = q ? mentionCandidates(h).filter((c) => c.handle.startsWith(q.query)) : [];
   const open = !!q && options.length > 0 && !closedPopup;
   const tooLong = draft.trim().length > POST_MAX;
-  const hint = tooLong ? `${draft.trim().length} / ${POST_MAX} characters: too long to post. Shorten it or split it.` : h.status === "live" ? untaggedHint(draft, h) : null;
+  const hint = tooLong ? `${draft.trim().length} / ${POST_MAX} characters: too long to post. Shorten it or split it.` : h.status === "live" ? untaggedHint(draft, h)
+    : narrow && h.status === "stopped" ? "Stopped: nobody wakes until you resume." : null;
   useEffect(() => setActive(0), [q?.query, q?.start]);
   useLayoutEffect(() => {
-    if (ref.current?.clientWidth) autoGrow(ref.current);
-  }, [draft, phone, writing]);
+    if (ref.current?.clientWidth) autoGrow(ref.current, 8, growRoom(ref.current, narrow));
+  }, [draft, phone, narrow, writing]);
   // The column narrows or widens after the first paint (side panels open, the window resizes): fit the box again, so an
   // empty box measured while narrow doesn't stay several lines tall.
   useEffect(() => {
     const el = ref.current;
     if (!el || typeof ResizeObserver === "undefined") return;
     let w = el.clientWidth;
+    const fit = () => { if (el.clientWidth) autoGrow(el, 8, growRoom(el, narrow)); };
     // Table keeps Chat mounted. Measuring a hidden textarea would collapse it to its borders.
     const ro = new ResizeObserver(() => {
       if (!el.clientWidth || el.clientWidth === w) return;
       w = el.clientWidth;
-      autoGrow(el);
+      fit();
     });
     ro.observe(el);
-    return () => ro.disconnect();
-  }, []);
+    const stop = narrow ? onRoomChange(fit) : null;
+    return () => { ro.disconnect(); stop?.(); };
+  }, [narrow, writing, closed]);
   // Message @handle (session viewer): the draft starts with the tag, and the box gets the focus.
   useEffect(() => {
     if (!prefill) return;
@@ -1126,7 +1146,7 @@ function Composer({ onPosted, slug, ticket, huddle: h, onError, prefill, onPrefi
     );
   }
   return (
-    <div className="composer huddle-composer">
+    <div className={`composer huddle-composer${typing ? " typing" : ""}`}>
       {open && (
         <div className="hd-pop" role="listbox" aria-label="Mention">
           {options.map((o, i) => (
@@ -1139,13 +1159,19 @@ function Composer({ onPosted, slug, ticket, huddle: h, onError, prefill, onPrefi
       )}
       {/* A rounded box with a round send button; the hint line shows on a wide screen, warnings everywhere. */}
       <div className="hd-comp-row">
-        <textarea ref={ref} rows={1} value={draft} disabled={sending}
-          placeholder={h.status === "stopped" ? "Stopped: nobody wakes until you resume…" : "Message @main, @all or @handle…"}
-          onChange={(e) => { setDraft(e.target.value); setCaret(e.target.selectionStart); setClosedPopup(false); }}
+        <textarea ref={ref} rows={1} value={draft} disabled={!narrow && sending} aria-busy={sending}
+          placeholder={!narrow && h.status === "stopped" ? "Stopped: nobody wakes until you resume…" : "Message @main, @all or @handle…"}
+          onChange={(e) => { if (sending) return; setDraft(e.target.value); setCaret(e.target.selectionStart); setClosedPopup(false); }}
           onSelect={(e) => setCaret(e.currentTarget.selectionStart)}
-          onBlur={() => setClosedPopup(true)} onFocus={() => setClosedPopup(false)}
+          onBlur={() => {
+            setClosedPopup(true);
+            // Let the tap that took focus finish before moving its target.
+            unfold.current = setTimeout(() => setTyping(false), 300);
+          }}
+          onFocus={() => { clearTimeout(unfold.current); setClosedPopup(false); setTyping(true); }}
           onKeyDown={onKeyDown} aria-label="Message the huddle" />
-        <button className="hd-send" disabled={!draft.trim() || sending || tooLong} onClick={send} aria-label={sending ? "Sending…" : "Send"} title="Send (Enter)">
+        {/* Keep the native keyboard attached to the controlled field during the request. */}
+        <button className="hd-send" onMouseDown={(e) => { if (narrow) e.preventDefault(); }} disabled={!draft.trim() || sending || tooLong} onClick={send} aria-label={sending ? "Sending…" : "Send"} title="Send (Enter)">
           {sending ? <span className="spinner" /> : <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden><path d="M12 19V5M5 12l7-7 7 7" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" /></svg>}
         </button>
       </div>

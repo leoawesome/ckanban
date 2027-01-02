@@ -1,4 +1,6 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useMedia } from "../../hooks/usePhone";
+import { autoGrow } from "../../lib/autoGrow";
 import type { Ticket } from "../../lib/api";
 import { Select } from "../../components/Select";
 import { HuddleIcon, PlusIcon } from "../../components/icons";
@@ -54,6 +56,14 @@ export function StartHuddle({ slug, ticket, tickets, onError, onBack, onStarted,
   }, [seed?.n, templates, data]);
   const [busy, setBusy] = useState(false);
   const [topic, setTopic] = useState(() => ticketTopicText(ticket));
+  const narrow = useMedia("(max-width: 500px)");
+  const field = useRef<HTMLTextAreaElement>(null);
+  useLayoutEffect(() => {
+    const el = field.current;
+    if (!el || !narrow) return;
+    autoGrow(el, 5, Infinity);
+    return () => { el.style.height = el.style.overflowY = ""; };
+  }, [topic, narrow]);
   const loading = !data;
   const split = costSplit(draft.rows.map(r => ({ now: data?.bots.find(b => b.botId === r.botId)?.mate?.runsOn.ai ?? null, count: r.count })));
   const capped = capCounts(split);
@@ -86,7 +96,7 @@ export function StartHuddle({ slug, ticket, tickets, onError, onBack, onStarted,
         <BotRoster data={data} draft={draft} setDraft={setDraft} disabled={busy}>
         <label className="hs-field">
           <span className="hs-label">What should they work on?</span>
-          <textarea className="hs-topic" rows={2} value={topic} maxLength={TOPIC_MAX} disabled={busy} onChange={(e) => setTopic(e.target.value)} />
+          <textarea ref={field} className="hs-topic" rows={2} value={topic} maxLength={TOPIC_MAX} disabled={busy} onChange={(e) => setTopic(e.target.value)} />
         </label>
         {!!templates?.length && (
           <div className="hs-field hs-squad">
@@ -147,7 +157,7 @@ export function StartHuddle({ slug, ticket, tickets, onError, onBack, onStarted,
             <button type="button" className="btn" onClick={() => setReload((n) => n + 1)}>Try again</button>
           </>
         ) : draft.rows.length > 0 && err && <span className="hs-err" role="alert">{err}</span>}
-        {onBack && <button type="button" className="btn" onClick={onBack}>Back to the huddle</button>}
+        {onBack && <button type="button" className="btn" onClick={onBack}>{narrow ? "Back" : "Back to the huddle"}</button>}
         <button type="button" className="btn primary hs-start" onClick={start} disabled={busy || !!err || loading}>{busy ? "Starting…" : "Start huddle"}</button>
       </div>
     </div>

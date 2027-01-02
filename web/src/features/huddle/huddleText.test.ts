@@ -131,7 +131,12 @@ test("huddlePlan, budgetShort, budgetSentence, stepLabel: plan % with dollars on
   expect(budgetShort(3, null, 20)).toBe("3% used · $20 budget");
   expect(budgetShort(null, null, 20)).toBe("$20 budget");
   // Helpers on another AI read the same on a phone and a desktop.
-  expect(onPlanText(1, "Codex")).toBe("1 on Codex, your plan");
+  expect(onPlanText([[1, "Codex"]], false)).toBe("1 on Codex runs on your plan and adds nothing to it.");
+  expect(onPlanText([[1, "Codex"], [1, "Gemini"]], false)).toBe("1 on Codex and 1 on Gemini run on your plan and add nothing to it.");
+  expect(onPlanText([[2, "Codex"]], true)).toBe("2 on Codex ran on your plan and added nothing to it.");
+  expect(budgetSentence(3, 9, 20, "closed")).toBe("Used 3% of your 5-hour window. The budget was about 9% (a $20 budget).");
+  expect(budgetSentence(null, null, 20, "spent")).toBe("The budget is used up at $20.");
+  expect(budgetSentence(null, null, 20, "claude")).toBe("Claude stops at its budget, $20.");
   expect(budgetSentence(3, 9, 20)).toBe("Used 3% of your 5-hour window so far. It stops at its budget, about 9% (a $20 budget).");
   expect(budgetSentence(null, null, 20)).toBe("It stops at its budget, $20.");
   expect(stepLabel(10, 0.45)).toBe("About 4.5% more");
