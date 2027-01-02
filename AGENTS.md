@@ -15,7 +15,7 @@ This file is the map and the rules every job needs. For the big picture (the pie
 ## Where things live
 
 Unit tests sit next to the file they test.
-- `rust/src/`: the server's start and routes; `mcp/` the MCP tools, `cli/` the commands, `outside/` MCP servers and sign-ins, passes, phone access, agents, bug reports, `share/` sharing a ticket by link, `remote_agents/` agents elsewhere ([README](rust/README.md)).
+- `rust/src/`: the server's start and routes, `speech/` for local speech to text; `mcp/` the MCP tools, `cli/` the commands, `outside/` MCP servers and sign-ins, passes, phone access, agents, bug reports, `share/` sharing a ticket by link, `remote_agents/` agents elsewhere ([README](rust/README.md)).
 - `rust/board/`: tickets, runs and chat, prompts, teammates, the helper (waits, messages, notifications, push), schedules, huddles, browsers and devices, version history, the Chat page, Dreaming. Split into crates, `rust/board/crates/<crate>/src/<module>/`; its [README](rust/board/README.md) has the crate map and where new code goes.
 - `rust/core/`: usage, spend and the data folder, files read and written byte for byte as Bun did ([README](rust/core/README.md)).
 - `src/cli.ts`: only hands old `bun src/cli.ts` calls to `ckanban-rs`. Bun's server is in version history (last commit fca356b2).

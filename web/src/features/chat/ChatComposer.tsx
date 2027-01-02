@@ -6,10 +6,13 @@ import { CloseIcon } from "../../components/icons";
 import { KeyHint } from "../../components/KeyHint";
 import { dismissToast, toast } from "../../components/toast";
 import { isTouch } from "../../lib/enterSends";
+import { useSpeechControls, type SpeechDraft } from "./SpeechControls";
 import { SendOrStop } from "./ConvTurn";
 
 type Props = Pick<ComponentProps<typeof ImagePickButton>, "images" | "target" | "extra"> &
   Pick<ComponentProps<typeof SendOrStop>, "running" | "stopping" | "onStop" | "onSend" | "sendOff"> & {
+    speechDraft?: SpeechDraft;
+    speechFace?: string;
     phone: boolean;
     draft: string;
     setDraft: (text: string) => void;
@@ -65,11 +68,15 @@ function useRemovedLine(draft: string, images: Props["images"], target: Props["t
 
 /** Each chat owns its draft, uploads, keyboard shortcuts and send rules. */
 export function ChatComposer({ images, target, extra, running, stopping, onStop, onSend, sendOff,
-  phone, draft, setDraft, field, hint, context, meta, pickers, warning, aside }: Props) {
+  speechDraft, speechFace, phone, draft, setDraft, field, hint, context, meta, pickers, warning, aside }: Props) {
   const editor = useImageField(draft, target, images, true, useRemovedLine(draft, images, target));
   const errorId = useId();
-  return (
+  const speech = useSpeechControls(images.key, speechDraft, target, field.disabled, speechFace);
+  return (<>
+    {speech.card}
     <div className={`composer chat-composer${aside ? " is-aside" : ""}`}>
+      {speech.status}
+      {speech.bar}
       <ImagePickButton images={images} target={target} disabled={field.disabled} merged extra={extra} />
       <textarea ref={target} rows={1} value={editor.text} className={images.dragOver ? "drop-target" : undefined}
         {...images.handlers} {...field} onChange={(e) => setDraft(editor.read(e.target.value))}
@@ -89,11 +96,12 @@ export function ChatComposer({ images, target, extra, running, stopping, onStop,
       <div className="composer-foot one-row">
         {context}
         <span className="composer-actions">
+          {speech.button}
           <SendOrStop running={running} hasDraft={!!draft.trim()} stopping={stopping} onStop={onStop} onSend={onSend}
             sendOff={sendOff || images.interrupted} uploading={images.uploading} label={aside ? (aside.busy ? "Asking…" : "Ask aside") : undefined} busy={aside?.busy} keyHint={phone ? null : <KeyHint keys="↵" />} />
         </span>
         {!phone && meta && <span className="composer-meta">{meta}</span>}
       </div>
     </div>
-  );
+  </>);
 }

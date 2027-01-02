@@ -13,6 +13,12 @@ these guides or in a code comment is found there (`git show fca356b2:src/<path>`
   (`route()` and `api()` of Bun's `src/api/server.ts`): the gate (Host, the Origin of a change; on the phone access
   listener phone access on, the tailnet host, the owner's login), the system routes,
   the outside services, the board's routes, then the native routes below, then the web page (`src/web.rs`).
+- `src/speech/` handles `/api/speech` for the owner before JSON parsing. `download.rs` checks the pinned Mac program
+  and model and resumes partial downloads. `mod.rs` checks WAV uploads, queues work and removes recordings.
+  The Intel program is built without AVX and can be slow. A short sentence (2.4 seconds of speech) took about
+  29 seconds under Rosetta on an M1 Max. We have no measurement from a real Intel Mac.
+  To replace the program, publish a new `speech-*` tag with `.github/workflows/speech.yml` and update both sizes,
+  hashes and the tag in `download.rs`. Keep these downloads as prereleases so the app updater still finds ckanban.
 - `src/web.rs`: the last stop. Any path outside `/api/` is a file of the build in `web/dist` with Bun's content type,
   else `index.html` (the UI routes itself), else the hint to run `bun run build:web`. An `/api/` path no route took
   is Bun's JSON `404 {"error":"not found"}` (`415` for a change that isn't JSON). Also the request target as Bun's

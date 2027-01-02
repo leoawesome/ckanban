@@ -4,6 +4,17 @@ Every file and folder the daemon keeps under its data folder, as of v0.18.1. Pat
 folder (`root`), which is `defaultRoot()` in `src/core/store.ts`: `$CKANBAN_HOME` if set, else `~/.claude-kanban`.
 `Store` creates `root/profiles/` when it starts; every other file and folder is created on its first write.
 
+## Speech to text
+
+`speech/` (CACHE) is shared by all boards on this Mac. The daemon downloads `whisper-cli` (owner executable)
+and `ggml-large-v3-turbo-q5_0.bin` to matching `.part` files, resumes unfinished downloads by byte offset and
+renames each into place after checking its size and SHA-256. It checks installed files at startup and checks the
+program again before each run.
+
+Only the active recording has a file, `speech/recording-<random>.wav` (owner read/write). The daemon removes it
+when the work ends or stops and clears leftover recordings on startup. Waiting recordings and the last ten minutes
+of completed results live only in memory.
+
 ## Chat restarts
 
 `restart-requests/<uuid>` is an empty file created exclusively when a verified owner submits a restart

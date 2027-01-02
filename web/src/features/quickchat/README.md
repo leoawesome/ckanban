@@ -11,3 +11,5 @@ Quick chats with any teammate outside a ticket use floating faces and one pop-up
 - `floatingAis.ts`: the rules without React (names, lines, resting, order, which faces fit). Face ids are `claude`, `codex`, `gemini`, `grok` or `teammate:<handle>`.
 
 Components are PascalCase `.tsx`, the rest camelCase. Unit tests sit next to their source (`*.test.ts`).
+
+`QuickChat.tsx` enables dictation through the shared [message box](../chat/README.md). Spoken words go into the draft for review before sending.

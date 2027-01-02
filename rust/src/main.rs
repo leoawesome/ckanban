@@ -30,6 +30,7 @@ mod remote_agents;
 mod routes;
 mod screenshot;
 mod self_update;
+mod speech;
 mod settings;
 mod share;
 mod web;

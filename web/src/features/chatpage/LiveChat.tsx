@@ -558,7 +558,7 @@ export function LiveChat({ chat, home, data, newFrom, phone, covered, current, o
       <SendRecovery failure={recovery.failure} others={recovery.others} retry={() => void send({ given: recovery.failure?.text, retry: recovery.failure })}
         dismiss={recovery.dismiss} focus={() => { if (!isTouch()) composer.current?.focus(); }} disabled={sending || stopping || images.uploading || images.interrupted} />
       {undoable && <UndoFresh key={undoable} bot={bot} id={undoable} onDone={reload} />}
-      <ChatComposer pickers={<>{picker.list(label)}{at.popup}</>} extra={at.extra} phone={phone} target={composer} images={images} draft={draft} setDraft={setDraft}
+      <ChatComposer speechDraft={setDraft} pickers={<>{picker.list(label)}{at.popup}</>} extra={at.extra} phone={phone} target={composer} images={images} draft={draft} setDraft={setDraft}
         running={running} stopping={stopping} onStop={stop} onSend={() => { if (isTouch()) composer.current?.blur(); void send(); }} sendOff={sending} context={null}
         hint={<KeyHint keys="C" inset className="qc-compose-hint" />}
         field={{

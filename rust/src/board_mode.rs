@@ -155,6 +155,7 @@ pub struct BoardMode {
     pub cf_gate: OnceLock<Arc<crate::cf_gate::CfGate>>,
     /// Tickets shared with colleagues by link (`crate::share`).
     pub shares: Arc<crate::share::Shares>,
+    speech: Arc<crate::speech::Speech>,
     updates: UpdateChecker,
     /// Update now (`POST /api/update`): one update at a time, its progress in `install` of `/api/version`.
     installer: Arc<crate::self_update::Installer>,
@@ -924,6 +925,7 @@ pub async fn prepare(root: &Path, public_port: u16, remote_port: u16) -> Result<
         arrivals: Default::default(),
         cf,
         shares,
+        speech: crate::speech::Speech::new(root).await,
         cf_gate: OnceLock::new(),
         updates: UpdateChecker::new(),
         installer,
@@ -2453,6 +2455,25 @@ impl BoardMode {
         // A form shared from another app that the page's service worker didn't take. The checks above came first.
         if *req.method() == Method::POST && req.uri().path() == crate::web::SHARE_PATH {
             return crate::web::lost_share(req.into_body()).await;
+        }
+        // The share gate never forwards here. Cookies span ports, so the owner can have a share cookie too.
+        if req.uri().path() == "/api/speech" || req.uri().path().starts_with("/api/speech/") {
+            let h = req.headers();
+            let read = *req.method() == Method::GET;
+            let allowed = if read && via.is_phone() {
+                guard::user_reads(via, h, peer.port(), self.remote_port).await
+            } else {
+                self.from_user(h, peer, via).await
+            };
+            if !allowed || live_of(&req).is_some() || crate::identify::names_someone(h)
+                || [ASK_HEADER, write_routes::AGENT_HEADER, crate::identify::PASS_HEADER].iter().any(|n| h.contains_key(*n))
+            {
+                return refused(request::FORBIDDEN);
+            }
+            let (status, body) = self.speech.answer(req).await;
+            let mut r = if status == 204 { plain(StatusCode::NO_CONTENT, "") } else { self.json(status, &body, false) };
+            r.headers_mut().insert("cache-control", HeaderValue::from_static("no-store"));
+            return r;
         }
         // 3. Own routes.
         if !wants_upgrade(req.headers())

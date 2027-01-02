@@ -1947,7 +1947,7 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
       <SendRecovery failure={failure} retry={retry} dismiss={dismiss} focus={() => composer.current?.focus()}
         disabled={stopping || images.uploading || images.interrupted} />
       <SeenByPeople people={personChat.people} />
-      <ChatComposer phone={phone} target={composer} images={images} draft={draft} setDraft={(text) => typeBox(text)}
+      <ChatComposer speechDraft={setDraft} phone={phone} target={composer} images={images} draft={draft} setDraft={(text) => typeBox(text)}
         running={running} stopping={stopping} onStop={stop} onSend={aside ? () => void askAside() : submit} sendOff={stopping || asking}
         extra={plusExtras} hint={<KeyHint keys="/" />} pickers={<>{snippets.popup}{slash.popup}</>}
         aside={aside ? { off: () => { setAside(false); composer.current?.focus({ preventScroll: true }); }, busy: asking } : null}

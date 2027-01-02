@@ -55,7 +55,7 @@ const draw = (more: object = {}) => act(async () => {
 });
 const box = () => document.querySelector<HTMLTextAreaElement>(".composer textarea")!;
 const pill = () => document.querySelector<HTMLButtonElement>(".aside-pill");
-const go = () => document.querySelector<HTMLButtonElement>(".chat-composer .go-btn")!;
+const go = () => document.querySelector<HTMLButtonElement>(".chat-composer .go-btn.send")!;
 const typed = (text: string) => save(localStorage, draftKey("b", "t_1"), { typed: text });
 const row = async () => {
   await act(async () => document.querySelector<HTMLButtonElement>(".chat-composer .more-btn")!.click());

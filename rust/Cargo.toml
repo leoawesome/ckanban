@@ -43,8 +43,10 @@ chrono.workspace = true
 # Already in the build (the board's push notifications); same features, so nothing new is compiled.
 aws-lc-rs.workspace = true
 
-[dev-dependencies]
+# Owner-only temporary WAV files removed on every exit path.
 tempfile.workspace = true
+
+[dev-dependencies]
 # A stand-in browser for the browser tools' unit test; already in the build (the browsers crate).
 tokio-tungstenite.workspace = true
 

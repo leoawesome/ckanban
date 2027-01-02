@@ -46,3 +46,5 @@ The Chat page: the user talks to one main teammate for all boards and opens and 
 To take the page out again: this folder, `settings/ChatPageGroup.tsx`, `rust/board/src/chatpage/`, `quickchat/service/page.rs`, and what a search for `chatPage`, `chatpage` and `chat-page` finds.
 
 The desktop name opens `../team/EditAppearance.tsx`. Settings opens the teammate’s page in Team, directly on Settings at narrow widths. The Teammates button hides its word when the open name needs the space. On phones, tap the name to find settings under the open teammate. The waiting pill hides while typing or using Undo and shares the measured area above the box with the jump arrow.
+
+`LiveChat.tsx` enables dictation through the shared [message box](../chat/README.md). Spoken words go into the draft for review before sending.

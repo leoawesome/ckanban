@@ -577,6 +577,38 @@ found"}`, also for `/info`.
 - Attachments are files of the data folder, not of a ticket: deleting a ticket deletes the ones its description,
   comments, queued messages and chat transcript refer to; moving a ticket to another board keeps the same names.
 
+## Speech to text
+
+The microphone button in the message box. The user's own Mac turns a recording into text with a downloaded program
+(whisper.cpp) and model; nothing goes to another service. Handled before the JSON content-type rule, on every listener
+where the user's own pages work (this Mac, phone access, Cloudflare), never on the share port.
+
+| Method | Path | Request | Success | Errors |
+|---|---|---|---|---|
+| GET | `/api/speech` | | 200 `Speech` | |
+| POST | `/api/speech/download` | no body | 202 `Speech`. Starts the one-time download, or goes on with one that broke off; while it runs or once it is ready, it changes nothing | 409 `{error, code: "unsupported"}`; 507 `{error, code: "disk"}` too little free space |
+| PUT | `/api/speech/text/:id` | raw bytes, `content-type: audio/wav`: 16 kHz, mono, 16-bit PCM. `:id` is a UUID the page makes | 202 `SpeechText`. A new PUT replaces an unfinished upload or retries a failed job. Once queued, working or done, the same id returns its state and starts nothing twice | 400 `{error, code: "sound"}` not that format, empty or cut short; 404 `code: "gone"` on the replaced or cancelled upload; 408 `{error, code: "uploadTimeout"}` if the whole body takes over 120 seconds; 409 `code: "notReady"`; 413 `code: "tooLong"`; 415 another type; 429 `code: "busy"` |
+| GET | `/api/speech/text/:id` | | 200 `SpeechText` | 404 `code: "gone"`: never seen, over 10 minutes old, or the board restarted: send the recording again |
+| DELETE | `/api/speech/text/:id` | | 204, also when there is none: stops the work and deletes the recording | |
+
+`Speech`: `{state, bytes, total, error?}`. `state` is `unsupported` (not a Mac; `error` says why), `missing` (nothing
+downloaded), `downloading`, `checking` (checksums and, after download, a trial run), `failed` (`error` in plain words; download again to go on) or
+`ready`. `bytes` of `total` cover the program and the model together; `total` is known before the download starts.
+
+`SpeechText`: `{state, text?, error?}`. `state` is `waiting`, `working`, `done` (with `text`, trimmed; `""` when nobody
+spoke) or `failed` (with `error` in plain words). The page asks every second. The work isn't tied to a request, so a slow
+Mac or a lost connection doesn't lose the text.
+
+- Limits: 5 minutes of sound, which is 9.6 MB (32,000 bytes a second). Long enough for any message, small enough for a
+  phone's upload and for memory. One recording is worked on at a time and 4 wait.
+- A trial run with synthetic sound prepares the Mac for faster transcription. It can fail or time out after two
+  minutes without blocking setup. On restart the Mac repeats it in the background once the files pass verification.
+  The state is already `ready` then, and recordings can queue behind that run.
+- The Mac's copy of a recording is deleted as soon as its work ends (`done`, `failed`, stopped) and at the board's start.
+  The page keeps its own copy until the text arrives, and sends it again on Try again. Text is only kept in memory.
+- The language is found automatically.
+- Every `error` is for the user; a transcript or a recording never goes into a log.
+
 ## Remote (phone access)
 
 | Method | Path | Request | Success | Errors |

@@ -310,7 +310,7 @@ for (const [where, width, how] of [["the narrow column", 440, "aside-over"], ["t
     await wait(() => !!get(".aside-pill"));
     const answered = () => wait(() => /Two rows\./.test(get(".qc-side")?.textContent ?? ""));
     const ask = async () => {
-      get(".panel-main .go-btn")!.click();
+      get(".panel-main .go-btn.send")!.click();
       await answered();
       await settled(50);
       expect([shown(), !!get(`.panel-body.${how}`), !!get(".ai-stack"), last("closed")]).toEqual(["Opening hours", true, false, undefined]);

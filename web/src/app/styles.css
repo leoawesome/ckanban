@@ -11735,3 +11735,23 @@ button.tk-go:active { opacity: 0.75; }
   .appearance .tp-foot .btn { flex: 1; }
   .appearance-picks .ave-sw { width: 48px; height: 48px; }
 }
+
+/* Keep the editor mounted during dictation so pending files and the draft survive. */
+.chat-composer:has(> .speech-bar) > :not(.speech-bar, .sr-only) { display: none !important; }
+.chat-composer:has(.speech-icon) > .key-hint { right: calc(2 * var(--tap) + var(--sp-7)); }
+.chat-composer .go-btn.speech-icon { color: var(--glass-muted); background: none; }
+.chat-composer .speech-icon:hover:not(:disabled) { background: var(--surface-2); }
+.chat-composer .speech-icon:disabled { opacity: .5; }
+.chat-composer:has(.speech-icon) .composer-actions { gap: var(--sp-3); }
+@media (max-width: 720px) {
+  .chatp-body > .floats > .chat-over > .speech-card { margin-inline: var(--page-gutter); }
+}
+.speech-card { padding: var(--sp-4) var(--sp-5); background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-panel); color: var(--text); font-size: var(--fs-md); overflow-wrap: anywhere; max-height: 40dvh; overflow: auto; }
+.speech-card strong { font-size: var(--fs-lg); }
+.speech-card p { margin: var(--sp-1) 0 0; color: var(--muted); }
+.speech-card > div, .speech-bar { display: flex; align-items: center; gap: var(--sp-3); }
+.speech-card > div { margin-top: var(--sp-2h); flex-wrap: wrap; }
+.speech-card .btn { min-height: var(--tap); padding-inline: var(--sp-5); border-radius: var(--r-pill); }
+.speech-bar { grid-area: 4 / 1 / 5 / -1; font-variant-numeric: tabular-nums; color: var(--text); }
+.speech-wave { display: flex; align-items: center; flex: 1; min-width: 0; gap: var(--sp-2h); }
+.speech-wave::before { content: ""; flex: none; width: var(--sp-2); height: var(--sp-2); border-radius: 50%; background: var(--err); }

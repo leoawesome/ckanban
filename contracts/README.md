@@ -46,6 +46,8 @@ After bringing in new main commits, repeat related checks even when conflicts ne
   and the CLI; env vars `CKANBAN_CONTRACT_DAEMON` and `CKANBAN_CONTRACT_CLI` (each a JSON array of strings) override
   them, and bad JSON stops the run. The daemon gets the test's time zone (`TZ`), `CKANBAN_NO_KEYCHAIN=1` and a
   `CKANBAN_USAGE_URL` on a closed local port, so it never reaches the keychain or Anthropic.
+- `speech.test.ts` checks interrupted downloads, the recording queue, cleanup and colleague access. It serves
+  `speech-fixture.sh` and a tiny model on the loopback port in `CKANBAN_SPEECH_TEST_PORT`. Both have fixed checksums.
 - `files.ts` reads the data files (ticket front matter, JSONL) the way `data-files.md` describes them.
 - `schema.ts` checks a value against a schema in `contracts/schemas/` (the keywords those schemas use, no package);
   `schema.test.ts` checks the checker and that every schema uses only keywords it knows.
