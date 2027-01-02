@@ -1,3 +1,4 @@
+import { usePageScroll } from "../settings/pageScroll";
 import { usePhoneDetail } from "../../app/PhonePage";
 import { hashFor, parseHash } from "../../app/hash";
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
@@ -32,12 +33,14 @@ export function RoutinePage({ title, item, action, head, list, children, back, e
   empty?: ReactNode;
 }) {
   const sharedHeader = usePhoneDetail(back ? item || title : undefined);
+  const page = useRef<HTMLElement>(null);
+  usePageScroll(page, JSON.stringify([title, !!back, item]));
   const scroll = useRef(0);
   const listRef = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     if (listRef.current) listRef.current.scrollTop = scroll.current;
   }, [!!back]);
-  return <main className="routine-page">
+  return <main ref={page} className="routine-page">
     <h2 className="sr-only">{title}</h2>
     {(!back || !sharedHeader) && <header>
       {back ? <>

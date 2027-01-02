@@ -29,6 +29,7 @@ export interface Health {
 export type RepoKind = "plain" | "empty" | "local" | "remote";
 
 export interface VersionHistory {
+  pending?: true;
   /** git is installed (the offer is hidden without it). */
   git: boolean;
   /** Null: the folder doesn't exist or git isn't installed. */

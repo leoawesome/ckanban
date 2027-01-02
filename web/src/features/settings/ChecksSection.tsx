@@ -37,8 +37,8 @@ export function ChecksSection({ f, slug }: { f: BoardForm; slug: string }) {
           {(ids) => <UnitInput ids={ids} value={f.stallText} onChange={f.setStallText} after="min" invalid={!!f.stallError} />}
         </Row>
         <Row label="Start a long chat fresh above" error={f.freshError}
-          help="A main ticket's chat bigger than this (in thousands) starts its next turn fresh from its status. Empty: the default, 150.">
-          {(ids) => <UnitInput ids={ids} value={f.freshText} onChange={f.setFreshText} after="thousand" placeholder="150" invalid={!!f.freshError} />}
+          help="When a main ticket's chat gets longer than this, its next turn starts a new chat from the saved status. Empty: 150.">
+          {(ids) => <UnitInput ids={ids} value={f.freshText} onChange={f.setFreshText} after="thousand tokens" placeholder="150" invalid={!!f.freshError} />}
         </Row>
       </Group>
     </>

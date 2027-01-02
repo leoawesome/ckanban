@@ -1,3 +1,4 @@
+import { usePageScroll } from "../settings/pageScroll";
 import { useEffect, useId, useRef, useState } from "react";
 import { api, copy, safeHref, type AgentStatus, type Connection, type ConnectionsState, type McpAddInput, type McpConfig, type McpServer, type McpState, type McpTransport, type Pass } from "../../lib/api";
 import { openSignIn } from "./passConnect";
@@ -486,6 +487,8 @@ function BoardConnections({ state, refreshKey = 0, onClose, onRunInTerminal, boa
   );
 
   const pageOpen = !!(open && conns);
+  const container = useRef<HTMLElement>(null);
+  usePageScroll(container, page ?? tab);
   const active = !pageOpen && tab === "connections";
   const content = (
     <>
@@ -633,7 +636,7 @@ function BoardConnections({ state, refreshKey = 0, onClose, onRunInTerminal, boa
     </>
   );
   if (onDirty) return (
-    <main className="settings-page cx-modal connections-page">
+    <main ref={container} className="settings-page cx-modal connections-page">
       {/* The top bar names the page on a computer. */}
       {!pageOpen && <h2 className="sr-only">Connections</h2>}
       <PageForms onDirty={onDirty} onClose={onClose}>{content}</PageForms>

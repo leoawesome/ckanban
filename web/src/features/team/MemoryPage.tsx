@@ -2,6 +2,7 @@
 // memory and the one for all boards. The open side shows its rules (in the prompt in full) and its facts by topic (only
 // their titles are), side by side on desktop; a search shows what it finds on both. Under them the clean-up with every
 // change (CleanUp.tsx). Claude's own memory of the project is this board's last group of facts, to read only.
+import { usePageScroll } from "../settings/pageScroll";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { api, subscribe, type MemoryChanges, type MemoryFact, type MemoryLine, type MemoryOwn, type MemoryRule, type MemoryView } from "../../lib/api";
 import { LoadState } from "../../components/formParts";
@@ -86,6 +87,7 @@ export function MemoryPage({ slug, boardName, onOpenTicket, onOpenHuddle }: {
   const [go, setGo] = useState<MemoryLine | null>(null);
   const [sheet, setSheet] = useState<MemoryLine | "new" | null>(null);
   const page = useRef<HTMLDivElement>(null);
+  usePageScroll(page, JSON.stringify([slug, side]));
   const find = q.trim();
 
   /** Opens the side a line is on, so a change never leaves the user where it isn't. */

@@ -56,7 +56,7 @@ export function VersionHistoryOffer({ path, onRepo }: { path: string; /** What t
     }
   };
 
-  if (later) return <div className="vh-ok" role="status">Version history will turn on when the tickets working in this folder finish.</div>;
+  if (later || info?.pending) return <div className="vh-ok" role="status">Version history will turn on when the tickets working in this folder finish.</div>;
   if (done) return <div className="vh-ok" role="status">✓ Version history is on (first snapshot saved).</div>;
   if (!info?.git || dismissed || (info.repo !== "plain" && info.repo !== "empty")) return null;
   return (

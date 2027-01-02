@@ -1,3 +1,4 @@
+import { usePageScroll } from "../settings/pageScroll";
 import { usePhoneDetail } from "../../app/PhonePage";
 // The Team page: three tabs, Teammates, Squads and Defaults. Teammates is a card each (TeammateList.tsx); a card opens
 // that teammate at full width (TeammatePage.tsx) with a way back to the cards. Every change goes through a sheet
@@ -169,6 +170,7 @@ export function TeamPage({ onDirty, slug, boardName, request, onPlace, onStartHu
   useBackEntry((showPage || !!fromMate) && !direct, back, { keep: true });
   useBackEntry(!!fromMate, backToMate, { keep: true });
   const place = showPage && !proposal ? selected : null;
+  usePageScroll(root, JSON.stringify([slug, view, place, settings, scope]));
   useEffect(() => { onPlace?.(place ? { action: "open", name: place, cards: !direct, ...(settings && { settings }) } : { action: "show", view, board: view === "defaults" && scope === slug, ...(fromMate ? { accounts: fromMate } : {}) }); }, [onPlace, place, view, direct, settings, scope, slug, fromMate]);
   const tabFade = useEdgeFade<HTMLDivElement>();
 

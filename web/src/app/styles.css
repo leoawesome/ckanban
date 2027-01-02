@@ -6963,6 +6963,11 @@ label.bset-row.disabled { cursor: default; }
 .bset-unit-mark { display: flex; align-items: center; padding: 0 var(--sp-3h); background: var(--surface-2); color: var(--muted); font-size: var(--fs-sm); }
 .bset-unit-mark:first-child { border-right: 1px solid var(--border); }
 .bset-unit-mark:last-child { border-left: 1px solid var(--border); }
+@media (min-width: 721px) {
+  .bset-unit { width: 208px; }
+  .bset-unit input { flex: 1 1 84px; width: auto; min-width: 0; }
+  .bset-unit-mark { flex: none; min-width: 122px; white-space: nowrap; }
+}
 .bset-link { display: inline-flex; align-items: center; gap: var(--sp-2); padding: var(--sp-2) var(--sp-2h); border: 0; border-radius: var(--r-sm); background: none; color: var(--accent-text); font-size: var(--fs-xs); font-weight: 600; cursor: pointer; transition: background var(--dur-fast) var(--ease-out); }
 .bset-link:hover:not(:disabled) { background: var(--surface-2); }
 .bset-link:disabled { opacity: 0.5; cursor: not-allowed; }
@@ -10528,13 +10533,15 @@ button.look-row:hover, button.look-row:active { background: var(--surface-2); }
 .app:has(.rail) .app-col .connections-page .cx-body:has(+ .bset-foot) { padding-bottom: max(var(--sp-5), calc(var(--faces-end) - var(--shell-height))); }
 .app:has(.rail) .app-col .bset-pane:last-child { padding-bottom: max(var(--sp-6), var(--faces-end)); }
 .app:has(.rail):has(.ai-fab) .app-col .bset-foot { padding-right: calc(var(--right-cover, 0px) - var(--page-cover) + var(--sp-5) + var(--ai-face) + var(--sp-5)); }
-/* The Defaults page and a connection's page: the top row and Save line up with the settings between them; Save moves aside only for the
-   faces the free room beside the column doesn't already clear. */
+/* Centre Save on the form column. Move it aside only for the faces the free room beside the column doesn't clear. */
 @media (min-width: 721px) {
-  :is(.team-page, .connections-page) { --defaults-w: calc(800px + 2 * var(--sp-5)); }
-  :is(.team-page, .connections-page) :is(.bset-back, .bset-scope, .bset-foot) { width: 100%; max-width: var(--defaults-w); margin-inline: auto; }
-  :is(.team-page, .connections-page) .bset-foot { padding-inline: var(--sp-5); }
-  .app:has(.rail):has(.ai-fab) :is(.team-page, .connections-page) .bset-foot { padding-right: max(var(--sp-5), calc(var(--right-cover, 0px) - var(--page-cover) + var(--sp-5) + var(--ai-face) + var(--sp-5) - max(0px, (100% - var(--defaults-w)) / 2))); }
+  :is(.team-page, .connections-page) { --defaults-pad: var(--sp-5); }
+  .settings-page:not(.connections-page) { --defaults-pad: var(--sp-6); }
+  .settings-page:not(.connections-page) .bset-pane { scrollbar-gutter: stable both-edges; }
+  :is(.settings-page, .team-page, .connections-page) { --defaults-w: calc(800px + 2 * var(--defaults-pad)); }
+  :is(.settings-page, .team-page, .connections-page) :is(.bset-back, .bset-scope, .bset-foot) { width: 100%; max-width: var(--defaults-w); margin-inline: auto; }
+  :is(.settings-page, .team-page, .connections-page) .bset-foot { padding-inline: var(--defaults-pad); }
+  .app:has(.rail):has(.ai-fab) :is(.settings-page, .team-page, .connections-page) .bset-foot { padding-right: max(var(--defaults-pad), calc(var(--right-cover, 0px) - var(--page-cover) + var(--sp-5) + var(--ai-face) + var(--sp-5) - max(0px, (100% - var(--defaults-w)) / 2))); }
 }
 /* Beside an open side panel a page's content ends at the panel, its background still reaches the window's edge. */
 .app:has(.rail) .app-col > :is(.routine-page, .settings-page, .team-page, .messages-page) { padding-right: var(--page-cover); }

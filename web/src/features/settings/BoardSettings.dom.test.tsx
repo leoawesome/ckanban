@@ -101,6 +101,17 @@ for (const [what, patch, copy, checks] of [
   expect([isOpen("Getting each copy ready"), isOpen("Checks and limits")]).toEqual([copy, checks]);
 });
 
+test("the chat limit names its unit and the copy field tells how to add a file", async () => {
+  await start();
+  fold("Checks and limits").click();
+  fold("Getting each copy ready").click();
+  await settled(10);
+  const limit = all(".bset-row-label").find((l) => l.textContent === "Start a long chat fresh above")!.closest(".bset-row")!;
+  expect(limit.querySelector(".bset-unit-mark")!.textContent).toBe("thousand tokens");
+  expect(limit.textContent).toContain("starts a new chat from the saved status");
+  expect(field("Files to copy").placeholder).toBe("File name, then Enter");
+});
+
 test("a closed fold with something to fix opens and says so", async () => {
   await start();
   fold("Checks and limits").click();

@@ -44,7 +44,7 @@ export function CopySection({ f }: { f: BoardForm }) {
         )}
         <input id={`${id}-file`} className="mono" value={f.newFile} onChange={(e) => f.setNewFile(e.target.value)} spellCheck={false}
           onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); f.addFile(); } }}
-          placeholder="Add a path or glob, then Enter" autoCapitalize="off" autoCorrect="off" />
+          placeholder="File name, then Enter" autoCapitalize="off" autoCorrect="off" />
       </Row>
       <Row stack label={<>Setup command {f.setupAuto && <span className="auto-badge">Auto-detected</span>}</>} htmlFor={`${id}-setup`}
         help={`${f.setupAuto && f.detected?.setupFrom.length ? `From ${f.detected.setupFrom.join(", ")}. ` : ""}Runs when your teammate first needs the project's dependencies.`}>

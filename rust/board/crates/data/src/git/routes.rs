@@ -500,7 +500,11 @@ impl GitRoutes {
         let dir = PathBuf::from(&path);
         if !post {
             let kind = if git && dir.exists() { json!(repo::repo_kind(&dir, true).await.as_str()) } else { Value::Null };
-            return Out::Json(200, json!({ "git": git, "repo": kind }));
+            let mut info = json!({ "git": git, "repo": kind });
+            if super::pending::is_pending(&self.root, &path) {
+                info["pending"] = json!(true);
+            }
+            return Out::Json(200, info);
         }
         // "Cancel" under the card's pending line: the board no longer turns it on by itself.
         if b.get("cancel") == Some(&Value::Bool(true)) {
@@ -720,6 +724,12 @@ mod tests {
             _ => panic!("expected the request to be saved"),
         }
         assert!(super::super::pending::is_pending(root, &path));
+        let query = format!("path={path}");
+        let get = || g.handle(&Route::VersionHistory, &h, Some(&query), None);
+        match get().await {
+            Out::Json(200, v) => assert_eq!(v, json!({ "git": true, "repo": "plain", "pending": true })),
+            _ => panic!("expected the folder's version history"),
+        }
         assert_eq!(super::super::pending::tickets_of(&super::super::pending::get(root, &path).unwrap()), vec![("b".to_string(), id.clone())]);
         assert!(!project.join(".git").exists(), "turned on while a ticket edits the folder");
         assert_eq!(*runs.log.lock(), vec![format!("hold {path}"), format!("release {path}")]);
@@ -728,6 +738,10 @@ mod tests {
             _ => panic!("expected cancel to answer"),
         }
         assert!(!super::super::pending::is_pending(root, &path));
+        match get().await {
+            Out::Json(200, v) => assert_eq!(v, json!({ "git": true, "repo": "plain" })),
+            _ => panic!("expected the folder's version history"),
+        }
         assert_eq!(runs.log.lock().last().unwrap(), &format!("cards {path}"));
     }
 

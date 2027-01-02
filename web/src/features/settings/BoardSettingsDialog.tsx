@@ -1,5 +1,6 @@
 // Board settings (the page of one board) and Team's Defaults (who does what, for all boards or one) are two forms over the
 // same saved settings, with one Save each. Board settings has one row about teammates that opens Team.
+import { usePageScroll } from "./pageScroll";
 import { Select } from "../../components/Select";
 import { useEffect, useRef, useState } from "react";
 import { api, type BoardWork, type Profile } from "../../lib/api";
@@ -203,6 +204,7 @@ function Editor({ data, page }: { data: Defaults; page: BoardProps | TeamProps }
   const footShown = n > 0 || f.saving || !!f.err || saved;
   const pane = useRef<HTMLDivElement>(null);
   useKeepFocusVisible(pane, footShown);
+  usePageScroll(pane, embedded ? null : board.slug);
   const scopedTeam = shared && team.list ? { ...team, list: { ...team.list, default: core, teammates: team.list.teammates.filter(m => m.shared) } } : team;
   const holds = foldsHold({ ...f, copyFiles: f.newFile.trim() ? [...f.copyFiles, f.newFile] : f.copyFiles,
     huddleProvider: f.helperAis.huddleProvider, helperProvider: backupAi(team.list) ? f.helperAis.helperProvider : null });
