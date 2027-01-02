@@ -149,6 +149,17 @@
 .routine-content .sched-entry { padding-block: var(--sp-4); border-top: 1px solid var(--border); }
 .routine-page .auto-li { flex-wrap: wrap; }
 .routine-page .auto-tag { white-space: normal; }
+/* A side panel can leave Last check as narrow as a phone on a desktop. */
+@media (min-width: 721px) {
+  .routine-content .auto-last { container-type: inline-size; }
+  @container (max-width: 34rem) {
+    .routine-content .auto-li { row-gap: var(--sp-2); }
+    .routine-content .auto-li-title { flex-basis: 100%; order: 1; white-space: normal; }
+    .routine-content .auto-li > :not(.auto-li-key):not(.auto-li-title) { order: 2; }
+    .routine-content .auto-tag.skip { max-width: 100%; }
+  }
+}
+
 @media (max-width: 720px) {
   .routine-list { flex-basis: 100%; border: none; }
   /* Rows that open: an arrow, and a line to the next row (also where Paused starts after the active ones). */

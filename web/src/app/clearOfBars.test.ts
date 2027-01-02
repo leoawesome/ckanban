@@ -135,3 +135,18 @@ test("a teammate's Answer and Settings rows stay beside the floating faces, even
   const side = rule(css, ".app:has(.rail):has(.ai-fab) .tp-side:has(.tp-hd)").join();
   expect(side).toContain("padding-inline: calc(var(--ai-face) + var(--sp-5))");
 });
+
+test("schedule and automation details clear the faces halfway down and stay put behind a ticket", () => {
+  const desktop = css.matchAll(/@media \(min-width: 721px\) and \(min-height: 481px\) \{((?:[^{}]|\{[^{}]*\})*)\}/g);
+  const sheet = Array.from(desktop, m => m[1]).join("\n");
+  const app = ".app:has(.rail):has(.ai-fab)";
+  const detail = rule(sheet, app + " .routine-content").join();
+  expect(detail).toContain("--routine-cover: calc(var(--right-cover, 0px) - var(--page-cover))");
+  expect(detail).toContain("padding-inline: max(0px, calc(var(--ai-face) + 2 * var(--sp-5) - var(--sp-7) - var(--routine-cover)))");
+  expect(rule(sheet, app + ":has(.drawer-wrap) .routine-content").join()).toContain("--routine-cover: calc(var(--routine-panel) - var(--page-cover))");
+  // With Files open at 1280, counting the ticket changes the page inset from 440 to 640.
+  const appSource = readFileSync(new URL("./App.tsx", import.meta.url), "utf8");
+  expect(appSource).toContain("const routinePanel = panelOpen && routineShown ? panelPlace(panels.state.width, windowWidth, 0).width : 0");
+  expect(appSource).toContain("pageCover(routineShown ? routinePanel : rightCover, windowWidth)");
+  expect(rule(sheet, app + ":not(:has(.side-panels:not([hidden]))) .routine-content").join()).toContain("--faces-end: 0px");
+});

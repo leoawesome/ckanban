@@ -9808,6 +9808,16 @@ textarea.tp-field { resize: vertical; line-height: 1.45; }
   padding-inline: calc(var(--ai-face) + var(--sp-5));
   --faces-end: 0px;
 }
+/* Routine details already have an inner gutter. Keep equal room beside the faces,
+   discounting any panel that overlays the page. A ticket only covers the page temporarily. */
+@media (min-width: 721px) and (min-height: 481px) {
+  .app:has(.rail):has(.ai-fab) .routine-content {
+    --routine-cover: calc(var(--right-cover, 0px) - var(--page-cover));
+    padding-inline: max(0px, calc(var(--ai-face) + 2 * var(--sp-5) - var(--sp-7) - var(--routine-cover)));
+  }
+  .app:has(.rail):has(.ai-fab):has(.drawer-wrap) .routine-content { --routine-cover: calc(var(--routine-panel) - var(--page-cover)); }
+  .app:has(.rail):has(.ai-fab):not(:has(.side-panels:not([hidden]))) .routine-content { --faces-end: 0px; }
+}
 .tp-in:has(.tp-hd) { max-width: 1040px; padding-inline: var(--page-gutter); }
 .tp-switch { display: flex; margin-top: var(--sp-5); border: 1px solid var(--border); }
 .tp-switch button { flex: 1; min-height: var(--tap); white-space: normal; }

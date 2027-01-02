@@ -1251,6 +1251,8 @@ export function App() {
   // How much of the window's right edge the ticket panel and the floating panel cover, in px: things floating at the
   // bottom right (the AI faces) read it as the CSS custom property --right-cover on the app root and sit left of it.
   const rightCover = shownTicketWidth + (panelOpen ? panelPlace(panels.state.width, windowWidth, shownTicketWidth).width : 0);
+  // Keep Schedules at its pre-ticket width, even if the ticket squeezes an open side panel.
+  const routinePanel = panelOpen && routineShown ? panelPlace(panels.state.width, windowWidth, 0).width : 0;
   const topbarRef = useRef<HTMLElement>(null);
   const [topbarBottom, setTopbarBottom] = useState(0);
   useEffect(() => {
@@ -1935,7 +1937,11 @@ export function App() {
     <KnownTags.Provider value={knownTags}>
     {/* A phone's message page draws its own header (‹ Inbox), so the board's top bar steps aside. */}
     <div ref={appRef} className={`app${phone && msgRoute ? " msg-route" : ""}${phone && phoneTab === "ask" && !msgRoute ? " ask-route" : ""}${phone && onChat ? " chat-route" : ""}`}
-      style={{ "--right-cover": `${rightCover}px`, "--page-cover": `${panelOpen ? pageCover(rightCover, windowWidth) : 0}px` } as CSSProperties}>
+      style={{
+        "--right-cover": `${rightCover}px`,
+        "--routine-panel": `${routinePanel}px`,
+        "--page-cover": `${panelOpen ? pageCover(routineShown ? routinePanel : rightCover, windowWidth) : 0}px`,
+      } as CSSProperties}>
       {discard.dialog}
       {ticketDiscard.dialog}
       {goOpen && <GoTo board={slugKnown} chat={!!chatPage.state?.on} onClose={closeGo} />}
