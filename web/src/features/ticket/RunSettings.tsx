@@ -8,7 +8,8 @@ import { providerInfo, ticketProvider, useProviders } from "../../hooks/useProvi
 import { useSavedAvatars } from "../avatar/AvatarFace";
 import { CheckIcon } from "../../components/icons";
 import { Select } from "../../components/Select";
-import { allowedText, boardAllowed, BrowserChoiceDialog, ownPicks, picksText, realPicks, useBrowsers } from "../browsers/BrowserChoice";
+import { allowedText, realPicks } from "../browsers/browserLabels";
+import { boardAllowed, BrowserChoiceDialog, ownPicks, picksText, useBrowsers } from "../browsers/BrowserChoice";
 import { Modal } from "../../components/Modal";
 import { UsedVersion } from "./ModelWarning";
 import { useClaudeDefaults } from "../../hooks/useClaudeDefaults";

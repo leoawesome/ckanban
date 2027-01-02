@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import type { BrowsersState } from "../../lib/api";
-import { allowedText } from "./BrowserChoice";
+import { allowedText } from "./browserLabels";
 
 test("a board choice in parentheses gives the default name alone", () => {
   const state = { boardBrowsers: [{ id: "day", name: "Everyday", default: true }] } as BrowsersState;
