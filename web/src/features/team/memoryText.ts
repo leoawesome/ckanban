@@ -1,4 +1,5 @@
 // The Memory page's words: where a line came from, how often a fact was opened, and what a change did.
+import { hasWords } from "../../lib/fuzzy";
 import type { MemoryChange, MemoryFact, MemoryLine, MemoryView } from "../../lib/api";
 
 /** The two memories, in the order the page shows them. */
@@ -38,8 +39,11 @@ export const WITH_YOU = "only when you’re there";
 
 export const openedText = (n: number): string => (n === 0 ? "not opened yet" : n === 1 ? "opened once" : `opened ${n} times`);
 
-/** Whether one of `texts` has what was typed. */
-export const inMemory = (find: string, ...texts: string[]): boolean => !find || texts.some((t) => t.toLowerCase().includes(find.toLowerCase()));
+/** A literal fragment in one field, or word beginnings anywhere in the entry. */
+export function inMemory(find: string, ...texts: string[]): boolean {
+  const query = find.trim().toLowerCase();
+  return !query || texts.some((t) => t.toLowerCase().includes(query)) || hasWords(texts.join("\n"), query);
+}
 
 /** Facts by topic, in the order the topics first come. */
 export function byTopic(facts: MemoryFact[]): [string, MemoryFact[]][] {

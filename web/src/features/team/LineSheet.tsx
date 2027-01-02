@@ -48,7 +48,7 @@ export function LineSheet({ slug, line, scope: side, view, onClose, onSaved }: {
     }
   };
   return (
-    <Modal title={line ? `Edit this ${was.kind}` : "Add to memory"} onClose={onClose} className="tp-sheet" guard={changed && !busy} guardKind="changes">
+    <Modal title={line ? `Edit this ${was.kind}` : "Add to memory"} onClose={onClose} className="tp-sheet mem-sheet" guard={changed && !busy} guardKind="changes">
       {line && <p className="tp-sub">{sourceText(line)}</p>}
       <label className="tp-lab" htmlFor="mem-text">What should every teammate know?</label>
       <textarea id="mem-text" className="tp-field" rows={fact ? 5 : 3} value={text} onChange={(e) => setText(e.target.value)} placeholder="Site visits are free." aria-describedby="mem-count" aria-invalid={long || undefined} autoFocus />
@@ -75,8 +75,8 @@ export function LineSheet({ slug, line, scope: side, view, onClose, onSaved }: {
           <button key={id} type="button" role="radio" aria-checked={scope === id} className={scope === id ? "on" : undefined} onClick={() => setScope(id)}>{name}</button>
         ))}
       </div>
-      <FormError>{err}</FormError>
       <div className="tp-foot">
+        <FormError>{err}</FormError>
         <button type="button" className="btn primary" onClick={() => void save()} disabled={busy || !now || !changed || long}>{busy ? "Saving…" : line ? "Save" : "Add"}</button>
         <ModalCancel disabled={busy} />
       </div>

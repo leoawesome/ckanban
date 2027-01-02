@@ -4212,7 +4212,7 @@ button.pill:hover { color: var(--text); }
 .plan-foot { display: flex; align-items: center; gap: var(--sp-3); padding-top: var(--sp-3h); border-top: 1px solid var(--border); font-size: var(--fs-xs); color: var(--muted); }
 .plan-runs { flex: 1; min-width: 0; }
 /* Claude's 5h line opens what used it. */
-.plan-use-link { width: 100%; padding: 0; border: 0; border-radius: var(--r-sm); background: none; color: var(--text); font-family: inherit; text-align: left; cursor: pointer; }
+.plan-use-link { width: calc(100% + 2 * var(--sp-2h)); margin-inline: calc(-1 * var(--sp-2h)); padding: 0 var(--sp-2h); border: 0; border-radius: var(--r-sm); background: none; color: var(--text); font-family: inherit; text-align: left; cursor: pointer; }
 .plan-use-row > svg { flex: none; color: var(--muted); }
 :is(.plan-use-link, button.plan-use-row):hover { background: var(--surface-2); }
 :is(.plan-use-link, button.plan-use-row):active { background: var(--accent-soft); }
@@ -4244,7 +4244,7 @@ button.plan-use-row { cursor: pointer; }
 .plan-use-row > svg { transition: transform var(--dur-fast); }
 .plan-use-row[aria-expanded="true"] > svg { transform: rotate(90deg); }
 .plan-use-text { min-width: 0; }
-.plan-use-title { display: block; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.plan-use-title { display: block; font-weight: 600; white-space: normal; overflow-wrap: anywhere; }
 .plan-use-sub { display: block; font-size: var(--fs-xs); color: var(--muted); }
 .plan-use-sub em { font-style: normal; font-weight: 600; color: var(--info); }
 .plan-use-row > b { font-variant-numeric: tabular-nums; }
@@ -5967,7 +5967,6 @@ a.btn.pa-link { align-self: flex-start; color: var(--text); text-decoration: non
   .plan-use .plan-head h4 { color: var(--text); font-size: var(--fs-md); }
   .plan-use-when b, .plan-use-row { font-size: var(--fs-md); }
   .plan-use-row { min-height: var(--tap); padding-block: var(--sp-3h); }
-  .plan-use-row .plan-use-title { white-space: normal; overflow-wrap: anywhere; }
   .plan-use-more { min-height: var(--tap); font-size: var(--fs-md); }
   .plan-use .load-error .link-btn { min-height: var(--tap); }
 
@@ -6067,7 +6066,6 @@ a.btn.pa-link { align-self: flex-start; color: var(--text); text-decoration: non
     padding-bottom: env(safe-area-inset-bottom); animation: sheet-up var(--dur-base) var(--ease-out);
   }
   .modal.new-ticket-modal::before { content: ""; display: block; width: 40px; height: 5px; border-radius: var(--r-sm); background: color-mix(in srgb, var(--muted) 45%, transparent); margin: var(--sp-3) auto 0; }
-  .new-ticket-modal .modal-head { padding-top: var(--sp-2h); }
   :is(.new-ticket-run-panel, .new-ticket-board) .select-trigger { font-size: var(--fs-lg); }
   .new-ticket-actions .btn.primary:disabled { opacity: 1; background: var(--surface-2); border-color: var(--border); color: var(--muted); }
   .new-ticket-actions .btn.ghost:disabled { opacity: 0.55; }
@@ -6556,9 +6554,9 @@ a.tk-link:hover { text-decoration-style: solid; }
   /* On a line of its own, or its height would push the sentence before it apart. */
   .new-ticket-modal .form-error .link-btn { display: flex; align-items: center; min-height: var(--tap); }
 }
-.new-ticket-description { display: flex; flex-direction: column; gap: var(--sp-2); }
+.new-ticket-title, .new-ticket-description { display: flex; flex-direction: column; gap: var(--sp-2); }
 .new-ticket-description .muted { font-weight: 400; }
-.new-ticket-modal .desc-editor textarea { font-size: var(--fs-lg); resize: none; }
+.new-ticket-modal .desc-editor textarea { resize: none; }
 .desc-editor-foot.note-tools { gap: var(--sp-2); padding: var(--sp-1) var(--sp-2); border: 0; }
 .note-tools .image-pick-group .btn.image-pick {
   border: 0; background: transparent; box-shadow: none; min-height: var(--tap); padding: 0 var(--sp-3);
@@ -6590,7 +6588,7 @@ a.tk-link:hover { text-decoration-style: solid; }
    at the bottom while the form scrolls under it, as on an upright phone, and the description starts two lines high (NewTicketDialog.tsx). With the keyboard
    open sideways (under 300px) nothing is pinned, or it would cover the field being typed in. */
 @media (max-height: 480px) and (orientation: landscape) {
-  .new-ticket-modal .form label input { font-size: var(--fs-lg); }
+  .new-ticket-modal :is(.new-ticket-title input, .desc-editor textarea) { font-size: var(--fs-lg); }
 }
 @media (min-width: 721px) and (min-height: 300px) and (max-height: 480px) {
   .overlay:has(> .new-ticket-modal) { padding-block: var(--sp-3); }
@@ -6608,8 +6606,21 @@ a.tk-link:hover { text-decoration-style: solid; }
     margin: 0 calc(-1 * var(--sp-5)) calc(-1 * var(--sp-3h)); padding: var(--sp-3) var(--sp-5);
   }
 }
-@media (min-height: 300px) and (max-width: 720px) {
-  .new-ticket-modal .form > .form-error { --under: calc(var(--tap) + var(--sp-3h) + var(--sp-5)); }
+/* A keyboard can shrink just the overlay (iOS) or the whole window. Only a tall
+   phone without the keyboard gets the extra space around the controls. */
+@media (max-width: 720px) and (min-height: 481px) {
+  .modal-overlay:not(.kb-open) > .new-ticket-modal {
+    --ticket-grip: var(--sp-3); --ticket-head: var(--sp-5); --ticket-head-end: var(--sp-2h);
+    --ticket-start: var(--sp-2); --ticket-gap: var(--sp-3h); --ticket-faces: var(--sp-1); --ticket-end: var(--sp-5);
+  }
+}
+@media (max-width: 720px) {
+  .modal.new-ticket-modal::before { margin-top: var(--ticket-grip, var(--sp-2)); }
+  .modal-overlay .new-ticket-modal .modal-head { padding-block: var(--ticket-head, var(--sp-2h)) var(--ticket-head-end, 0); }
+  .new-ticket-modal .form { padding-top: var(--ticket-start, 0); gap: var(--ticket-gap, var(--sp-2h)); }
+  .new-ticket-modal .who-starts .dk-faces { padding-block: var(--ticket-faces, 0); }
+  .modal-overlay > .modal.new-ticket-modal:not(.auto-modal) .form > .new-ticket-actions:last-child { padding-bottom: var(--ticket-end, var(--sp-3h)); }
+  .new-ticket-modal .form > .form-error { --under: calc(var(--tap) + var(--sp-3h) + var(--ticket-end, var(--sp-3h))); }
 }
 @media (max-width: 720px) and (max-height: 299px) and (orientation: landscape) {
   .modal-overlay > .modal.new-ticket-modal:not(.auto-modal) .form > .form-actions.new-ticket-actions:last-child { position: static; }
@@ -8667,14 +8678,30 @@ ul.family-tab-tree { list-style: none; margin: 0; }
   border-top: 1px solid var(--border); background: var(--surface);
 }
 .sched-phone-foot .btn { min-height: var(--tap); font-size: var(--fs-lg); }
-.sched-form-modal .mcp-add { margin: 0; border: 0; padding: var(--sp-4) var(--sp-6) var(--sp-6); }
+.sched-form-modal .mcp-add { margin: 0; border: 0; padding: var(--sp-4) var(--sp-6) 0; background: transparent; }
+.sched-form-modal .sched-form-scroll {
+  min-height: 0; overflow-y: auto; overscroll-behavior: contain; scroll-padding-bottom: calc(var(--tap) + var(--sp-7));
+}
+.sched-form-modal .sched-foot {
+  display: flex; flex-direction: column; gap: var(--sp-3); margin: var(--sp-2) calc(-1 * var(--sp-6)) 0;
+  padding: var(--sp-4) var(--sp-6); background: var(--surface); border-top: 1px solid var(--border);
+}
+.sched-form-modal .sched-foot .form-actions { margin: 0; }
+@media (min-height: 300px) {
+  .sched-form-modal .sched-foot { position: sticky; bottom: 0; z-index: var(--z-raised); }
+}
+@media (min-width: 721px) {
+  .modal.sched-form-modal { display: flex; flex-direction: column; max-height: calc(var(--page-h) - 2 * var(--sp-6)); overflow: hidden; }
+  .sched-form-modal .modal-head { flex: none; padding-left: var(--sp-6); padding-bottom: var(--sp-4); border-bottom: 1px solid var(--border); }
+}
 .sched-why { flex: 1; align-self: center; }
 .sched-loading { padding: 0; min-height: 0; }
 @media (max-width: 720px) {
-  .sched-form-modal .mcp-add { padding: var(--sp-4) var(--sp-5) max(var(--sp-5), env(safe-area-inset-bottom)); }
-  .sched-form-scroll { overflow-y: auto; }
+  .sched-form-modal .mcp-add { padding-inline: var(--sp-5); }
+  .sched-form-modal .sched-foot {
+    margin-inline: calc(-1 * var(--sp-5)); padding: var(--sp-3h) var(--sp-5) max(var(--sp-3h), env(safe-area-inset-bottom));
+  }
 }
-.sched-form-modal .mcp-add { background: transparent; }
 .secret-field { position: relative; display: flex; flex: 1; min-width: 0; align-items: center; }
 .secret-field > input { flex: 1; min-width: 0; width: 100%; padding-right: calc(var(--sp-7) + var(--sp-2)); }
 .secret-field > .secret-eye { position: absolute; right: var(--sp-1); top: 50%; transform: translateY(-50%); }
@@ -9838,6 +9865,7 @@ button.tp-ln:focus-visible { outline-offset: -2px; }
 .tp-check { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-3); min-height: var(--tap); margin-top: var(--sp-3); }
 .tp-check input { width: 20px; height: 20px; accent-color: var(--accent); }
 .tp-check small { color: var(--muted); }
+.mem-sheet .tp-foot .form-error { flex-basis: 100%; }
 .tp-scope { margin-top: var(--sp-3); }
 @media (max-width: 720px) { .tp-scope button { min-height: var(--tap); } }
 .modal.tp-sheet > .tp-scope:not(.modal-head):not(.modal-grip) { width: fit-content; }
@@ -9852,7 +9880,7 @@ button.tp-ln:focus-visible { outline-offset: -2px; }
 .mem-tools .tp-field { flex: 1; min-width: 0; font-size: var(--fs-lg); }
 .mem-tools .btn { display: inline-flex; flex: none; align-items: center; gap: var(--sp-2h); min-height: var(--tap); }
 /* The switch: two choice cards (.bw-opt) that are buttons, with an icon where those have a radio. */
-.mem-sides { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--sp-4); }
+.mem-sides { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--sp-6); }
 .mem-side { align-items: center; gap: var(--sp-4); min-height: 64px; color: inherit; font: inherit; text-align: left; touch-action: manipulation; }
 .mem-side:active { background: var(--surface-2); }
 .mem-side.on { box-shadow: inset 0 0 0 1px var(--accent); }
@@ -9933,6 +9961,15 @@ button.tp-ln:focus-visible { outline-offset: -2px; }
   .tp-sheet .tp-foot .btn { flex: 1 1 100%; min-height: var(--tap); justify-content: center; }
   .tp-to { flex: 0 1 auto; min-width: 0; max-width: 100%; }
   .tp-link { min-height: var(--tap); }
+}
+@media (max-width: 720px) and (min-height: 300px) {
+  .modal-overlay > .modal.tp-sheet.mem-sheet:not(.auto-modal) { padding-bottom: 0; scroll-padding-bottom: calc(var(--tap) + var(--sp-7)); }
+  .modal.tp-sheet.mem-sheet > .tp-foot:not(.modal-head):not(.modal-grip) {
+    position: sticky; bottom: 0; z-index: var(--z-raised); width: 100%; margin: var(--sp-2) 0 0;
+    padding: var(--sp-3h) var(--sp-5) max(var(--sp-3h), env(safe-area-inset-bottom));
+    border-top: 1px solid var(--border); background: var(--surface);
+  }
+  .modal.mem-sheet .tp-foot .btn { flex: 1 1 0; }
 }
 @media (pointer: coarse) {
   .tp-tabs button, .tp-link, .mem-old summary { min-height: var(--tap); }

@@ -289,7 +289,7 @@ export function useRunChoices(profile: Profile, ticket: Ticket, onError: (s: str
   const own = realPicks(ownPicks(ticket)).length ? ownPicks(ticket) : null;
   if (state && (state.boardBrowsers.length || own)) {
     const above = realPicks(ticket.browsersAbove?.length ? ticket.browsersAbove : (ticket.chromeAbove ? ownPicks({ chrome: ticket.chromeAbove }) : null));
-    const aboveText = above.length ? picksText(above, state) : allowedText(state, ownPicks(profile));
+    const aboveText = above.length ? picksText(above, state) : allowedText(state, ownPicks(profile), "inline");
     const follow = `${above.length ? "Main ticket's choice" : "Board's choice"} (${aboveText})`;
     const shown = own ? picksText(realPicks(own), state) : null;
     choices.unshift({ label: "Browsers", value: shown ?? follow, explicit: !!own, show: () => setOpen("browser") });

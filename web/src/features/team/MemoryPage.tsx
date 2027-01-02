@@ -210,7 +210,7 @@ export function MemoryPage({ slug, boardName, onOpenTicket, onOpenHuddle }: {
             })}
           </div>
         )}
-        {view && (
+        {view && (!find || rules.length + facts.length + own.length > 0) && (
           <div className="mem-cols">
             <section aria-label="Rules">
               <h2 className="mem-h">Rules <span className="tp-muted">{sum((s) => s.rules.length)}</span></h2>

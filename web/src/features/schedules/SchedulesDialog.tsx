@@ -234,9 +234,9 @@ export function SchedulesDialog({ head, scope: shown, boards: known, onDirty, ro
 
   const runNow = (s: OnBoard) => act(`run:${itemKey(s)}`, async () => {
     const { entry } = await api.runSchedule(s.board, s.id);
-    if (entry.kind === "skipped") toast(`${s.name}: skipped, the previous one isn't finished.`);
+    if (entry.kind === "skipped") toast(`Skipped, the previous one isn't finished: ${s.name}`);
     else if (entry.kind === "error") setErr(`${s.name}: ${entry.message}`);
-    else toast(`${s.name}: ticket created and started.`, { tone: "ok" });
+    else toast(`Ticket created and started: ${s.name}`, { tone: "ok" });
   });
 
   const toggle = (s: OnBoard) => act(`toggle:${itemKey(s)}`, () => api.updateSchedule(s.board, s.id, { enabled: !s.enabled }));
@@ -325,7 +325,7 @@ export function SchedulesDialog({ head, scope: shown, boards: known, onDirty, ro
       <Modal title={formTitle} onClose={() => { setForm(null); setFormDirty(false); }} wide bare={phone} guard={formDirty} guardKind="changes"
         className={phone ? "auto-modal sched-form-modal" : "sched-form-modal"}>
         {phone && <PhoneBar title={formTitle} onBack={closeForm} />}
-        <div className={phone ? "auto-scroll sched-form-scroll" : undefined}>
+        <div className={phone ? "auto-scroll sched-form-scroll" : "sched-form-scroll"}>
           <ScheduleForm key={editingSchedule ? itemKey(editingSchedule) : "new"} slug={itemBoard} initial={editingSchedule ?? undefined} knownTags={formTags} tickets={formTickets}
             browserState={browserState} boardPicks={ownPicks(boards.find(b => b.slug === itemBoard) ?? profile)} whoData={whoData}
             onDirty={setFormDirty} onCancel={closeForm} onSaved={open => { if (open) { setForm(null); setFormDirty(false); } scheduleRead.refresh(); }} />
@@ -719,6 +719,7 @@ function ScheduleForm({ slug, initial, knownTags, tickets, browserState, boardPi
         }}>Retry</button>}
       </div>
       <div className="field">
+        <div className="field-label">How the ticket starts</div>
         <ModeToggle value={mode} onChange={setMode} />
         <span className="muted small">
           {mode === "auto"
@@ -756,7 +757,7 @@ function ScheduleForm({ slug, initial, knownTags, tickets, browserState, boardPi
         </span>
       )}
       {browserState && (browserState.boardBrowsers.length > 0 || !!initial?.browsers?.length) && (() => {
-        const board = allowedText(browserState, boardPicks);
+        const board = allowedText(browserState, boardPicks, "inline");
         const follow = partOf ? `The feature's choice, else the board's (${board})` : `Board's choice (${board})`;
         return (
           <div className="field">
@@ -773,12 +774,14 @@ function ScheduleForm({ slug, initial, knownTags, tickets, browserState, boardPi
         Skip a run while the previous one is still queued or running, or rests at a usage limit
       </label>
       </fieldset>
-      <FormError>{err}</FormError>
-      <div className="form-actions">
-        {busy && <span role="status" className="why-off sched-why">Saving continues if you close this form.</span>}
-        {blocker && !busy && <span className="why-off sched-why">{blocker}</span>}
-        <button type="button" className="btn ghost" onClick={onCancel}>{busy ? "Close" : "Cancel"}</button>
-        <SaveButton busy={busy} disabled={!!blocker} title={blocker ?? undefined}>{initial ? "Save" : "Create schedule"}</SaveButton>
+      <div className="sched-foot">
+        <FormError>{err}</FormError>
+        <div className="form-actions">
+          {busy && <span role="status" className="why-off sched-why">Saving continues if you close this form.</span>}
+          {blocker && !busy && <span className="why-off sched-why">{blocker}</span>}
+          <button type="button" className="btn ghost" onClick={onCancel}>{busy ? "Close" : "Cancel"}</button>
+          <SaveButton busy={busy} disabled={!!blocker} title={blocker ?? undefined}>{initial ? "Save" : "Create schedule"}</SaveButton>
+        </div>
       </div>
     </form>
   );

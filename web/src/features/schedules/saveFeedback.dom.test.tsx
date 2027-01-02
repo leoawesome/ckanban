@@ -203,7 +203,7 @@ for (const kind of ["schedules", "loops"] as const) {
 }
 
 test("Run now says what happened as the usual short message, not as a line that stays in the page", () => open("schedules", async (t) => {
-  for (const [kind, says] of [["fired", "Digest: ticket created and started."], ["skipped", "Digest: skipped, the previous one isn't finished."]] as const) {
+  for (const [kind, says] of [["fired", "Ticket created and started: Digest"], ["skipped", "Skipped, the previous one isn't finished: Digest"]] as const) {
     await t.click("Run now");
     await t.writes.at(-1)!.reply(Response.json({ entry: { kind }, schedule }));
     expect(t.toasts()).toContain(says);

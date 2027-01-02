@@ -45,3 +45,14 @@ test("what a change did and who did it", () => {
   expect(changedBy(change("saved", { by: "chat" }))).toBe("Saved from a chat");
   expect(changedBy(change("saved", { by: "board" }))).toBe("");
 });
+
+test("Memory finds words in either order, across a fact, and still matches literal fragments", () => {
+  const rule = "Check each page at phone width.";
+  expect(inMemory("phone page", rule)).toBe(true);
+  expect(inMemory(" page pho ", rule)).toBe(true);
+  expect(inMemory("price oat bak", "Oat loaf", "Baked daily", "Prices")).toBe(true);
+  expect(inMemory("age phone", rule)).toBe(false);
+  expect(inMemory(" one wid ", rule)).toBe(true);
+  expect(inMemory(" hone ", rule)).toBe(true);
+  expect(inMemory("   ", rule)).toBe(true);
+});

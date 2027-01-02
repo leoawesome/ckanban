@@ -29,7 +29,7 @@ import { KeyHint } from "../../components/KeyHint";
 import { newTicketKey } from "../../app/keynav";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { Modal } from "../../components/Modal";
-import { useMedia } from "../../hooks/usePhone";
+import { PHONE_QUERY, useMedia } from "../../hooks/usePhone";
 import { MOD } from "../../app/Shortcuts";
 import { uploadTokens } from "../../lib/attachText";
 import { FormError } from "../../components/formParts";
@@ -205,9 +205,9 @@ export function NewTicketDialog({ initial, reopened, shared, slug, profile, boar
     setPickedName(m.name);
 
   };
-  // A phone or small window on its side: the note starts a line lower, for the buttons pinned under it (styles.css).
-  const short = useMedia("(max-height: 480px) and (orientation: landscape)");
-  useLayoutEffect(() => autoGrow(noteRef.current, 10), [note, short]);
+  // Keep two lines on phones even before the keyboard opens, and in short landscape windows.
+  const compact = useMedia(`${PHONE_QUERY}, (max-height: 480px) and (orientation: landscape)`);
+  useLayoutEffect(() => autoGrow(noteRef.current, 10), [note, compact]);
 
   // Which board a shared form is for. Not while something of it is on its way, or may be on this board already.
   const pickBoard = outside && !!onBoard && boards.length > 1;
@@ -293,7 +293,8 @@ export function NewTicketDialog({ initial, reopened, shared, slug, profile, boar
             </div>
           </fieldset>
         )}
-        <label>Title, link or picture
+        <div className="new-ticket-title">
+          <label className="field-label" htmlFor="new-ticket-title">Title, link or picture</label>
           <input id="new-ticket-title" ref={titleRef} aria-describedby={[kept && "new-ticket-kept", outside && "new-ticket-shared", lost && "new-ticket-lost"].filter(Boolean).join(" ") || undefined} required={needsTitle} autoFocus readOnly={busy} placeholder={named ? "Empty: your first words become the title" : "What needs doing?"}
             value={subject} onChange={(e) => setSubject(e.target.value)} enterKeyHint="next"
             onPaste={(e) => {
@@ -308,7 +309,7 @@ export function NewTicketDialog({ initial, reopened, shared, slug, profile, boar
               e.preventDefault();
               noteRef.current?.focus();
             }} />
-        </label>
+        </div>
         <div className="new-ticket-link" role="status">
           {link && <p><b>{link.name[0].toUpperCase() + link.name.slice(1)}.</b> {who} reads it, {then}</p>}
           {pictures > 0 && <p>{who} looks at the {pictures > 1 ? "pictures" : "picture"}, {then}</p>}
@@ -316,7 +317,7 @@ export function NewTicketDialog({ initial, reopened, shared, slug, profile, boar
         <div className="new-ticket-description">
           <label className="field-label" htmlFor="new-ticket-note">Description <span className="muted">(optional)</span></label>
           <DescriptionEditor readOnly={busy} slug={slug} value={note} setValue={setNote} images={images} inputRef={noteRef}
-            rows={short ? 2 : 3} placeholder="Add details"
+            rows={compact ? 2 : 3} placeholder="Add details"
             note={{ attachments: body, settings: (
               <button type="button" className="icon-btn" aria-label="Model and effort" title="Model and effort"
                 aria-expanded={more} onClick={() => setMore((v) => !v)}><SlidersIcon size={16} /></button>

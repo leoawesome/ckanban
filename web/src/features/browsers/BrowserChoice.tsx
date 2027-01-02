@@ -93,9 +93,13 @@ export function boardAllowed(state: BrowsersState, boardList: BrowserPick[] | nu
 }
 
 /** "Fatt Interior, Everyday" for a board's list, or "Default only (Everyday)" for a board with none. */
-export function allowedText(state: BrowsersState, boardList: BrowserPick[] | null | undefined): string {
+export function allowedText(state: BrowsersState, boardList: BrowserPick[] | null | undefined, format: "standalone" | "inline" = "standalone"): string {
   const own = realPicks(boardList);
-  if (!own.length) return `Default only${defaultName(state) ? ` (${defaultName(state)})` : ""}`;
+  if (!own.length) {
+    const name = defaultName(state);
+    if (!name) return "Default only";
+    return format === "inline" ? name : `Default only (${name})`;
+  }
   return own.filter((p) => !isGone(p, state)).map((p) => pickLabel(p, state)).join(", ");
 }
 
