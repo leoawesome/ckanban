@@ -1,15 +1,28 @@
+import { Window } from "happy-dom";
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 
 test("the spinning ticket avatar fits inside the phone log even at 45 degrees", () => {
   const css = readFileSync(new URL("../../app/styles.css", import.meta.url), "utf8");
-  const px = (token: string) => Number(css.match(new RegExp(token + ": (\\d+)px"))![1]);
-  const face = Number(css.match(/@media \(max-width: 720px\) \{[^{}]*\.chat-log \.turn \{ --turn-av: (\d+)px/)![1]);
-  const inset = Number(css.match(/\.turn-av\.ringing::after\s*\{[^}]*inset: -(\d+)px/)![1]);
+  const win = new Window({ width: 390 });
+  const doc = win.document;
+  doc.head.appendChild(doc.createElement("style")).textContent = css;
+  // Omit the overlay so the waiting-button :has() rule cannot contribute any padding.
+  doc.body.innerHTML = `
+    <div class="panel-main"><div class="chat ticket-chat floats" style="--under: 60px">
+      <div class="chat-log"><div class="turn"><span class="turn-av ringing"></span></div></div>
+    </div></div>
+    <div class="chatp-body"><div class="chat ticket-chat"><div class="chat-log"></div></div></div>`;
+  const style = (selector: string) => win.getComputedStyle(doc.querySelector(selector)!);
+  const face = parseFloat(style(".turn-av").width);
+  const inset = Number(css.match(/\.turn-av\.ringing::after\s*\{[^}]*inset: -(\d+)px/)?.[1]);
   // The browser counts the rotated square's corners in scrollHeight even though the ring looks circular.
   const overhang = ((face + 2 * inset) * Math.SQRT2 - face) / 2;
-  const phone = css.match(/\.panel-main \.chat-log \{ padding: [^;]+var\((--sp-\w+)\);/)![1];
-  expect(px(phone)).toBeGreaterThanOrEqual(overhang);
+  // In live chats the composer covers --under. Only the extra padding is clear.
+  const live = style(".floats > .chat-log").paddingBottom;
+  const extra = live.match(/^calc\(60px\s*\+\s*([\d.]+)px\)$/)?.[1];
+  expect(Number(extra)).toBeGreaterThanOrEqual(overhang);
+  expect(parseFloat(style(".chatp-body .chat-log").paddingBottom)).toBeGreaterThanOrEqual(overhang);
 });
 
 test("Thinking and the first step keep the same height including the bubble border", () => {
