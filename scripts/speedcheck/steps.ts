@@ -270,6 +270,7 @@ export const DESKTOP: Step[] = [
   },
 ];
 
+const BOARD_SEARCH = `[...document.querySelectorAll('button.board-search-btn')].find(b => b.offsetParent)`;
 const NAV = (label: string) => `[...document.querySelectorAll('.phone-nav button')].find(b => b.textContent.trim().startsWith(${JSON.stringify(label)}))`;
 /** The element that scrolls the Done cards on the phone: the nearest scrolling parent of a Done card in view. */
 const PHONE_DONE_BODY = `(() => { const t = [...document.querySelectorAll('.card .card-title')].find(e => e.offsetParent && /^Done \\d+ /.test(e.textContent)); for (let e = t; e; e = e.parentElement) { const o = getComputedStyle(e).overflowY; if ((o === 'auto' || o === 'scroll') && e.scrollHeight > e.clientHeight) return e; } return document.scrollingElement; })()`;
@@ -300,7 +301,7 @@ export const PHONE: Step[] = [
       const p = c.page;
       const tile = `document.querySelector('.bento-mini.col-done')`;
       need(await p.waitFor(tile, 5000), "no Done tile");
-      // In the middle of the screen, clear of the bottom bar and the teammate icons; tap only once it stays put there
+      // In the middle of the screen, clear of the bottom bar; tap only once it stays put there
       // (notices and cards arriving above it push it around).
       let tab: Awaited<ReturnType<Page["rect"]>> = null;
       for (let i = 0; i < 20; i++) {
@@ -333,7 +334,7 @@ export const PHONE: Step[] = [
       const p = c.page;
       await p.eval(`location.hash = '#/${c.slug}'`);
       // On the Board tab 🔍 opens this board's search field (elsewhere it opens ⌘K).
-      const btn = `[...document.querySelectorAll('button.board-search-btn')].find(b => b.offsetParent)`;
+      const btn = BOARD_SEARCH;
       // On a small board the scroll step loaded every Done card: start again without them.
       if (await p.eval<boolean>(`!!${CARD_STARTS(`Done ${c.farDone} `)}`)) await reloadToCards(p, null);
       need(await p.waitFor(btn, 5000), "no search button");
@@ -354,7 +355,7 @@ export const PHONE: Step[] = [
     },
   },
   {
-    step: "Teammate icon, open a long quick chat", limitMs: 2500,
+    step: "All boards, open a long quick chat", limitMs: 2500,
     run: async ({ page, api, slug }) => {
       // The board's one teammate (gen-board writes it). Resolve its generated ID without loading any chats.
       const answer = await api(`/api/profiles/${slug}/teammates`);
@@ -363,12 +364,17 @@ export const PHONE: Step[] = [
       const matches = teammates.filter((m: { handle: string }) => m.handle === "claude");
       const id = matches.length === 1 && matches[0].botId;
       if (!/^[a-f0-9]{32}$/.test(id)) throw new Error("no single teammate called claude");
-      const face = `document.querySelector('button.ai-fab[data-ai="teammate:${id}"]')`;
-      // The icons come with the board's first check of the AI tools, which can still be going on here soon after a start.
-      need(await page.waitFor(face, 20_000), "no saved Claude icon");
-      const icon = need(await page.rect(face), "no saved Claude icon");
+      need(await page.waitFor(BOARD_SEARCH, 5000), "no search button");
+      await page.tap(need(await page.rect(BOARD_SEARCH), "no search button"));
+      const allBoards = BUTTON("^All boards$");
+      need(await page.waitFor(allBoards, 3000), "no All boards button");
+      await page.tap(need(await page.rect(allBoards), "no All boards button"));
+      // CommandBar replaces punctuation in the action key with underscores. A provider can have the same name.
+      const chat = `document.getElementById('cmd-a_chat-teammate_${id}')`;
+      need(await page.waitFor(chat, 20_000), "no Chat with Claude action");
+      const action = need(await page.rect(chat), "no Chat with Claude action");
       const t = performance.now();
-      await page.tap(icon);
+      await page.tap(action);
       // The ticket transcript has the same ending. Check both the topic and the visible reply in this pane.
       const ok = await page.waitFor(`(() => {
         const pane = document.querySelector('.qc-phone');
@@ -381,7 +387,7 @@ export const PHONE: Step[] = [
       })()`, 10_000);
       return { ms: ok === null ? null : performance.now() - t, note: ok === null
         ? "Long quick chat or its final reply was not visible"
-        : "6,250 entries, Claude tap to final reply" };
+        : "6,250 entries, Chat with Claude tap to visible final reply" };
     },
   },
 ];
