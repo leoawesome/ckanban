@@ -501,7 +501,11 @@ export function App() {
     returnTo.current(from);
     // The ticket or alert it was opened from is one entry further down.
     if (from.over) afterBackSteps(() => history.back());
-  }), { keep: true });
+  }), {
+    keep: true,
+    // A new chat hash has no layer tokens. Keep the page alive until openPage can record it.
+    ignorePop: () => !!chatRoute() && !layersOf(history.state).length,
+  });
   // After the page's own Back step above, so the item's comes on top of it.
   useEffect(() => { if (routineItem) { setRoutineItem(null); routineItem(); } }, [routineItem]);
   // A reload keeps the address but not the page: step back over what the page had added, or Back does nothing later.
@@ -746,7 +750,10 @@ export function App() {
         // page opens again from the entry under this one. An entry a page left goes back over all of that page's: two of
         // them can have one address (the page and the ticket beside it), and a step between those says nothing.
         chatNext.current ??= chat;
-        if (!pageDirty.current) return history.go(-(layersOf(history.state).length || 1));
+        // A fresh chat link leaves the current page intact (ignorePop). Return to its entry before
+        // openPage asks about edits, so Cancel keeps both the original address and Back step.
+        const depth = layersOf(history.state).length;
+        if (!pageDirty.current || (pagedRef.current && !depth)) return history.go(-(depth || 1));
         history.replaceState(history.state, "", hashFor(slugRef.current));
       } else if (chat) {
         // Back from a ticket or an alert over the page: what it shows is still here.

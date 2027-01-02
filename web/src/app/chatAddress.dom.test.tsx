@@ -61,6 +61,9 @@ beforeEach(() => {
   window.happyDOM.setInnerWidth(1440);
   globalThis.fetch = (async (path: string) => {
     const url = new URL(path, location.href);
+    if (url.pathname === "/api/floating-ais") return Response.json({ ais: [{ id: "teammate:sam", teammate: "sam", name: "Sam", kind: "claude", floating: true }] });
+    if (url.pathname.endsWith("/teammates")) return Response.json({ teammates: [{ name: "sam", runsOn: { ai: "claude" } }] });
+    if (url.searchParams.has("teamDefaults")) return Response.json({ shared: {}, board: { slug: "east", name: "east", path: "/east" }, small: null });
     if (url.pathname === "/api/profiles") return Response.json(["east", "west"].map((slug) => ({ slug, name: slug, path: `/${slug}` })));
     if (url.pathname === "/api/chat-page" && late) await new Promise((done) => setTimeout(done, late));
     if (url.pathname === "/api/chat-page") return Response.json({ on, home: "east", homeName: "east", chats: on ? [mate(PIP, "Pip", true), mate(MOSS, "Moss", false)] : [], fresh: 0 });
@@ -366,3 +369,73 @@ test("phone: first visit to a teammate's own board keeps the ticket sheet's retu
   await wait(sheet, 2000, "the list after the first visit");
   expect(sheet()!.scrollTop).toBe(60);
 });
+
+// A worker message assigns location.hash. Give that assignment the same browser history as a clicked link.
+const worker = Object.assign(new EventTarget(), { getRegistration: async () => undefined, ready: new Promise(() => {}) });
+Object.defineProperty(navigator, "serviceWorker", { configurable: true, value: worker });
+Object.assign(window, { PushManager: class {}, Notification: Object.assign(class {}, { permission: "default" }), isSecureContext: true });
+Object.defineProperty(location, "hash", { get: Object.getOwnPropertyDescriptor(Object.getPrototypeOf(location), "hash")!.get, set: typed });
+const phoneButton = (selector: string, name: string) => [...document.querySelectorAll<HTMLElement>(selector)]
+  .find(b => (b.getAttribute("aria-label") ?? b.textContent)?.trim().startsWith(name));
+const menuPage = async (name: string) => {
+  phoneButton(".phone-nav button", "Menu")!.click();
+  (await wait(() => phoneButton(".phone-menu .sheet-item", name))).click();
+};
+
+for (const via of ["link", "alert"]) {
+  const visit = () => {
+    const hash = `#/~chat/${MOSS}`;
+    if (via === "link") typed(hash);
+    else worker.dispatchEvent(new MessageEvent("message", { data: { type: "open", hash } }));
+  };
+  for (const [name, selector] of [
+    ["Inbox", ".phone-inbox"], ["Schedules", ".routine-page .segmented [aria-pressed=true]"],
+    ["Automations", ".routine-page .segmented [aria-pressed=true]"], ["Team", ".team-page[aria-label=Team]"],
+    ["Memory", ".team-page[aria-label=Memory]"], ["Dreaming", ".team-page[aria-label=Dreaming]"],
+    ["Connections", ".connections-page"], ["Board settings", ".settings-page"],
+    ["Quick chat", ".app.ask-route"], ["Board", ".board"], ["Chat", ".chatp-chat"],
+  ]) test(`phone: chat ${via} from ${name} keeps the return page`, async () => {
+    window.happyDOM.setInnerWidth(390);
+    await start("#/east");
+    if (name === "Inbox" || name === "Chat") phoneButton(".phone-nav button", name)!.click();
+    else if (name === "Automations") window.dispatchEvent(new CustomEvent("ckanban:open-automations", { detail: {} }));
+    else if (name === "Quick chat") {
+      get(".board-search-btn")!.click();
+      (await wait(() => phoneButton(".silver-header button", "All boards"))).click();
+      // The command bar remembers the last ticket search across mounts.
+      const input = await wait(() => get(".cmdbar input"));
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "Chat with Sam");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+      (await wait(() => phoneButton(".cmdbar [role=option]", "Chat with Sam"))).click();
+    }
+    else if (name !== "Board") await menuPage(name);
+    const here = () => selector.includes("segmented") ? get(selector)?.textContent === name : !!get(selector);
+    await wait(here, 1000, name);
+    await settled(30);
+    // Even if Inbox wins the race to reopen before Chat, the page must retain its Back entry.
+    const entry = history.state?.ckLayers?.[0];
+    visit();
+    await shows("Moss");
+    await settled(30);
+    if (entry) expect(history.state?.ckLayers?.[0]).toBe(entry);
+    expect(chatWith()).toBe("Chat with Moss");
+    await address(`#/~chat/${MOSS}`);
+    history.back();
+    await settled(60);
+    expect([location.hash, chatWith(), name === "Chat" ? !!get(".board") : here()]).toEqual(["#/east", null, true]);
+  });
+
+  test(`phone: cancel chat ${via} with unsaved settings`, async () => {
+    window.happyDOM.setInnerWidth(390);
+    await start("#/east");
+    await menuPage("Board settings");
+    const field = await wait(() => [...document.querySelectorAll<HTMLInputElement>(".bset-form input")].find(i => i.value === "east"));
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(field, "east 2");
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+    await settled(30);
+    visit();
+    (await wait(() => phoneButton("[role=alertdialog] button", "Cancel"), 1000, "Cancel")).click();
+    await settled(60);
+    expect([field.isConnected, field.value, location.hash, chatWith(), !!get("[role=alertdialog]")]).toEqual([true, "east 2", "#/east", null, false]);
+  });
+}

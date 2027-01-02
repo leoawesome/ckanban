@@ -18,7 +18,7 @@ const nav = () => (globalThis as unknown as { history: HistoryLike }).history;
 const win = () => (globalThis as unknown as { window: WindowLike }).window;
 
 /** `watched`: it has no entry, a CloseWatcher hears Back for it while it is on top. */
-type Layer = { token: string; onBack: () => void; keep?: boolean; again?: boolean; watched?: boolean };
+type Layer = { token: string; onBack: () => void; keep?: boolean; ignorePop?: () => boolean; again?: boolean; watched?: boolean };
 
 /** Open layers, bottom first. */
 const live: Layer[] = [];
@@ -104,6 +104,9 @@ function onPop() {
     settle();
     return;
   }
+  // Changing the hash can send popstate before hashchange. Check here because Chrome can run
+  // this window listener before a later capture listener on the same window.
+  if (live.some(l => l.ignorePop?.())) return;
   touched = false;
   const now = new Set(layersOf(nav().state));
   const gone = (l: Layer) => !l.watched && !now.has(l.token);
@@ -216,8 +219,8 @@ function addEntry(l: Layer) {
  * other way; that goes back over its entry (batched with other layers closing in the same moment). `again`: the layer
  * was open already and stayed open after a Back.
  */
-export function openBackEntry(onBack: () => void, keep = false, again = false): () => void {
-  const layer: Layer = { token: `l${++seq}`, onBack, keep, again };
+export function openBackEntry(onBack: () => void, keep = false, again = false, ignorePop?: () => boolean): () => void {
+  const layer: Layer = { token: `l${++seq}`, onBack, keep, again, ignorePop };
   let closed = false;
   afterPendingBack(() => {
     if (!closed) push(layer);
@@ -247,8 +250,10 @@ export function openBackEntry(onBack: () => void, keep = false, again = false): 
  * works too: with a question open (useBackAnswer) that one answers it.
  * When it closes another way, its entry is gone from history right after.
  */
-export function useBackEntry(active: boolean, onBack: () => void, opts?: { keep?: boolean }) {
+export function useBackEntry(active: boolean, onBack: () => void, opts?: { keep?: boolean; ignorePop?: () => boolean }) {
   const keep = !!opts?.keep;
+  const ignorePop = useRef(opts?.ignorePop);
+  ignorePop.current = opts?.ignorePop;
   const fn = useRef(onBack);
   fn.current = onBack;
   const [gen, setGen] = useState(0);
@@ -263,7 +268,7 @@ export function useBackEntry(active: boolean, onBack: () => void, opts?: { keep?
       (asks[asks.length - 1] ?? fn.current)();
       again.current = true;
       setGen((g) => g + 1);
-    }, keep, stayed);
+    }, keep, stayed, () => !!ignorePop.current?.());
   }, [active, gen, keep]);
 }
 
