@@ -8,7 +8,7 @@ import { join } from "node:path";
 
 export interface SampleTicket { key: string; board: string; title: string }
 type Said = { ago: number; user: string | null; reply: string | null; took?: number; handed?: SampleTicket[]; saved?: string };
-type News = { ago: number; what: "asks" | "ready" | "stuck" | "done" | "reminder"; ticket?: SampleTicket; text?: string };
+type News = { ago: number; what: "asks" | "ready" | "stuck" | "done" | "reminder"; ticket?: SampleTicket; text?: string; legacy?: boolean };
 
 const MIN = 60_000;
 
@@ -40,7 +40,16 @@ export function sampleChats(home: string, board: string, id: (key: string) => st
       }
       if (s.saved) line(done - 1000, "saved", undefined, s.saved);
     });
-    for (const x of news) line(now - x.ago * MIN, x.what, x.ticket, x.text);
+    for (const x of news) {
+      line(now - x.ago * MIN, x.what, x.ticket, x.text);
+      if (x.what === "reminder" && !x.legacy) {
+        const reminder = lines.at(-1)!;
+        reminder.actionable = true;
+        const path = join(root, board, bot, "reminders");
+        mkdirSync(path, { recursive: true });
+        write(join(path, `${reminder.uuid}.json`), { text: x.text, rev: 0 });
+      }
+    }
     lines.sort((a, b) => a.ms - b.ms);
     const dir = join(root, board, bot);
     mkdirSync(dir, { recursive: true });

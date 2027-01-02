@@ -58,6 +58,8 @@ pub struct ChatPage {
     pub lines: Lines,
     /// Around every read-change-write of a file here. Never held across an AI call.
     pub(crate) lock: Mutex<()>,
+    // A fire takes the scheduler lock then the page lock. Never take those in reverse.
+    reminder_press: Mutex<()>,
     pub(crate) watch: news::Watch,
     /// Which tickets each chat's reply of now passed an answer to.
     pub(crate) passed: Mutex<answers::Passed>,
@@ -76,7 +78,7 @@ impl ChatPage {
     pub fn new(d: Deps) -> Arc<ChatPage> {
         let files = Files::new(&d.core.root);
         let lines = Lines::new(&d.core.root);
-        Arc::new(ChatPage { d, files, lines, lock: Mutex::new(()), watch: Default::default(), passed: Default::default(), answering: Default::default() })
+        Arc::new(ChatPage { d, files, lines, reminder_press: Default::default(), lock: Mutex::new(()), watch: Default::default(), passed: Default::default(), answering: Default::default() })
     }
 
     pub(crate) fn data(&self) -> DataDir {

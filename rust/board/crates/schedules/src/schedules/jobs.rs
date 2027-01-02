@@ -684,3 +684,48 @@ impl Schedules {
         }
     }
 }
+
+impl Schedules {
+    /// Distinguish an interrupted creation from an unreadable job. Never replace the latter.
+    pub fn repeat_job(&self, slug: &str, id: &str) -> Result<Option<Obj>, Fail> {
+        let path = self.files.dir.job(slug, id).ok_or_else(|| fail(500,"Invalid reminder id"))?;
+        match std::fs::read_to_string(path) {
+            Ok(s) => super::files::parse_job(&s).map(Some).ok_or_else(|| fail(500,"Couldn't read this reminder")),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(fail(500,e.to_string())),
+        }
+    }
+
+    /// Only the user's Chat page action calls this, with the delivered words and chat.
+    /// A retry after a stop sees either no job or this exact job through its saved pointer.
+    pub fn repeat_reminder(&self, slug: &str, id: &str, chat: Value, text: &Value, until: &Value, remember: impl FnOnce() -> Result<(), Fail>) -> Result<(), Fail> {
+        let _g = self.job_lock.lock();
+        if self.files.board(slug).is_none() || self.d.runs.closing(slug) {
+            return Err(fail(409, "This board is going away"));
+        }
+        if self.repeat_job(slug,id)?.is_some() {
+            return Err(fail(409, "Please try this reminder again"));
+        }
+        let at = self.future_at(Some(until))?;
+        let action = reminders::action(text.as_str())?;
+        let now = now_iso();
+        let j = obj(json!({"id":id,"name":reminders::name(&action),"at":at,"action":action,"state":"scheduled",
+            "sourceTicketId":null,"createdAt":now,"updatedAt":now,"firedAt":null,"result":null,"chat":chat}));
+        remember()?;
+        self.save_repeat(slug, &j)
+    }
+
+    pub fn undo_repeat(&self, slug: &str, id: &str) -> Result<(), Fail> {
+        let _g = self.job_lock.lock();
+        let mut j = self.credit(self.open_job(slug,id)?,None,"cancelled");
+        j.insert("state".into(),"cancelled".into());
+        j.insert("updatedAt".into(),now_iso().into());
+        self.save_repeat(slug, &j)
+    }
+
+    fn save_repeat(&self, slug: &str, j: &Obj) -> Result<(), Fail> {
+        self.files.save_job(slug, j).map_err(|e| fail(500,e))?;
+        self.emit(json!({"type":"job.updated","profile":slug,"id":st(j,"id"),"job":j}));
+        Ok(())
+    }
+}

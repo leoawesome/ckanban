@@ -80,6 +80,8 @@ pub async fn answer(d: &Arc<ChatPage>, method: &str, parts: &[String], query: &s
                     ("GET", []) => d.read(&at, param(&query, "before").as_deref(), param(&query, "limit").and_then(|l| l.parse().ok()), looks).map(|v| (200, v)),
                     ("PUT", []) => d.list_chat(&at, true).map(|v| (200, v)),
                     ("DELETE", []) => d.list_chat(&at, false).map(|v| (200, v)),
+                    ("GET", ["reminders", id]) => d.reminder_state(&at, id).map(|v| (200, v)),
+                    ("POST", ["reminders", id, what @ ("done" | "later" | "undo")]) => d.press_reminder(&at, id, what, &sent()?).map(|v| (200, v)),
                     ("POST", ["messages"]) => d.send(&at, &sent()?).map(|v| (202, v)),
                     ("POST", ["stop"]) => Ok((200, d.stop(&at, &sent().unwrap_or_default()))),
                     ("POST", ["fresh"]) => d.start_afresh(&at).map(|v| (200, v)),

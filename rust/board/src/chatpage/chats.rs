@@ -211,8 +211,9 @@ fn back(lines: &Reading, starts: &[Value], bot: &str, rows: u64, row_at: impl Fn
             found.push((line_spot(l), 0, e));
             continue;
         }
-        let e = json!({ "uuid": l["uuid"], "at": l["at"], "kind": if l["what"] == "reminder" { "reminder" } else { "news" },
+        let mut e = json!({ "uuid": l["uuid"], "at": l["at"], "kind": if l["what"] == "reminder" { "reminder" } else { "news" },
             "what": l["what"], "board": l["board"], "ticketId": l["ticketId"], "title": l["title"], "text": l["text"] });
+        if l["actionable"] == true { e["actionable"] = true.into(); }
         found.push((line_spot(l), 0, e));
     }
     for s in starts {
@@ -376,7 +377,7 @@ impl ChatPage {
         let line = self.lines.newest(at, 1, lines::news_still_here()).pop();
         match (said, line) {
             (s, Some(l)) if s.as_ref().is_none_or(|s| l["at"].as_str() > s["at"].as_str()) => {
-                let words = if l["what"] == "reminder" { &l["text"] } else { &l["title"] };
+                let words = if l["what"] == "reminder" { &Value::String(crate::helper::reminders::plain(l["text"].as_str().unwrap_or(""))) } else { &l["title"] };
                 let mut v = json!({ "at": l["at"], "from": "board", "what": l["what"], "text": short(words) });
                 if l["ticketId"].is_string() {
                     v["board"] = l["board"].clone();
@@ -461,6 +462,13 @@ impl ChatPage {
                 let mut e = json!({ "uuid": format!("{}-{}", at.bot, q["id"].as_str().unwrap_or("")), "at": q["at"], "kind": "user", "text": q["text"], "queued": true });
                 mark_answered(&mut e, &q);
                 entries.push(e);
+            }
+        }
+        for e in entries.iter_mut().filter(|e| e["actionable"] == true) {
+            let id = e["uuid"].as_str().unwrap_or("");
+            match self.reminder_state(at, id) {
+                Ok(state) => e["reminder"] = state,
+                Err((_, error)) => eprintln!("[chat] reminder {id}: {error}"),
             }
         }
         self.mark_asked(&mut entries);

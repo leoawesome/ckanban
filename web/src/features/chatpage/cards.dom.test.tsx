@@ -11,6 +11,7 @@ const { createElement } = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { ChatEntries, Queued } = await import("./ChatEntries");
 const { chatRows } = await import("./chatRows");
+const { ChatTeammate } = await import("../chat/ConvTurn");
 const { ChatName } = await import("../ticket/DeskName");
 const { Toaster } = await import("../../components/toast");
 
@@ -47,9 +48,9 @@ afterEach(() => {
 });
 
 async function show(entries: object[]) {
-  root.render(createElement(ChatName.Provider, { value: "Pip" }, createElement(ChatEntries, {
+  root.render(createElement(ChatTeammate.Provider, { value: { handle: "pip", name: "Pip" } }, createElement(ChatName.Provider, { value: "Pip" }, createElement(ChatEntries, {
     rows: chatRows(entries as any), home: "shop", tickets: {}, current: null, who: { bot: "pip", label: "Pip" }, onOpenTicket: (t: object) => opened.push(t), onAsks() {}, onChange() {}, onPressed() {},
-  }), createElement(Toaster)));
+  }), createElement(Toaster))));
   await settled();
 }
 const page = () => document.body.textContent!;
@@ -174,4 +175,66 @@ test("a message that waits can be written again or taken back; too late says so 
   await click("Save");
   await click("Take back");
   expect(went).toEqual(["Second, better", "back"]);
+});
+
+test("old reminders have a full message with files and links but no actions", async () => {
+  const text = "Check [the market](https://example.com)\n\n- Count the boxes\n- Read [Order.txt](/api/attachments/" + "a".repeat(32) + ".txt)";
+  await show([{ uuid: "old", kind: "reminder", at, text }]);
+  const row = document.querySelector('[data-entry="old"]')!;
+  expect(row.querySelector(".turn-name")?.textContent).toContain("PipReminder");
+  expect(row.querySelectorAll(".reply-text li")).toHaveLength(2);
+  expect(row.querySelector(".file-card")?.textContent).toContain("Order.txt");
+  expect(row.querySelector("a[href^='https://example.com']")).toBeTruthy();
+  expect(row.querySelector(".reminder-actions")).toBeNull();
+});
+
+test("reminder taps use the saved revision, keep buttons on failure and remove Undo after delivery", async () => {
+  let state: any = { state: "open", rev: 0 };
+  let failOnce = true;
+  globalThis.fetch = (async (url: string, init: RequestInit) => {
+    if (init.method === "POST") {
+      calls.push({ call: url, body: JSON.parse(String(init.body)) });
+      if (failOnce) { failOnce = false; return Response.json({ error: "Could not save" }, { status: 500 }); }
+      state = { state: url.endsWith("/done") ? "done" : url.endsWith("/undo") ? "open" : "waiting", rev: state.rev + 1, until: calls.at(-1)!.body.until, job: "one" };
+    }
+    return Response.json(state);
+  }) as unknown as typeof fetch;
+  const draw = () => show([{ uuid: "one", kind: "reminder", at, text: "Order boxes", reminder: state }]);
+  await draw();
+  await click("Done");
+  await until(() => page().includes("Could not save"));
+  const done = button("Done")!;
+  done.click(); done.click();
+  await until(() => button("Undo"));
+  expect(calls).toHaveLength(2);
+  await click("Undo");
+  await click("Remind me later");
+  expect(document.activeElement?.textContent).toBe("In an hour");
+  const choices = document.querySelectorAll('[role="menuitem"]');
+  expect(choices).toHaveLength(3);
+  choices[0]!.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }));
+  expect(document.activeElement).toBe(choices[1]!);
+  await click("In a week");
+  await until(() => page().includes("Reminds you again in a week"));
+  expect(calls.at(-1)?.body.rev).toBe(2);
+  state = { state: "returned", rev: 3 };
+  await draw();
+  expect(button("Undo")).toBeUndefined();
+  expect(button("Remind me later")).toBeUndefined();
+});
+
+test("a failed reminder press reports only the tap, with actions below the face and message", async () => {
+  let refreshed = false;
+  globalThis.fetch = (async (_url: string, init: RequestInit = {}) => {
+    if (!_url.includes("/reminders/")) return Response.json({});
+    if (init.method !== "POST") refreshed = true;
+    return Response.json({ error: init.method !== "POST" ? "Background read failed" : "Tap failed" }, { status: 500 });
+  }) as unknown as typeof fetch;
+  await show([{ uuid: "one", kind: "reminder", at, text: "Order boxes", reminder: { state: "open", rev: 0 } }]);
+  await click("Done");
+  await until(() => refreshed && page().includes("Tap failed"));
+  await settled();
+  expect(page()).not.toContain("Background read failed");
+  expect(button("Done")?.disabled).toBe(false);
+  expect(document.querySelector(".turn > .turn-body + .reminder-actions")).toBeTruthy();
 });

@@ -85,6 +85,8 @@ test("every change from it is refused, on the Chat page and on the board", async
   const before = await counts();
   const T = `/api/profiles/one/tickets/${ticket}`;
   for (const [method, path, body] of [
+    ["POST", `${chat}/reminders/sample/later`, { rev: 0, until: "2099-01-01T10:00:00Z" }],
+    ["POST", `${chat}/reminders/sample/done`, { rev: 0 }], ["POST", `${chat}/reminders/sample/undo`, { rev: 1 }],
     ["POST", `${chat}/messages`, { text: "Yes, send", typed: true }],
     ["POST", `${chat}/seen`, {}], ["POST", `${chat}/stop`, {}], ["POST", `${chat}/fresh`, {}], ["PUT", chat, {}], ["DELETE", chat],
     ["POST", `${all}/${question.id}/answer`, { text: "Yes", typed: false, rev: question.rev }],

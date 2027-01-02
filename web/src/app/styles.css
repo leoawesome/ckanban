@@ -10999,7 +10999,7 @@ button.look-row:hover, button.look-row:active { background: var(--surface-2); }
 .chatp-empty { margin: auto; padding: var(--sp-6); max-width: 420px; text-align: center; color: var(--muted); }
 .chatp-empty > b { display: block; margin-top: var(--sp-4); color: var(--text); font-size: var(--fs-lg); }
 .chatp-empty .av { margin: 0 auto; }
-/* What stands beside an answer, not in its bubble: its tickets and visits, the board's news, a reminder. */
+/* What stands beside an answer, not in its bubble: its tickets and visits, the board's news. */
 .chatp .turn.chatp-rows:not(.beside) { margin-top: 0; }
 /* The tickets under an answer, and the board's news: a flat row, its words in line with the answer's. One that asks something or has a button stands in a card. */
 .tks { width: 100%; margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: var(--sp-2); }
@@ -11108,9 +11108,16 @@ button.tk-go:active { opacity: 0.75; }
 .chatp-saved > :is(span, div) { min-width: 0; overflow-wrap: anywhere; }
 .chatp-saved > .icon { flex: none; color: var(--ok); }
 .chatp-saved > .link-btn { flex: none; min-height: var(--tap-desk); padding: 0 var(--sp-3); font-weight: 600; color: var(--text); text-decoration: underline; text-underline-offset: 3px; }
-.chatp-remind { width: 100%; display: flex; align-items: center; gap: var(--sp-3); min-height: var(--tap-desk); font-size: var(--fs-md); }
-.chatp-remind > .icon { flex: none; color: var(--muted); }
-.chatp-remind b { margin-right: var(--sp-2); }
+.reminder-label { display: inline-flex; align-items: center; gap: var(--sp-2); }
+.reminder-actions { grid-column: 2; grid-row: 3; margin-top: var(--sp-3h); display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-3); color: var(--muted); font-size: var(--fs-sm); }
+.reminder-actions :is(.btn, .menu-item) { min-height: var(--tap-desk); }
+.reminder-actions .row-more-menu { width: max-content; color: var(--text); }
+.reminder-actions .btn[aria-expanded="true"], .reminder-actions button:active { background: var(--surface-2); }
+.reminder-actions:has(.btn.ghost) { flex-wrap: nowrap; gap: var(--sp-2h); }
+.reminder-actions .btn.ghost { padding-inline: 0; border: 0; min-width: var(--tap); text-align: start; color: var(--text); text-decoration: underline; }
+@media (max-width: 720px) {
+  .reminder-actions :is(.btn, .menu-item) { min-height: var(--tap); }
+}
 /* The mark is also its focus ring; the gap keeps it visible around a dark bubble. */
 .chatp-hit:focus { outline: none; }
 .chatp-hit .conv-msg { box-shadow: 0 0 0 2px var(--surface), 0 0 0 4px var(--accent); }

@@ -31,6 +31,8 @@ pub struct Line {
     pub title: String,
     /// The reminder's words, or the line that was saved.
     pub text: String,
+    /// The job that delivered a reminder and its words before any lateness note.
+    pub reminder: Option<(String, String)>,
     /// What it stands for: a second line with the same key isn't written, also after a restart.
     pub key: Option<String>,
     /// The exchange of an `asked` line.
@@ -76,7 +78,7 @@ pub fn news_still_here() -> impl Fn(&Value) -> bool {
 }
 
 /// A board's slug and a teammate's id are folder names here.
-fn safe(s: &str) -> bool {
+pub(super) fn safe(s: &str) -> bool {
     !s.is_empty() && s.len() <= 128 && !s.starts_with('.') && s.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
 }
 
@@ -133,6 +135,11 @@ impl Lines {
             v["from"] = json!({ "bot": t.bot, "label": t.label });
         }
         std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        if let Some((job, words)) = l.reminder {
+            let id = v["uuid"].as_str().unwrap();
+            super::settings::Files { dir: self.dir.clone() }.save(&super::remind::file(at, id), &json!({"text":words, "rev":0, "deliveredBy":job}))?;
+            v["actionable"] = true.into();
+        }
         let f = dir.join(format!("{}.jsonl", &iso[..7]));
         // A last line without its end (a power cut) must not swallow this one.
         let cut = std::fs::read(&f).is_ok_and(|b| b.last().is_some_and(|c| *c != b'\n'));

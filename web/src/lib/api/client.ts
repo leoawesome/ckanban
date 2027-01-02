@@ -23,7 +23,7 @@ import type { BoardWork, Health, Profile, RepoKind, SetupDetection, Snippet, Sni
 import type { BrowsersState, ChromeProfile, ChromeProfileSite, CopiedLogin, CopyLoginsResult, DeviceView, LoginHealth, VisitedPage, WebPagesState } from "./types/browsers";
 import type { DeskOptions, DeskUndone } from "./types/desk";
 import type { DiskAccess } from "./types/diskAccess";
-import type { ChatCardRef, ChatPageState, ChatRules, Exchange, PageCardDone, PageChatSearch, PageChatView, PageQuestion, PageTicket } from "./types/chatpage";
+import type { ChatCardRef, ChatPageState, ReminderState, ChatRules, Exchange, PageCardDone, PageChatSearch, PageChatView, PageQuestion, PageTicket } from "./types/chatpage";
 import type { DreamChange, DreamDay, DreamingState, Suggestions } from "./types/dreaming";
 import type { DiskSpace, FreeUp, RestartState, UpdateInstall, VersionInfo } from "./types/disk";
 import type { AiRemoval, AiRemoved, AiRestored, ProviderInfo } from "./types/providers";
@@ -470,6 +470,9 @@ export const api = {
     req<{ questions: PageQuestion[] }>("POST", `/api/chat-page/questions/${encodeURIComponent(id)}/${what}`, body),
   /** The reply that asked, as a search's hit; `uuid` null while it is still being written. */
   questionPlace: (id: string) => req<{ bot: string; uuid: string | null; before: string | null }>("GET", `/api/chat-page/questions/${encodeURIComponent(id)}/place`),
+  reminderState: (bot: string, id: string) => req<ReminderState>("GET", `${pageChatAt(bot)}/reminders/${encodeURIComponent(id)}`),
+  pressReminder: (bot: string, id: string, what: "done" | "later" | "undo", rev: number, until?: string) =>
+    req<ReminderState>("POST", `${pageChatAt(bot)}/reminders/${encodeURIComponent(id)}/${what}`, { rev, until }),
   pageChat: (bot: string, before?: string | null) => req<PageChatView>("GET", `${pageChatAt(bot)}${before ? `?before=${encodeURIComponent(before)}` : ""}`),
   /** `retry`: the last question again, after a reply that was cut off.
    *  `typed`: false for a suggested answer the user tapped; `answers`: the uuid of the reply it stood under (409 once he wrote anything newer).

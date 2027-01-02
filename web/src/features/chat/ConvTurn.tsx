@@ -97,7 +97,7 @@ export function LetterAvatar({ seed, name }: { seed: string; name: string }) {
   return <span className="turn-av" style={{ background: avatarColor(seed) }} aria-hidden>{avatarLetter(name)}</span>;
 }
 
-export function Turn({ start, avatar = <ClaudeAvatar />, name: given, sub, at, className, style, entry, children }: {
+export function Turn({ start, avatar = <ClaudeAvatar />, name: given, sub, at, className, style, entry, children, footer }: {
   /** First row of the turn: shows the name line. */
   start: boolean;
   /** Drawn on every row; only the group's last row shows it (styles.css). null: none, for a row that isn't a message
@@ -113,6 +113,8 @@ export function Turn({ start, avatar = <ClaudeAvatar />, name: given, sub, at, c
   style?: CSSProperties;
   /** The message's uuid, for a jump to it (⌘K's chat search). */
   entry?: string;
+  /** A separate grid row below the face and bubble, even when the controls wrap. */
+  footer?: ReactNode;
   children: ReactNode;
 }) {
   const { who, name: claude } = useSpeaker();
@@ -132,6 +134,7 @@ export function Turn({ start, avatar = <ClaudeAvatar />, name: given, sub, at, c
         {!start && typeof name === "string" && <span className="sr-only">{name}{given === undefined && gone ? ", deleted" : ""}:</span>}
         {children}
       </div>
+      {footer}
     </div>
   );
 }

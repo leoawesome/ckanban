@@ -17,7 +17,8 @@ import { ReplyCard, type CardUse } from "./ReplyCards";
 import { FreshLine, type LineUse } from "./FreshStart";
 import { NewsFold } from "./NewsFold";
 import { foldable, ruleChanged, splitReplies, stepsParts, ticketPlaces, withoutIds, type ChatRow, type NamedTicket } from "./chatRows";
-import { NewsTime, TicketRows } from "./TicketRows";
+import { ReminderActions } from "./ReminderActions";
+import { TicketRows } from "./TicketRows";
 import { visitKey, VisitRows, VisitsDone, type VisitUse } from "./Visits";
 import { AskedRow, ExchangeDialog, type ExchangeAt } from "./Exchange";
 import { EarlierChat } from "../chat/EarlierChat";
@@ -169,7 +170,10 @@ export function ChatEntries({ rows, home, tickets, current, later, round, hit, s
         ) : r.kind === "reply" ? reply(r, i, mark, aside)
           : r.kind === "news" ? aside(news(r, i, mark))
           : r.kind === "asked" ? aside(<AskedRow e={r.e} label={who.label} onOpen={setExchange} />)
-          : aside(<div className="chatp-remind"><ClockIcon size={16} aria-hidden /><span><b>Reminder</b> {r.e.text}</span><NewsTime at={r.at} /></div>)}
+          : <Turn start at={r.at} entry={r.uuid} className={mark ? "chatp-hit" : undefined} sub={<span className="reminder-label"><ClockIcon size={12} aria-hidden />Reminder</span>}
+              footer={r.e.reminder && <ReminderActions bot={who.bot} id={r.uuid} initial={r.e.reminder} />}>
+              <Words text={r.e.text} />
+            </Turn>}
         {r.uuid === lastReply && under}
       </Fragment>
     );

@@ -124,6 +124,54 @@ test("anywhere but in a page chat it is refused, with what fits there", async ()
   expect((await chat.call("schedule_job", { at: input.at, action: { kind: "reminder", text: " " } })).text).toContain("a reminder needs a text");
 }, 40_000);
 
+test("one repeat across devices, retries and a restart, undo only while waiting", async () => {
+  const words = "Check [Statement](/api/attachments/" + "a".repeat(32) + ".txt)\nThen see https://example.com/orders";
+  const first = await set(words, soon(1600));
+  await over(first.id);
+  const [line] = await lines("Check [Statement]");
+  expect(line.actionable).toBe(true);
+  const route = `${CHAT}/reminders/${line.uuid}`;
+  const press = (action: string, rev: number, until?: string) => asUser(d.url, "POST", `${route}/${action}`, { rev, until });
+  const rows = async () => (await asUser(d.url, "GET", CHAT)).data.entries.filter((e: any) => e.text === words);
+  const current = async () => (await rows())[0].reminder;
+  expect((await asUser(d.url, "GET", "/api/chat-page")).data.chats.find((c: any) => c.bot === defaultId).last.text).toBe("Check Statement Then see https://example.com/orders");
+  expect((await asUser(d.url, "POST", route + "/done", { rev: 0 }, { headers: { "x-ckanban-quick-chat": `one/home${defaultId}` } })).status).toBe(403);
+  expect((await press("done", 0)).data).toEqual({ rev: 1, state: "done" });
+  await restart(() => {});
+  expect(await current()).toEqual({ rev: 1, state: "done" });
+  expect((await press("undo", 1)).data.state).toBe("open");
+  const later = soon(3600_000);
+  const pair = await Promise.all([press("later", 2, later), press("later", 2, later)]);
+  expect(pair.map((x) => x.status).sort()).toEqual([200, 409]);
+  const waiting = await current();
+  expect(waiting).toMatchObject({ rev: 3, state: "waiting", until: later });
+  expect((await press("undo", 3)).data.state).toBe("open");
+  expect((await get(waiting.job)).state).toBe("cancelled");
+  expect((await press("later", 2, later)).status).toBe(409);
+  const other = (await press("later", 3, later)).data;
+  expect((await d.api("POST", `${HOME}/${other.job}/cancel`, {})).status).toBe(200);
+  expect(await current()).toEqual({ rev: 4, state: "open" });
+
+  // A stop after the pointer was written but before the job. The original revision can still retry.
+  await restart(() => {
+    const f = join(d.home, "chat-page/one", defaultId, "reminders", line.uuid + ".json");
+    writeFileSync(f, JSON.stringify({ text: words, rev: 5, job: "cut00002" }));
+  });
+  expect(await current()).toEqual({ rev: 4, state: "open" });
+  const at = soon(3500);
+  const repeated = (await press("later", 4, at)).data;
+  expect(repeated).toMatchObject({ rev: 5, state: "waiting", until: at });
+  expect(JSON.parse(readFileSync(jobFile(repeated.job), "utf8"))).toMatchObject({ state: "scheduled", at, action: { kind: "reminder", text: words }, chat: { bot: defaultId } });
+  await restart(() => {});
+  expect((await press("later", 4, at)).status).toBe(409);
+  await over(repeated.job);
+  await until(() => sent("Check Statement").length >= 2, 10_000, "original and repeat alerts");
+  expect(sent("Check Statement").map((a) => a.label)).toEqual(Array(2).fill("Check Statement\nThen see https://example.com/orders"));
+  expect((await rows()).map((e: any) => e.reminder)).toEqual([{ state: "returned", rev: 5 }, { state: "open", rev: 0 }]);
+  expect((await lines("Check [Statement]")).map((l) => l.key)).toEqual([`reminder:${first.id}`, `reminder:${repeated.job}`]);
+  expect((await press("undo", 5)).status).toBe(409);
+}, 60_000);
+
 test("due while the board was off: once, and it says when it was due; cut off while telling: once more, one line; told before: never again", async () => {
   const before = sent("Call the printer").length;
   await restart(() => {
@@ -146,6 +194,81 @@ test("due while the board was off: once, and it says when it was due; cut off wh
   expect(sent("Call the printer")).toHaveLength(before);
   expect(await lines("Call the printer")).toHaveLength(1);
 }, 60_000);
+
+const record = (uuid: string) => join(d.home, "chat-page/one", defaultId, "reminders", uuid + ".json");
+const pressLine = (uuid: string, action: string, rev = 0) =>
+  asUser(d.url, "POST", `${CHAT}/reminders/${uuid}/${action}`, { rev, until: soon(3000) });
+
+for (const damage of ["empty", "missing", "job"]) {
+  test(`damaged reminder: ${damage} leaves the words in the chat`, async () => {
+    const id = "bad" + damage;
+    await restart(() => saved(id, id, {}));
+    await over(id);
+    const [{ uuid }] = await lines(id);
+    const file = damage === "job" ? jobFile((await pressLine(uuid, "later")).data.job) : record(uuid);
+    const original = readFileSync(file);
+    try {
+      if (damage === "missing") rmSync(file);
+      else writeFileSync(file, "");
+      const status = damage === "missing" ? 404 : 500;
+      expect((await asUser(d.url, "GET", `${CHAT}/reminders/${uuid}`)).status).toBe(status);
+      expect((await pressLine(uuid, "done")).status).toBe(status);
+      const page = await asUser(d.url, "GET", CHAT);
+      expect(page.status).toBe(200);
+      const entry = page.data.entries.find((e: any) => e.uuid === uuid);
+      expect(entry.text).toBe(id);
+      expect(entry.reminder).toBeUndefined();
+    } finally {
+      writeFileSync(file, original);
+    }
+  }, 30_000);
+}
+
+test("late delivery note stays on that line and alert only", async () => {
+  const text = "Collect the parcel";
+  await restart(() => saved("late0002", text, { at: soon(-300_000) }));
+  await over("late0002");
+  const [first] = await lines(text);
+  expect(first.text).toContain("(was due ");
+  await until(() => sent(text).length, 10_000, "late alert");
+  expect(sent(text)[0].label).toBe(first.text);
+  const repeat = (await pressLine(first.uuid, "later")).data.job;
+  const job = await over(repeat);
+  await until(() => sent(text).length === 2, 10_000, "on-time alert");
+  expect([JSON.parse(readFileSync(record(first.uuid), "utf8")).text, job.action.text, job.name,
+    (await lines(text))[1].text, sent(text)[1].label]).toEqual(Array(5).fill(text));
+}, 30_000);
+
+test("held reminders respect Done, Undo and Later at send time, and still send old and unreadable ones", async () => {
+  const clock = (offset: number) => new Date(Date.now() + offset * 3600_000).toTimeString().slice(0, 5);
+  const held = join(d.home, "held-reminders.json");
+  const ids = ["night001", "night002", "night003", "night004"];
+  const notify = join(d.home, "notify.json");
+  const settings = readFileSync(notify, "utf8");
+  await restart(() => {
+    writeFileSync(notify, JSON.stringify({ ...JSON.parse(settings), helper: true }));
+    writeFileSync(join(d.home, "helper.json"), JSON.stringify({ night: { start: clock(-1), end: clock(1) }, nightOptIn: false }));
+    for (const id of ids) saved(id, id, {});
+  });
+  await Promise.all(ids.map(id => over(id)));
+  const [done, undo, later, broken] = await Promise.all(ids.map(async id => (await lines(id))[0].uuid));
+  expect((await pressLine(done, "done")).status).toBe(200);
+  expect((await pressLine(undo, "done")).status).toBe(200);
+  expect((await pressLine(undo, "undo", 1)).status).toBe(200);
+  const repeat = (await pressLine(later, "later")).data.job;
+  await over(repeat);
+  const list = () => JSON.parse(readFileSync(held, "utf8"));
+  await until(() => existsSync(held) && list().length === 5, 10_000, "all five held");
+  await restart(() => {
+    rmSync(record(broken));
+    writeFileSync(held, JSON.stringify([...list(), { board: "one", bot: defaultId, job: "old00001", text: "night old" }]));
+  });
+  expect((await asUser(d.url, "POST", "/api/helper/settings", { nightOptIn: true })).status).toBe(200);
+  await until(() => sent("night old").length, 10_000, "last held alert");
+  await restart(() => writeFileSync(notify, settings));
+  expect(sent("night").map(a => a.label).sort()).toEqual(["night old", ...ids.slice(1)]);
+  expect(JSON.parse(readFileSync(record(later), "utf8"))).toMatchObject({ deliveredBy: ids[2], job: repeat });
+}, 40_000);
 
 test("a hidden teammate's reminder stands in the main teammate's chat, where the user sees it, and its alert opens that one", async () => {
   let rex = "";

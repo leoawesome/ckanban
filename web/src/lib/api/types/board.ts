@@ -194,7 +194,7 @@ export type BusEvent =
   | { type: "dreaming.updated"; date: string | null }
   | { type: "suggestions.updated"; profile: string }
   /** `bot`: the teammate whose chat got a line or was seen; null: the settings or the list of chats changed. */
-  | { type: "chatpage.updated"; bot: string | null }
+  | { type: "chatpage.updated"; bot: string | null; reminder?: string }
   | { type: "huddle.updated"; profile: string; huddle: Huddle }
   | { type: "huddle.message"; profile: string; huddleId: string; message: HuddleMessage }
   | { type: "huddle.activity"; profile: string; huddleId: string; handle: string; lastActivity: string | null; liveCostUsd?: number; contextTokens?: number }

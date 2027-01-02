@@ -25,6 +25,8 @@ pub struct Due<'a> {
     pub home: &'a str,
     pub bot: &'a str,
     pub job: &'a str,
+    /// Original words, before any late delivery note in text.
+    pub words: &'a str,
     pub text: &'a str,
 }
 
@@ -108,7 +110,7 @@ impl Schedules {
         // Its board was deleted: nobody is told.
         let Some(mut done) = self.save_kept(slug, &r) else { return r };
         let text = told(&j, late);
-        let due = Due { home: slug, bot: j["chat"]["bot"].as_str().unwrap_or(""), job: st(&j, "id"), text: &text };
+        let due = Due { home: slug, bot: j["chat"]["bot"].as_str().unwrap_or(""), job: st(&j, "id"), words: j["action"]["text"].as_str().unwrap_or(""), text: &text };
         let said = self.reminders.get().map_or_else(|| Err("the chats aren't ready".to_string()), |r| (r.tell)(&due));
         match said {
             Ok(()) => {

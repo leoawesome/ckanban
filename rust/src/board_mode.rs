@@ -852,6 +852,8 @@ pub async fn prepare(root: &Path, public_port: u16, remote_port: u16) -> Result<
     {
         let (of, page) = (Arc::downgrade(&chatpage), Arc::downgrade(&chatpage));
         let (hc, rt) = (helper.core.clone(), tokio::runtime::Handle::current());
+        let held = Arc::downgrade(&chatpage);
+        let _ = hc.skip_held_reminder.set(Arc::new(move |alert| held.upgrade().is_some_and(|page| page.skip_held_reminder(alert))));
         schedules.set_reminders(ckanban_board::schedules::reminders::Reminders {
             chat: Arc::new(move |board: &str, id: &str| of.upgrade()?.chat_of(board, id)),
             held: {
@@ -861,13 +863,17 @@ pub async fn prepare(root: &Path, public_port: u16, remote_port: u16) -> Result<
             tell: Arc::new(move |d: &ckanban_board::schedules::reminders::Due| {
                 let page = page.upgrade().ok_or("the board is stopping")?;
                 let at = page.seen_place(d.home, d.bot);
-                let (hc, alert) = (hc.clone(), ckanban_board::helper::reminders::reminder(&at.home, &at.bot, d.job, d.text));
+                let line = page.reminder_line(&at, d.job, d.text, d.words);
+                let (hc, mut alert) = (hc.clone(), ckanban_board::helper::reminders::reminder(&at.home, &at.bot, d.job, d.text));
+                if let Ok(row) = &line {
+                    alert["uuid"] = row["uuid"].clone();
+                }
                 rt.spawn(async move {
                     if let Some(e) = hc.remind(alert).await {
                         eprintln!("[jobs] reminder: its phone alert: {e}");
                     }
                 });
-                page.reminder_line(&at, d.job, d.text)
+                line.map(|_| ())
             }),
         });
     }

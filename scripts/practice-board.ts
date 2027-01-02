@@ -322,6 +322,11 @@ const TARTS = "Hi Nora,\n\nyes, we can bake 40 lemon tarts for Saturday. You can
 function chatPage(b: Board): void {
   moreBoards(b.home);
   const links = sampleFiles(b.project);
+  const files = join(b.home, "attachments");
+  mkdirSync(files, { recursive: true });
+  const prices = "a".repeat(32) + ".txt", order = "b".repeat(32) + ".txt";
+  writeFileSync(join(files, prices), "Lemon tart 3.00\nRose cake 5.00\n");
+  writeFileSync(join(files, order), "Spring market, Saturday\n40 lemon tarts and 12 rose cakes\n");
   const folder = join(b.home, "teammate-boards", OWN);
   mkdirSync(folder, { recursive: true });
   mkdirSync(join(b.home, "profiles", OWN), { recursive: true });
@@ -427,6 +432,8 @@ function chatPage(b: Board): void {
       { ago: 8 * 60, what: "stuck", ticket: t.pays, text: "Needs a login for the payment provider to read its log." },
       { ago: 60, what: "asks", ticket: t.hour, text: "Until when are we open on 24 December?" },
       { ago: 20, what: "reminder", text: "Call the printer" },
+      { ago: 2, what: "reminder", text: "Collect the display stands", legacy: true },
+      { ago: 1, what: "reminder", text: `Confirm Saturday's order for the [spring market](https://example.com/market) before the bakery closes.\n\n- Check the prices for the lemon tarts.\n- Count the rose cakes and pack the boxes.\n- Send the final order to the market team.\n\n[Price list.txt](/api/attachments/${prices})\n[Market order.txt](/api/attachments/${order})` },
       { ago: 19, what: "done", ticket: t.cart },
       { ago: 18, what: "ready", ticket: t.tags, text: "Open the price tags and print one." },
       { ago: 9, what: "done", ticket: t.sign },

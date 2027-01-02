@@ -148,6 +148,7 @@ it listed).
   dreaming/habits.json  dreaming/offers.json                                                      CORE   (what the user keeps doing by hand; what was offered before)
   dreaming/suggest/<slug>.json                                                                      CORE   (Suggested work: what shows, what was offered and answered)
   dreaming/place/<slug>.json  dreaming/journal.json  dreaming/doing.json                         STATE  (where the records were read to; accepted work not all done yet)
+  chat-page/<slug>/<bot>/reminders/<uuid>.json                                                  CORE   (one delivered reminder)
   chat-page/settings.json  chat-page/handed.json  chat-page/<slug>/<bot>/<YYYY-MM>.jsonl           CORE   (the Chat page: its switch, which chat handed out which ticket, the board's lines in the chats)
   chat-page/others.json                                                                           STATE  (what was told of waiting tickets no chat handed out)
   chat-page/seen.json                                                                             STATE  (up to when the user saw each chat)
@@ -281,6 +282,7 @@ chat-page/settings.json
 chat-page/handed.json
 chat-page/others.json
 chat-page/seen.json
+chat-page/<slug>/<bot>/reminders/<uuid>.json
 chat-page/<slug>/<bot>/<YYYY-MM>.jsonl
 chat-page/questions.json
 chat-page/<slug>/<bot>/closed-questions.ndjson
@@ -327,7 +329,7 @@ claude-accounts/<id>/**              # an added Claude account's config folder: 
 claude-accounts/usage-<id>.json
 waits.json
 waits.json.corrupt-<ms>
-held-reminders.json                # [{board, bot, job, text}], compact; made at the first one held in the night
+held-reminders.json                # [{board, bot, job, text, uuid?}] (uuid of the delivered line when available), compact; made at the first one held in the night
 helper-state.json
 version-history-pending.json
 session-summaries.json
@@ -1137,6 +1139,7 @@ under its main ticket later, so it has nothing from it. Only the server writes t
 | `chat-page/handed.json` | JSON object, one line: `{"<home>": {"<board>/<ticketId>": {bot, at, told?, wakes?}}}`, the chat that handed out a ticket last. `at`: since when it is that chat's; writing to it again doesn't move it. `told`: `{state, at}`, what the chat knows of it: `""` for nothing to tell, else the kind and which one (`form:<session>/<form>`, `review:Ready for review:<runEndedAt>`, `done:<doneAt>`...), so the same thing is told once; `wake: true` in it: the teammate is to deal with it (`chatpage/wake.rs`); `hold: true`: a question the teammate may decide, not told to the user yet (`chatpage/decide.rs`); `in`, only of a question: the teammate in whose chat it stands (missing: told before 29 Dec 2026, it stays where it is). `wakes`: how often in a row the ticket woke the chat without the user. Missing: how the ticket is at the first look counts as told. A deleted board takes its `<home>` with it (as in `seen.json`, and the folder `chat-page/<home>/`) | `chatpage/handed.rs` (atomic) | when it changed |
 | `chat-page/others.json` | JSON object, one line: `{"boards": {"<board>": {"<ticketId>": {state, under?, in?, at?}}}}`, what was told of the tickets no chat handed out. `in`, only of a question: the teammate in whose chat it stands, `at` since when (missing: told before 29 Dec 2026, or taken as told without a line). `state`: as `told.state` above, `share:<since>` for a colleague's message (`under`: what was told of the ticket itself before it), or `tracked` while Tracking only keeps it quiet. An entry goes once the ticket waits no more or a chat hands it out. A board that isn't in it was never looked at: what waits there then is noted without a line. No file, or a broken one: so for every board. Removed when the page is switched off or on. An older version doesn't read it and leaves it | `chatpage/others.rs` (atomic) | when it changed |
 | `chat-page/seen.json` | JSON object, pretty +nl: `{"<home>": {"<bot>": <ms>}}` | `chatpage/chats.rs` (atomic) | every read |
+| `chat-page/<home>/<bot>/reminders/<uuid>.json` | Pretty JSON with newline, `{text, rev, deliveredBy?, done?, job?}`. New records keep the original words without a delivery note and the delivering job id in `deliveredBy`. The optional `job` points to the repeat. Morning alerts match the line uuid and `deliveredBy`. New reminder lines have `actionable: true`. The record precedes the line. Done or its Undo increments the revision. Later saves the next revision and job id first. A missing job means the previous revision is still open. A cancelled job reopens the row at the new revision. No old lines are rewritten. | `chatpage/remind.rs` (atomic) | page of entries or one press |
 | `chat-page/<home>/<bot>/<YYYY-MM>.jsonl` | One JSON line per thing the board wrote in that chat in that month (UTC): `{uuid, ms, at, what, board, ticketId, title, text, key}`. `what`: `asks`, `asking` (it asks in another teammate's chat: a row, no news), `ready`, `stuck`, `done`, `reminder`, `asked` (another teammate wrote to this one: also `chat`, the exchange's with `board`, and `from: {bot, label}`), or `handed` and `saved`, which belong to the reply they were written during. `key`: what it stands for, so it isn't written twice (null: no check). Only added to; a cut off line is skipped, also one cut in the middle of a letter | `chatpage/lines.rs` (append) | every read, newest month first |
 | `chat-page/questions.json` | JSON object, pretty +nl: `{open, closed}`, the questions teammates saved for the user. One: `{id, home, bot, at, rev, row, title, question, choices, background, snoozedUntil?, was?, sending?, request?}`; `row`: the reply of the home chat it was asked in; `sending`: an answer is on its way since this many rows (one that a stop left is settled at the next read, by whether the message with its id is in the chat; it stays while the chat can't be read), `request` that message's `requestId`; `was`: the replies it was asked in before it changed, with their choices. `closed`: the last 10 of each chat, with `closedAt`, `how` (`answered`, `dismissed`, `closed`) and `note?`. A deleted board takes its own out | `chatpage/questions.rs` (atomic) | every read |
 | `chat-page/<home>/<bot>/closed-questions.ndjson` | One JSON line per closed question, as in `closed`. Only added to; nothing reads it | the same (append) | never |

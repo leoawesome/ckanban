@@ -69,16 +69,18 @@ type RowAction = { label: string; title?: string; sub?: string; sep?: boolean; r
  * drawn: a label can name a time of day.
  * `snooze`: the Chat page's clock instead of ⋯, for a menu of snoozes alone. The keyboard goes into it, and Esc back to its button.
  */
-export function RowMore({ label, actions, snooze = false }: { label: string; actions: () => RowAction[]; snooze?: boolean }) {
+export function RowMore({ label, actions, snooze = false, inline, disabled }: { label: string; actions: () => RowAction[]; snooze?: boolean; inline?: boolean; disabled?: boolean }) {
+  // A named button under a reminder keeps its menu beside the button even on a phone.
+  const keyboard = snooze || inline;
   const [open, setOpen] = useState(false);
   // Opens upward when the list (or the window) has no room for it below, e.g. on the last row.
   const [up, setUp] = useState(false);
   const root = useRef<HTMLSpanElement>(null);
   const menu = useRef<HTMLDivElement>(null);
   const button = useRef<HTMLButtonElement>(null);
-  useLayer(() => { setOpen(false); if (snooze) button.current?.focus(); }, { active: open });
+  useLayer(() => { setOpen(false); if (keyboard) button.current?.focus(); }, { active: open });
   const items = () => [...(menu.current?.querySelectorAll<HTMLButtonElement>(".menu-item") ?? [])];
-  useEffect(() => { if (open && snooze) items()[0]?.focus({ preventScroll: true }); }, [open]);
+  useEffect(() => { if (open && keyboard) items()[0]?.focus({ preventScroll: true }); }, [open]);
   const onKey = (e: KeyboardEvent) => {
     // The list around it has keys of its own.
     e.stopPropagation();
@@ -93,7 +95,8 @@ export function RowMore({ label, actions, snooze = false }: { label: string; act
     if (!open) return setUp(false);
     const m = menu.current;
     if (!m || m.closest(".menu-sheet")) return;
-    let limit = window.innerHeight;
+    const overlay = inline && m.closest(".floats")?.querySelector(".chat-over");
+    let limit = overlay ? overlay.getBoundingClientRect().top : window.innerHeight;
     for (let p = m.parentElement; p; p = p.parentElement) {
       if (/(auto|scroll|hidden)/.test(getComputedStyle(p).overflowY)) { limit = Math.min(limit, p.getBoundingClientRect().bottom); break; }
     }
@@ -110,13 +113,13 @@ export function RowMore({ label, actions, snooze = false }: { label: string; act
   }, [open]);
   return (
     <span className="row-more" ref={root}>
-      <button type="button" ref={button} className={snooze ? "icon-btn row-snooze" : "btn ghost row-more-btn"} tabIndex={snooze ? undefined : -1} aria-haspopup="menu" aria-expanded={open}
-        aria-label={snooze ? `Snooze: ${label}` : `More for ${label}`} title={snooze ? "Snooze" : undefined} onClick={() => setOpen((v) => !v)}>
-        {snooze ? <ClockIcon size={16} /> : <MoreIcon size={16} />}
+      <button type="button" ref={button} disabled={disabled} className={inline ? "btn" : snooze ? "icon-btn row-snooze" : "btn ghost row-more-btn"} tabIndex={keyboard ? undefined : -1} aria-haspopup="menu" aria-expanded={open}
+        aria-label={inline ? undefined : snooze ? `Snooze: ${label}` : `More for ${label}`} title={snooze ? "Snooze" : undefined} onClick={() => setOpen((v) => !v)}>
+        {inline ? label : snooze ? <ClockIcon size={16} /> : <MoreIcon size={16} />}
       </button>
       {open && (
-        <MenuSheet onClose={() => setOpen(false)}>
-          <div className={`inbox-menu row-more-menu${up ? " up" : ""}`} role="menu" ref={menu} onKeyDown={snooze ? onKey : undefined}>
+        <MenuSheet on={!inline} onClose={() => setOpen(false)}>
+          <div className={`inbox-menu row-more-menu${up ? " up" : ""}`} role="menu" ref={menu} onKeyDown={keyboard ? onKey : undefined}>
             {snooze && <p className="row-snooze-title" role="presentation">{label}</p>}
             {actions().map((a) => (
               <Fragment key={a.label}>

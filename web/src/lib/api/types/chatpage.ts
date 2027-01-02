@@ -179,7 +179,8 @@ export interface ChatCardRef { chat: string; id: string }
 /** The board's own line about a ticket this chat handed out, or asked by the teammate who works on it; how the ticket is now is in
  *  `tickets`. `asking`: the question stands in another teammate's chat (`PageTicket.asksIn`), so this line is no news and counts nowhere. */
 export interface ChatNews { uuid: string; at: string; kind: "news"; what: "asks" | "asking" | "ready" | "stuck" | "done"; board: string; ticketId: string; title: string; text: string }
-export interface ChatReminder { uuid: string; at: string; kind: "reminder"; what: "reminder"; text: string }
+export type ReminderState = { rev: number } & ({ state: "open" | "done" | "returned" } | { state: "waiting"; until: string; job: string });
+export interface ChatReminder { reminder?: ReminderState; uuid: string; at: string; kind: "reminder"; what: "reminder"; text: string }
 
 /** Another teammate wrote to this one: one line for the whole exchange, no news. `state` is how it stands now; `gone`: its record was removed. */
 export interface ChatAsked {

@@ -78,6 +78,7 @@ pub struct Stores {
 pub struct HelperCore {
     pub root: PathBuf,
     /// Reminders the night holds (`reminders`).
+    pub skip_held_reminder: std::sync::OnceLock<Arc<dyn Fn(&Value) -> bool + Send + Sync>>,
     pub(super) held_reminders: super::reminders::Held,
     st: Mutex<Stores>,
     pub board: Arc<dyn HelperBoard>,
@@ -182,6 +183,7 @@ impl HelperCore {
         let m = MessageStore::new(root, now.clone(), Some(Arc::new(move || d.notify_one())));
         Arc::new(HelperCore {
             root: root.to_path_buf(),
+            skip_held_reminder: Default::default(),
             held_reminders: Default::default(),
             st: Mutex::new(Stores { waits: w, messages: m, limit_window: None }),
             board,
