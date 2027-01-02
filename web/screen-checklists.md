@@ -21,7 +21,7 @@ Use 1280×800 on a computer and 390×844 on a phone. Use 390×465 for the keyboa
 4. At 1280×500, scroll All tickets down, expand Done today and open “Bigger text on the opening hours sign”. Scroll inside the ticket. Both headers stay put. (Fixed in 288343791)
 5. Point at `docs/menu-notes.md` in that column. A small menu opens by the link. A phone sheet here is a failure. (Fixed in 4663ea00c)
 6. At 1280×800, select words in the answer and press Add to Chat. Repeat in Full screen. Each selection adds one quote to the ticket's box.
-7. Use Back beside the chat, then Full screen again. Press Esc twice. First the column returns, then the list at the same ticket.
+7. Use Back beside the chat, then Full screen again. Press Esc twice. First the column returns, then the list at the same ticket. Mark a ticket done and immediately open another. The new ticket stays open, even on another board.
 8. Open “Let customers pick a pickup time” under Working. Choose + then Side question. Type a question and press Ask aside. A separate reply opens. Close it and repeat in Full screen. (Fixed in 4cd632916)
 9. Back in the list, use Answer on “Opening hours for the holidays”. Send the suggested answer. Pip's chat shows one answered row while it runs. The ticket leaves Needs you.
 10. At the bottom on both devices, send a short message. It appears once and the chat follows Pip's reply to the end.

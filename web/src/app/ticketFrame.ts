@@ -304,8 +304,10 @@ function startAt(hash: string) {
 }
 
 /** Closes the ticket: back to the one it was opened from, else none is left and the outer page shows its list. */
-export function closeFramedTicket(board: string | null) {
+export function closeFramedTicket(board: string | null, id: string | null) {
   setTimeout(() => {
+    // The outer page can open another ticket during the slide-out or this timeout.
+    if (!board || !id || ticketOf(location.href) !== `${board}/${id}`) return;
     const i = before();
     if (i >= 0) jump(i);
     else startAt(hashFor(board));

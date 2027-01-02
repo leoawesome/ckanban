@@ -881,7 +881,7 @@ export function App() {
 
   // Close returns to the page beneath the ticket chain. Browser Back still steps through tickets.
   const closeTicket = useCallback(() => {
-    if (framed) return closeFramedTicket(slug);
+    if (framed) return closeFramedTicket(slug, openId);
     if (history.state?.ckRecap || (phoneRef.current && history.state?.ckTicketFrom && !history.state.ckDepth)) return history.back();
     const steps = closeSteps(history.state, slug);
     if (steps > 0) {
@@ -891,7 +891,7 @@ export function App() {
       history.replaceState(null, "", hashFor(slug));
       setOpenId(null);
     }
-  }, [slug]);
+  }, [framed, slug, openId]);
 
   // Leaving a page with a ticket open over it (the icon column stays in reach on a computer): close the ticket
   // first, so its history entry and the page's go in order.

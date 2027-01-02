@@ -22,10 +22,10 @@ export function FramedState({ board, id, state, onRetry = () => {}, onOpen }: {
   }, [state, board, id]);
   // Without a ticket there is no panel to hear Esc.
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape" && !e.defaultPrevented) closeFramedTicket(board); };
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape" && !e.defaultPrevented) closeFramedTicket(board, id); };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [board]);
+  }, [board, id]);
   if (state === "loading" || state === "found") return <LoadState error={null} rows={4} onRetry={() => location.reload()} />;
   if (state === "error") return <LoadState error="the board didn't answer." onRetry={onRetry} />;
   return (

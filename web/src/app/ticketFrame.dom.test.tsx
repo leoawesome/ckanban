@@ -1,6 +1,7 @@
 // The board's own page as the ticket beside the chat: only the ticket, its own Back, and what it tells the page around it.
 import { GlobalRegistrator } from "@happy-dom/global-registrator";
 import { afterAll, afterEach, beforeEach, expect, mock, test } from "bun:test";
+import { PANEL_LEAVE_MS } from "../lib/motion";
 import { settled, until as wait } from "../lib/pageWait";
 
 GlobalRegistrator.register({ url: "http://localhost:4000/#/east/t_one" });
@@ -10,7 +11,8 @@ mock.module("pdfjs-dist/build/pdf.worker.min.mjs?url", () => ({ default: "/pdf.w
 const { createElement } = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { App } = await import("./App");
-const { FRAME_ATTR, IN_FRAME, inTicketFrame, leaveTicketFrame } = await import("./ticketFrame");
+const { FRAME_ATTR, IN_FRAME, closeFramedTicket, inTicketFrame, leaveTicketFrame } = await import("./ticketFrame");
+const { clickAfterDone } = await import("../hooks/useSafeClear");
 const { notQuiet } = await import("./newVersion");
 const { asideKey, draftKey, save } = await import("../lib/drafts");
 
@@ -146,6 +148,60 @@ test("the page around it opens another board's ticket with the same id, with no 
   leaveTicketFrame();
   expect(history.length).toBe(depth);
 });
+
+async function expectStillOpen(board: string, id: string, title: string) {
+  await wait(() => shown() === title || last("closed"));
+  expect([location.hash, shown(), last("closed")]).toEqual([`#/${board}/${id}`, title, undefined]);
+}
+
+test("a queued close leaves the next ticket open", async () => {
+  frame(true);
+  await start();
+  await wait(() => shown() === "Opening hours");
+  closeFramedTicket("east", "t_one");
+  tell({ do: "open", n: 1, board: "west", id: "t_one" });
+  await expectStillOpen("west", "t_one", "Rose boxes");
+});
+
+for (const [board, id, title] of [["west", "t_one", "Rose boxes"], ["east", "t_two", "Gift wrap"]]) {
+  test(`a late Mark done slide-out leaves ${board}/${id} open`, async () => {
+    frame(true);
+    Object.assign(element, { toasts: { toast: () => {}, dismiss: () => {} } });
+    await start();
+    await wait(() => shown() === "Opening hours");
+    const button = (name: string) => wait(() => [...document.querySelectorAll<HTMLElement>("button, [role^=menuitem], [role=option]")].find((b) => b.textContent?.trim().startsWith(name)));
+    (await button("Need me")).click();
+    const done = await button("Mark done");
+    const real = globalThis.setTimeout;
+    const originalWindowTimer = window.setTimeout;
+    let finish: (() => void) | undefined;
+    try {
+      const timer = (fn: () => void, ms?: number, ...args: unknown[]) => {
+        if (ms !== PANEL_LEAVE_MS) return real(fn, ms, ...args);
+        finish = fn;
+        return real(() => {}, 0);
+      };
+      Object.assign(globalThis, { setTimeout: timer });
+      Object.assign(window, { setTimeout: timer });
+      done.click();
+      await wait(() => finish && saves.length);
+    } finally {
+      globalThis.setTimeout = real;
+      window.setTimeout = originalWindowTimer;
+    }
+    expect(saves[0][1].status).toBe("done");
+    // The address changes before React can unmount the old drawer and cancel its timer.
+    tell({ do: "open", n: 1, board, id });
+    finish!();
+    // Mark done guards the whole page against double clicks, including the next test.
+    await wait(() => {
+      let ready = false;
+      clickAfterDone(() => { ready = true; });
+      return ready;
+    });
+    await expectStillOpen(board, id, title);
+  });
+}
 
 test("another window, another site and other messages are not listened to", async () => {
   frame(true);
