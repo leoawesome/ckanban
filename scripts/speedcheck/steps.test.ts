@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { Window, type HTMLElement } from "happy-dom";
-import { PHONE, type Ctx } from "./steps";
+import { DESKTOP, PHONE, type Ctx } from "./steps";
 
 const botId = "b".repeat(32);
 const quick = PHONE.find(s => s.step.includes("quick chat"))!;
@@ -45,3 +45,36 @@ test("another chat, an earlier reply or a covered reply cannot finish the timing
   expect((await openChat("Long quick chat", "Done with item 1248")).ms).toBeNull();
   expect((await openChat("Long quick chat", finalReply, false)).ms).toBeNull();
 });
+
+for (const [view, steps] of [["desktop", DESKTOP], ["phone", PHONE]] as const) {
+  test(`${view} Activity times the slowest page, reaches the end and bounds mounted rows`, async () => {
+    const step = steps.find(s => s.step.startsWith("Activity"))!;
+    expect(step?.limitMs).toBe(1500);
+    const { document } = new Window();
+    document.body.innerHTML = '<button class="rail-activity">Activity</button><nav class="phone-nav"><button>Activity</button></nav><div class="card"></div>';
+    const evaluate = (expr: string) => Function("document", "return (" + expr + ")")(document);
+    let loads = 0, large = false;
+    const open = () => {
+      document.body.insertAdjacentHTML("beforeend", '<main class="activity"><div class="activity-scroll"><button class="activity-line"></button><button class="activity-more" data-before="a"></button></div></main>');
+      const scroll = document.querySelector(".activity-scroll")!;
+      Object.defineProperty(scroll, "scrollTop", { set() {
+        const more = scroll.querySelector(".activity-more");
+        if (!more) return;
+        loads++;
+        if (loads === 1) more.setAttribute("data-before", "b");
+        else more.remove();
+        if (large) scroll.insertAdjacentHTML("afterbegin", '<button class="activity-line"></button>'.repeat(400));
+      } });
+    };
+    const page = {
+      rect: evaluate, eval: (expr: string) => expr === "history.back()" ? document.querySelector(".activity")?.remove() : evaluate(expr), tap: open, click: open,
+      waitFor: (expr: string) => evaluate(expr) ? loads === 1 ? 800 : 10 : null,
+    };
+    const ctx = { page, shot: async () => {} } as unknown as Ctx;
+    expect((await step.run(ctx)).ms).toBe(800);
+    expect(loads).toBe(2);
+    document.querySelector(".activity")?.remove();
+    large = true;
+    await expect(step.run(ctx)).rejects.toThrow(/rows/);
+  });
+}

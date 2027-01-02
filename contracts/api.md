@@ -394,6 +394,7 @@ at most 8 for what was typed (at most 3 of one site in one browser), or with an 
 | POST | `/api/bug-report/preview` | as `/api/bug-report` | the same as with `preview: true`; `ai` and `cli` use this address, where a board from before it answers 404 instead of filing the report | `BugReportError` status |
 | GET | `/api/inbox` | | 200 array, oldest wait first: `{profile, profileName, id, title, attention, ask?, snoozedUntil?}` over every board. `ask`: what the last reply asks (its last bold question, else its last bold sentence, at most 200 letters), only while `attention` is a new reply or a question asked in words, and left out when the reply has none. An open question form: its first question (at most 200 letters). A waiting Send card (or one that failed or is unsure): `To <to> on <where>: ` and the message's start (at most 200 letters in all), the first waiting one. Neither while `attention.step` says that a task is the reason. Work to check (kind `review`): `Try this: ` and the ticket's `tryIt` text (at most 200 letters of it), the card's "No way to try this given…" when that text is empty, nothing without a `tryIt`. Label `Blocked`: why, the ticket's `error`, else the start of its last reply. Label `Run failed`: the first line of the ticket's `error`, a raw technical one as a plain sentence; nothing without an error, for a main ticket's failed task, or while the ticket has a `recovery` | |
 | GET | `/api/activity` | | 200 `{now, stuckAfterMs, commandStuckAfterMs, counts: {needsYou, stuck, working}, items}` over every board: what the Mac menu bar app shows (below) | |
+| GET | `/api/activity/history` | query `kind?` (`look`, `finished`, `sent`, `scheduled` or `learned`; left out: all), `before?` (the `before` of an earlier answer), `limit?` (1..100, default 30) | 200 `{rows, before, missing}`: what the AIs did, on every board, newest first, for the Activity page (see "Activity page" below) | 400 unknown `kind`, a `before` that isn't one, a `limit` that isn't a number from 1 to 100 |
 | GET | `/api/tickets` | query `scope=open` | 200 command bar rows of every open ticket on every board (`index/cmdbar.rs`): the light row below, plus `tracking: true` for one on Tracking only and `familyWorks: true` for a main ticket whose tasks work (its card can then sit in In Progress) and `waitsForRestart: true` for finished work that waits for the restart and `restsAtLimit: true` for a ticket its own usage limit stopped that goes on by itself (each left out otherwise). Whether a ticket waits on the user isn't in the row: the page takes it from `/api/inbox` | 400 other scope |
 | GET | `/api/tickets` | query `scope=done`, `q`, `board?`, `limit?` | 200 best-matching Done rows; the words of `q` match a title in any order, each at the start of a word | |
 | GET | `/api/tickets` | query `scope=find`, `q?`, `status?`, `doneSince?` (a time, ISO), `tool=1?`, `limit?` (50, at most 200), `after?` (a `next`) | 200 `{tickets: [{board, boardName, id, title, status, doneAt, running, needs, ask, said, since, who, handle, parentId, rests}], total, next}`: tickets of every board together, newest first (by id: the ids of one day have no order), from memory. With `q` every word must be in the title, description or id (any order and case) and finished tickets count too; without it open work. `doneSince`: only tickets that are Done and were finished then or later (one without a `doneAt` is left out), latest finished first; `next` is then `<doneAt>/<id>/<board>`, and `after` takes only that form. `doneAt`: null unless Done. `needs`: the attention label or null; `ask`: what a ticket that asks or is stuck says (at most 200 characters, "…" when cut), else null; `said`: the last words of a ticket that waits with a new reply, or a "Needs your answer" of its own, in which no question was found, as one plain line (cut the same way), else null: show it as no question; `since`: since when it waits with that (ISO), null without `ask` and `said`; `rests`: the usage limit it stands at, as in "Chat page", else null; `who`: who sits at its desk (an id), `handle`: its name; `next`: `<id>/<board>` or null | 400 wrong status, a `doneSince` that is no time or stands with another `status` than `done`, or its wrong `after` |
@@ -548,7 +549,73 @@ never by reading every ticket, chat or log, so the Mac menu bar app can ask ever
   `startedAt` and `lastOutputAt` are null when its work is no longer known). A session waiting between turns is not listed.
   `CKANBAN_STUCK_MS` in the daemon's environment sets both thresholds (tests).
 
-Each item also has `profile`, `profileName`, `id` and `title`; a click opens `<board>/#/<profile>/<id>`.
+Each item also has `profile`, `profileName`, `id`, `title` and `who`; a click opens `<board>/#/<profile>/<id>`. `who` is
+`{bot, name, ai}` as in a row of the Activity page below, or null when nobody is known (a scheduled command). The Activity
+page's "Working now" is the items whose `state` is `working` or `stuck`.
+
+### Activity page
+
+`GET /api/activity/history` answers what the AIs did on every board, newest first. Whoever may read `GET /api/sent-messages`
+may read it; the page of someone a ticket is shared with gets nothing from it. It saves nothing new.
+
+```json
+{"rows": [
+  {"key": "ticket:shop/t_20270102_ab12", "kinds": ["finished", "scheduled"], "at": "2027-01-02T08:00:41.000Z",
+   "who": {"bot": "0f3c", "name": "pip", "ai": "claude"}, "board": "shop", "boardName": "Corner bakery",
+   "title": "Morning check of new orders", "text": "Three new orders, all with a date and a phone number.",
+   "outcome": "finished", "open": {"to": "ticket", "board": "shop", "id": "t_20270102_ab12"},
+   "origin": {"kind": "schedule", "id": "k3x9", "name": "Morning check"}},
+  {"key": "look:0f3c/1180", "kinds": ["look"], "at": "2027-01-02T07:00:12.000Z",
+   "who": {"bot": "0f3c", "name": "pip", "ai": "claude"}, "board": null, "boardName": null,
+   "title": "Nothing to do", "text": "No new tickets.", "outcome": "nothing", "fold": "look:0f3c", "open": {"to": "here"}}],
+ "before": "2027-01-02T07:00:12.000Z~look:0f3c/1180", "missing": ["sent"]}
+```
+
+- **Order and pages:** by `at`, newest first, equal times by `key` (descending). `before` is that pair for the last row sent,
+  and the next page holds only rows after it in this order, so equal times never skip or repeat a row. The page sends it back
+  as it is. Null: nothing older. Every `at` is UTC with milliseconds, so text order is time order.
+- `key`: the same for the same row in every answer: `ticket:<board>/<id>`, `look:<bot>/<place>`, `sent:<place>`,
+  `schedule:<board>/<schedule>/<place>` (`place`: where its line starts in the file), `dream:<date>/<night>/<board>`. A ticket
+  that finishes again keeps its key with a later `at`, so the page shows the newer one only. Dreaming numbers nights
+  from 1 within each date. Its key uses `*` for all boards together and `!` for a failure without a board.
+- `kinds`: every button it shows under besides All. `kind` keeps the rows that have it.
+- `who`: `bot` the teammate's id (null: an older ticket has none), `name` its handle without `@` (null when the teammate is
+  gone and its name isn't known), `ai` the AI's id or null. Null for Dreaming.
+  Tickets and sent messages with a ticket use the conversation's AI (Claude for an older started conversation without a
+  saved AI), then the board's usual ticket AI selection. An older ticket never inherits today's default teammate.
+  A schedule without a teammate uses its configured AI or the board's fallback AI.
+- `board`, `boardName`: null when the line belongs to no single board.
+- `outcome`: `finished`, `failed` (could not finish), `asked` (stopped to ask the user), `blocked`, `limit` (stopped at the AI's
+  usage limit), `stopped` (someone stopped it), `did` (a round did something, or a schedule ran and its ticket is gone), `nothing` (a round or a scheduled check found
+  nothing), `sent` or `learned`.
+- `text`: what came of it, in plain words, "" for none. Cut at 300 characters for a row that opens a ticket; whole for one that opens in place.
+- `fold`: only on rows with `outcome: "nothing"`. Rows with the same `fold` on one local day show as one line; the page does
+  this, since only it knows the user's local day.
+- `open`, what a tap does: `{to: "ticket", board, id}`, `{to: "dreaming", board, date}` or `{to: "here"}` (it opens in place).
+- `origin`: only on a ticket that a round or schedule started: `{kind: "look", bot, name, how}` (`how`: `round` for the round's own
+  ticket, else `started` or `continued`), `{kind: "schedule", id, name}` or `{kind: "job", id, name}`. `name` is null when it is gone.
+- `via`: `{id, title}` when a task without its own card finished last: the row is its main ticket's, `who` and `text` the task's.
+- `message`: only on `sent` rows: the whole row of `GET /api/sent-messages`.
+- `learned`: only on Dreaming rows: how many changes of that night stand (an undone one doesn't count).
+- `missing`: the kinds that couldn't be read for this answer, [] when all could. The other kinds still come. The answer is never a
+  500 because one kind failed. A file that doesn't exist yet is empty, not missing; a damaged line is left out.
+
+Where the rows come from:
+- **Tickets** (`finished`, always; also `look` or `scheduled` by `origin`): one per card, at the later of its run's end and its move to
+  Done, its hidden tasks counted in, from the ticket index in memory. A card that no AI ever worked on has none. A ticket in
+  Done reads `finished` unless its last run failed or was stopped.
+- **Look around** (`look`): each teammate's `look.activity.jsonl`, the rows without a ticket line of their own.
+  A round linked to an existing ticket opens that ticket, or its main card for a task without its own card.
+  A round with no ticket or a deleted ticket opens here. A ticket link takes precedence over folding.
+- **Sent** (`sent`): `sent-messages.jsonl`, every row.
+- **Schedules** (`scheduled`): `schedules/<id>.history.jsonl`: checks that found nothing, failed starts, and runs whose ticket was deleted.
+  A fired entry whose ticket is gone has outcome `did` and shows its note or "Its ticket was deleted."
+  Edits and skipped runs aren't activity. A Look around schedule is left out here: its rounds are in the teammate's file.
+- **Dreaming** (`learned`): one per night and board with a change that stands, and one without a board for a night that failed.
+  The first change that stands on that board that night supplies `title`. For one change `text` is empty. For more,
+  `text` is "And: " followed by the remaining titles joined with "; ".
+  On days with several runs, the reviewers' saved answers identify which changes belong to which night. After those
+  answers expire, count unassigned changes once under the last successful run that day (the first run if none succeeded).
 
 ## Attachments
 

@@ -1,3 +1,4 @@
+import { filters, type Filter } from "../features/activity/history";
 import { NO_PLACE, type ChatPlace } from "../features/chatpage/place";
 import { type CardPos } from "./keynav";
 
@@ -104,4 +105,11 @@ export function focusCard(pos: CardPos | null, grid = cardGrid()) {
   if (!el) return;
   el.focus({ preventScroll: true });
   el.scrollIntoView({ block: "nearest", inline: "nearest" });
+}
+
+export const activityHash = (kind: Filter) => "#/~activity" + (kind === "all" ? "" : "/" + kind);
+export function activityRoute(hash = location.hash): Filter | null {
+  const [, page, kind] = hash.split("/");
+  if (page !== "~activity") return null;
+  return Object.hasOwn(filters, kind) ? kind as Filter : "all";
 }

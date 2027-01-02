@@ -31,7 +31,7 @@ as `src/runloop/` are module folders: the table says which crate holds each.
 | `ckanban-board-huddles` (`huddles`) | huddles | runloop |
 | `ckanban-board-schedules` (`schedules`) | schedules | runloop |
 | `ckanban-board-helper` (`helper`) | helper | runloop, schedules |
-| `ckanban-board` (`src/`, top) | re-exports; `chatpage/` (the Chat page's chats, news and hand-outs, [README](src/chatpage/README.md)); `dreaming/` (the nightly run that improves what the teammates know, [README](src/dreaming/README.md)); `teammates/` (jobs, right now, deleting with a hand-over, [README](src/teammates/README.md)); `provider::install_ais` (called first in `rust/src/main.rs`); `tickets/wiring.rs`; `provider/{leak_tests,replay_tests}.rs`; `tests/shared_photos.rs` (needs Codex's chats) | all |
+| `ckanban-board` (`src/`, top) | re-exports; `history/` (Activity page, in-memory log offsets and ticket cards merged by time and key); `chatpage/` (the Chat page's chats, news and hand-outs, [README](src/chatpage/README.md)); `dreaming/` (the nightly run that improves what the teammates know, [README](src/dreaming/README.md)); `teammates/` (jobs, right now, deleting with a hand-over, [README](src/teammates/README.md)); `provider::install_ais` (called first in `rust/src/main.rs`); `tickets/wiring.rs`; `provider/{leak_tests,replay_tests}.rs`; `tests/shared_photos.rs` (needs Codex's chats) | all |
 
 A module split across crates (sessions, prompts, team, index, chat, git, huddles, runloop) has its lower part in a
 lower crate and the rest re-exports it (`pub use ...::sessions::{markers, ...}`), so its paths don't change.

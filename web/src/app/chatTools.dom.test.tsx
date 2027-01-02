@@ -29,7 +29,7 @@ const press = (key: string, init: KeyboardEventInit = {}) => {
 const go = async (key: string, there: string) => { press("g"); press(key); await wait(() => get(there)); await settled(30); };
 const panel = () => !!get(".side-panels:not([hidden])");
 const names = (s: string) => [...document.querySelectorAll(`${s} [role=menuitem] .menu-label`)].map((e) => e.textContent);
-const TODAY = ["Snippets", "Sent messages", "Connections", "Browsers", "Phone access", "Notifications", "Keyboard shortcuts", "Report a bug"];
+const TODAY = ["Snippets", "Connections", "Browsers", "Phone access", "Notifications", "Keyboard shortcuts", "Report a bug"];
 
 const original = globalThis.fetch;
 let root: ReturnType<typeof createRoot>;

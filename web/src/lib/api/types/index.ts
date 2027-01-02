@@ -21,3 +21,4 @@ export * from "./usage";
 export * from "./recap";
 export * from "./guests";
 export * from "./share";
+export * from "./activity";

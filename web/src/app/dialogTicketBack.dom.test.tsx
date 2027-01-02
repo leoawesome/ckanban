@@ -1,4 +1,4 @@
-// A ticket opened from Sent messages, Browsers, Devices, Phone access or a card's ideas on a phone: one Back returns to the
+// A ticket opened from Browsers, Devices, Phone access or a card's ideas on a phone: one Back returns to the
 // board, and no empty step is left behind, also when the ticket is another board's.
 import { GlobalRegistrator } from "@happy-dom/global-registrator";
 import { afterAll, afterEach, beforeEach, expect, mock, test } from "bun:test";
@@ -30,7 +30,8 @@ const user = () => ({ slug: there.board, board: there.board, id: there.id, kind:
 const answers: Record<string, () => unknown> = {
   "/api/profiles": () => ["east", "west"].map((s) => ({ slug: s, name: s, path: "/" + s })),
   "/api/always-ok": () => [],
-  "/api/sent-messages": () => ({ rows: [{ id: "m", at: day, board: there.board, ticketId: there.id, title: "x", to: "Ann", where: "Slack", text: "Hi" }], before: null }),
+  "/api/activity": () => ({ items: [] }),
+  "/api/activity/history": () => ({ missing: [], rows: [{ key: "sent:1", at: day, kinds: ["sent"], outcome: "sent", title: "To Ann", text: "Hi", open: { to: "here" }, message: { id: "m", at: day, board: there.board, ticketId: there.id, title: "x", to: "Ann", where: "Slack", text: "Hi" } }], before: null }),
   "/api/devices": () => [{ name: "solo", capacity: 1, description: "", using: [user()], waiting: [] }],
   "/api/browsers": () => ({ chrome: { installed: true }, browsers: [], boards: [], connected: [], boardBrowsers: [{ name: "Solo", id: "solo", sharing: "single", default: true,
     state: "hidden", note: "", signIn: "Not checked", signedInByHand: [], holders: [user()], inUse: 1, turn: { usedBy: user(), waiting: 0 } }] }),
@@ -53,7 +54,6 @@ beforeEach(async () => {
 });
 afterEach(() => { root.unmount(); document.body.innerHTML = ""; globalThis.fetch = original; });
 
-const menu = async (item: string) => { await tap(() => button("Menu", "nav")); await tap(() => button(item, ".modal, .phone-menu, [role=dialog]")); };
 /** Browsers and Devices have no row in the phone's menu: they open from the command bar. */
 const command = async (item: string) => {
   window.dispatchEvent(new KeyboardEvent("keydown", { key: "k", ctrlKey: true, metaKey: true, bubbles: true }));
@@ -63,7 +63,6 @@ const command = async (item: string) => {
   await tap(() => [...document.querySelectorAll<HTMLElement>('.cmdbar [role="option"]')].find((o) => o.textContent!.startsWith(item)));
 };
 const places: [string, () => Promise<void>][] = [
-  ["Sent messages", async () => { await menu("Sent messages"); await tap(() => button("Open the ticket")); }],
   ["Browsers", async () => { await command("Browsers"); await tap(() => button("Solo", ".auto-list")); await tap(() => get(".browser-use-task")); }],
   ["Shared devices", async () => { await command("Devices"); await tap(() => get("button.device-ticket")); }],
 ];
@@ -94,4 +93,28 @@ test("a card's ideas, Open ticket chat: one Back is the board, with no empty ste
   await back();
   expect(location.hash).toBe("#/east");
   expect(layers()).toEqual([]);
+});
+
+test("Activity search opens All and Sent messages search opens Sent. Back restores the open message and scroll", async () => {
+  there = { board: "west", id: "t_pearl" };
+  await command("Activity");
+  await wait(() => get(".activity-line"));
+  expect(location.hash).toBe("#/~activity");
+  expect(get(".topbar")).toBeNull();
+  expect(get(".activity-filters [aria-pressed=true]")?.textContent).toBe("All");
+  await back();
+  await wait(() => get(".card"));
+  await command("Sent messages");
+  await tap(() => get(".activity-line"));
+  expect(location.hash).toBe("#/~activity/sent");
+  get(".activity-scroll")!.scrollTop = 230;
+  await tap(() => button("Open the ticket"));
+  await wait(() => location.hash === "#/west/t_pearl");
+  await back();
+  expect(location.hash).toBe("#/~activity/sent");
+  expect(get(".activity-filters [aria-pressed=true]")?.textContent).toBe("Sent");
+  expect(get(".activity-scroll")?.scrollTop).toBe(230);
+  expect(button("Open the ticket")).toBeTruthy();
+  await back();
+  expect(location.hash).toBe("#/east");
 });

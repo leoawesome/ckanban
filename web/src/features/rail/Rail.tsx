@@ -1,9 +1,9 @@
 import type { ReactNode, SyntheticEvent } from "react";
 import { Keys } from "../../components/KeyHint";
-import { BoardIcon, ChatIcon, ClockIcon, GearIcon, InboxIcon, MemoryIcon, MoonIcon, PlusIcon, TeamIcon, WindowIcon } from "../../components/icons";
+import { ActivityIcon, BoardIcon, ChatIcon, ClockIcon, GearIcon, InboxIcon, MemoryIcon, MoonIcon, PlusIcon, TeamIcon, WindowIcon } from "../../components/icons";
 
 /** A button of the column. */
-export interface RailPlace { id: "board" | "chat" | "schedules" | "team" | "memory" | "dreaming" | "settings" | "inbox" | "browser"; label: string; onSelect: () => void;
+export interface RailPlace { id: "board" | "activity" | "chat" | "schedules" | "team" | "memory" | "dreaming" | "settings" | "inbox" | "browser"; label: string; onSelect: () => void;
   /** The page showing: a soft tint. */
   on?: boolean;
   /** A button that switches something on and off (Browser). */
@@ -17,6 +17,7 @@ export interface RailPlace { id: "board" | "chat" | "schedules" | "team" | "memo
   keys?: string[] }
 
 const ICONS: Record<RailPlace["id"], () => ReactNode> = {
+  activity: () => <ActivityIcon size={20} />,
   board: () => <BoardIcon size={20} />,
   chat: () => <ChatIcon size={20} />,
   schedules: () => <ClockIcon size={20} />,

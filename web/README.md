@@ -26,6 +26,7 @@ Features (`src/features/<name>/`, each with a README):
 | Desk pieces: face with state, strip, rows, close-up desk | `desk` |
 | Huddles and meetings | `huddle` |
 | Schedules, one-time jobs, automations | `schedules` |
+| Activity across boards, sent messages and automatic approvals | `activity` |
 | Inbox, alerts, notification settings, sounds, phone push | `helper` |
 | Board settings, Team → Defaults, New board, phone access, bug reports | `settings` |
 | The Connections window, key and connect boxes | `connections` |

@@ -27,7 +27,7 @@ export function inTicketFrame(): boolean {
 
 /** A page the ticket leads to that isn't a ticket: the outer page opens it. */
 export type FrameGo = { page: "team"; request?: TeamRequest } | { page: "schedules"; ticket?: string | null; bot?: string } | { page: "automations"; loop?: string | null }
-  | { page: "chat"; bot?: string } | { page: "memory" | "dreaming" | "inbox" | "settings" | "connections" };
+  | { page: "chat"; bot?: string } | { page: "activity"; sent?: boolean } | { page: "memory" | "dreaming" | "inbox" | "settings" | "connections" };
 /** To the frame. `n` counts the outer page's wishes, and the frame's answers repeat the last one it heard. */
 export type ToFrame = { do: "open"; n: number; board: string; id: string; /** Into its form or message box, as Answer does. */ answer?: boolean } | { do: "close"; n: number }
   /** Esc: Back was pressed while something lies over the ticket. */

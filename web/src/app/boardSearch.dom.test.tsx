@@ -474,7 +474,7 @@ test("phone: Quick chats marks a reply in Menu, opens without floating faces and
     window.happyDOM.setInnerWidth(390);
     root.render(createElement(App));
     await find(".phone-nav");
-    expect([...document.querySelectorAll(".phone-nav .pn-label")].map((l) => l.textContent)).toEqual(["Board", "Inbox", "Menu"]);
+    expect([...document.querySelectorAll(".phone-nav .pn-label")].map((l) => l.textContent)).toEqual(["Board", "Inbox", "Activity", "Menu"]);
     expect(document.querySelector('.silver-header [aria-label^="Inbox"]')).toBeNull();
     expect(document.querySelector(".ai-stack")).toBeNull();
     (await find(".board-search-btn")).click();
@@ -531,7 +531,7 @@ test("the icon column names activity and failures, the ⋯ menu flags Connection
     expect([...row.children].map((c) => c.className)).toEqual(["menu-icon", "menu-label", "need-chip", "menu-keys"]);
     expect([...row.querySelectorAll(".menu-keys > *")].map((k) => [k.tagName, k.textContent!.trim()])).toEqual([["KBD", "G"], ["SPAN", "then"], ["KBD", "C"]]);
     expect([...document.querySelectorAll(".header-menu-list :is(.menu-label, .theme-picker-label)")].map((l) => l.textContent))
-      .toEqual(["Snippets", "Sent messages", "Connections", "Phone access", "Notifications", "Keyboard shortcuts", "Report a bug", "Theme"]);
+      .toEqual(["Snippets", "Connections", "Phone access", "Notifications", "Keyboard shortcuts", "Report a bug", "Theme"]);
     window.happyDOM.setInnerWidth(390);
     (await find(".pn-item:last-child")).click();
     await find(".menu-tiles");

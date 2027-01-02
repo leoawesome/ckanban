@@ -1,3 +1,4 @@
+import type { ActivityKind, ActivityPage, WorkingItem } from "./types/activity";
 import { shareSid } from "../shareMode";
 import type { Loop, LoopInput, LoopPatch, LoopTest, Pass } from "../../features/schedules/automationTypes";
 import type { Status } from "../../features/board/columns";
@@ -40,7 +41,7 @@ import type { DroppedPushDevice, InboxItem, NotifyPatch, NotifyState, PushDevice
 import type { GenericSquadResult, HandIn, Huddle, HuddleFinding, HuddleLearning, HuddleMessage, HuddleMode, HuddleParticipant, HuddlePreset, HuddleTemplate, LayerInfo, MeetingOptions, MeetingResult, TeammateGallery, Teammate, Teammates, TeammateNow, Handover, MemoryLine, MemoryOwn, MemoryPatch, MemoryView, Level, ParticipantSession, RosterEntry, SquadCardRef, SquadCardState, SquadDraft, TeammateCardState } from "./types/huddle";
 import type { AllBoards, BoardCount, BoardItem, CronPreview, Job, LoopListRow, RoutineRun, Schedule, ScheduleHistoryItem, ScheduleInput, ScheduleListRow } from "./types/schedules";
 import type { BugBlock, BugBlockId, BugReportResult, MemoryChange, MemoryChanges, RemoteState, CfState, RemoteAgentsState, RemoteAgent, RemoteAgentLog } from "./types/settings";
-import type { AlwaysOk, FamilyViewRow, FeatureStatus, Handoff, HandoffInfo, Proposal, RewindResult, RewindUndoState, RunUndo, RunUndoResult, SendCard, SentComment, SentMessage, Ticket, TicketMode, UndoRewindResult, Workspace } from "./types/ticket";
+import type { AlwaysOk, FamilyViewRow, FeatureStatus, Handoff, HandoffInfo, Proposal, RewindResult, RewindUndoState, RunUndo, RunUndoResult, SendCard, SentComment, Ticket, TicketMode, UndoRewindResult, Workspace } from "./types/ticket";
 import type { PlanSessions, PlanTotals, TeamUsage } from "./types/usage";
 import type { ShareAddress, ShareMessage, ShareMessagePage, SharesState, ShareVia, ShareView } from "./types/share";
 
@@ -854,8 +855,14 @@ export const api = {
   /** Undo a Send, put the card away (Not now) or bring it back. */
   answerMessage: (slug: string, id: string, card: string, what: "undo" | "dismiss" | "restore") =>
     req<{ card: SendCard; ticket: Ticket }>("POST", `${t(slug, id)}/send-cards/${encodeURIComponent(card)}/${what}`),
-  /** The messages that went out on every board, newest first, a page at a time. */
-  sentMessages: (before?: number | null) => req<{ rows: SentMessage[]; before: number | null }>("GET", `/api/sent-messages${before ? `?before=${before}` : ""}`),
+  /** Current work and paged history on every board. */
+  activity: () => req<{ items: WorkingItem[] }>("GET", "/api/activity"),
+  activityHistory: (kind: ActivityKind | "all", before?: string | null) => {
+    const query = new URLSearchParams();
+    if (kind !== "all") query.set("kind", kind);
+    if (before) query.set("before", before);
+    return req<ActivityPage>("GET", "/api/activity/history" + (query.size ? "?" + query : ""));
+  },
   alwaysOk: () => req<AlwaysOk[]>("GET", "/api/always-ok"),
   removeAlwaysOk: (id: string) => req<AlwaysOk>("DELETE", `/api/always-ok/${encodeURIComponent(id)}`),
   passes: () => req<{ passes: Pass[]; automations: number }>("GET", "/api/passes"),

@@ -125,6 +125,49 @@ async function loadEarlier(c: Ctx, times: number): Promise<{ ms: number | null; 
   return { ms: all.length ? Math.max(...all) : null, note: `slowest of ${all.length}: ${all.join(", ")} ms` };
 }
 
+/** The last mounted row can change during virtualization. Wait for the cursor to
+ * advance, then jump to the next page. No loading control means the oldest day. */
+function activityStep(phone: boolean): Step {
+  const more = "document.querySelector('.activity-more')?.dataset.before";
+  return {
+    step: "Activity to oldest day (slowest page)", limitMs: 1500,
+    async run({ page: p, shot }) {
+      const button = need(await p.rect(phone ? NAV("Activity") : "document.querySelector('.rail-activity')"), "no Activity button");
+      const start = performance.now();
+      if (phone) await p.tap(button);
+      else await p.click(button);
+      try {
+        need(await p.waitFor("document.querySelector('.activity-line')", 10_000), "no activity rows");
+        let worst = performance.now() - start, peak = 0, pages = 1;
+        for (;;) {
+          const state = await p.eval<{ count: number; before?: string; error: boolean }>(`(() => {
+            const box = document.querySelector('.activity-scroll');
+            const count = box.querySelectorAll('.activity-line').length;
+            const before = ${more};
+            const error = !!box.querySelector('[role=alert]');
+            box.scrollTop = box.scrollHeight;
+            return { count, before, error };
+          })()`);
+          if (state.error) throw new StepError("activity page failed or incomplete");
+          peak = Math.max(peak, state.count);
+          // A few 24–48 row blocks fit the viewport and its overscan, even mid-jump.
+          if (peak > 200) throw new StepError(`${peak} Activity rows mounted together`);
+          if (!state.before) break;
+          const ms = await p.waitFor(`${more} !== ${JSON.stringify(state.before)}`, 10_000, 15);
+          worst = Math.max(worst, need(ms, "older activity did not arrive"));
+          pages++;
+        }
+        need(await p.waitFor("document.querySelector('.activity-line')"), "oldest activity missing");
+        await shot("activity-oldest");
+        return { ms: worst, note: `${pages} pages, peak ${peak} mounted rows` };
+      } finally {
+        await p.eval("history.back()");
+        need(await p.waitFor(CARDS_READY, 10_000), "Board did not return after Activity");
+      }
+    },
+  };
+}
+
 export const DESKTOP: Step[] = [
   {
     step: "First load (cold)", limitMs: 3000,
@@ -145,6 +188,7 @@ export const DESKTOP: Step[] = [
       return { ms: Math.max(...all), note: `${all.join(", ")} ms` };
     },
   },
+  activityStep(false),
   {
     step: "Open the Done column", limitMs: 1500,
     run: async (c) => {
@@ -295,6 +339,7 @@ export const PHONE: Step[] = [
       return { ms: ok === null ? null : performance.now() - t, note: "until cards are drawn" };
     },
   },
+  activityStep(true),
   {
     step: "Tap the Done tile", limitMs: 1500,
     run: async (c) => {

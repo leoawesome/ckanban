@@ -6,7 +6,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type Daemon, until } from "./daemon";
-import { startAgentDaemon as startDaemon } from "./huddle-bots";
+import { defaultId, startAgentDaemon as startDaemon } from "./huddle-bots";
 import { Scripts, scriptDir, settled } from "./runs";
 
 let d: Daemon;
@@ -47,6 +47,7 @@ describe("GET /api/activity", () => {
     const id = r.data.id;
 
     const working = await until(async () => row(await activity(), id)?.state === "working" && (await activity()), 15_000, "working row");
+    expect(row(working, id).who).toMatchObject({ bot: defaultId, name: "pip", ai: "claude" });
     expect(row(working, id)).toMatchObject({ kind: "run", profile: SLUG, profileName: "Activity", title: "Quiet one", reason: null });
     expect(Date.parse(row(working, id).startedAt)).toBeGreaterThan(0);
     expect(Date.parse(row(working, id).lastOutputAt)).toBeGreaterThan(0);

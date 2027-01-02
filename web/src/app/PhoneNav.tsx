@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, type ReactNode } from "react";
 import type { MenuItem } from "./HeaderMenu";
-import { BoardIcon, ChatIcon, ChevronRightIcon, CloseIcon, InboxIcon, MenuIcon } from "../components/icons";
+import { ActivityIcon, BoardIcon, ChatIcon, ChevronRightIcon, CloseIcon, InboxIcon, MenuIcon } from "../components/icons";
 import { useBackEntry } from "./backEntry";
 import { useAlertShuts, useFocusTrap, useLayer } from "../lib/layers";
 import { useBackdropClose, useSwipeClose } from "../lib/sheet";
@@ -8,9 +8,9 @@ import { usePhone } from "../hooks/usePhone";
 import { ThemePicker } from "./ThemePicker";
 
 /** The pages both layouts share, "chat" (the Chat page, while it is on), and "ask": a teammate's full-screen chat on a phone, opened from search, Menu or a link. */
-export type PhoneTab = "board" | "chat" | "inbox" | "ask" | "team" | "memory" | "dreaming" | "settings" | "connections";
+export type PhoneTab = "board" | "activity" | "chat" | "inbox" | "ask" | "team" | "memory" | "dreaming" | "settings" | "connections";
 /** Each screen's name, for back buttons that return to it ("‹ Inbox"). */
-export const PHONE_TAB_NAMES: Record<PhoneTab, string> = { board: "Board", chat: "Chat", inbox: "Inbox", ask: "Ask", team: "Team", memory: "Memory", dreaming: "Dreaming", settings: "Board settings", connections: "Connections" };
+export const PHONE_TAB_NAMES: Record<PhoneTab, string> = { board: "Board", activity: "Activity", chat: "Chat", inbox: "Inbox", ask: "Ask", team: "Team", memory: "Memory", dreaming: "Dreaming", settings: "Board settings", connections: "Connections" };
 
 /** "7 waiting, 1 urgent": what the Inbox's badge means, after its name. Each ticket counts once. */
 export function inboxSays(total: number, urgent: number): string | undefined {
@@ -36,7 +36,7 @@ export function menuTabSays(connections: number, scheduleFails: number, usage: s
   return parts.length > 1 ? `${parts.slice(0, -1).join(", ")} and ${parts[parts.length - 1]}` : parts[0];
 }
 
-/** Board, Inbox and Menu, with Chat after Board while the Chat page is on. */
+/** Board, Inbox, Activity and Menu, with Chat after Board while the Chat page is on. */
 export function PhoneNav({ tab, onTab, urgent, inbox, onMenu, menuNews, chat }: {
   /** The tab showing; null while a message's page covers them (none is marked current). */
   tab: PhoneTab | null;
@@ -79,6 +79,7 @@ export function PhoneNav({ tab, onTab, urgent, inbox, onMenu, menuNews, chat }: 
       {item("Inbox", <InboxIcon size={20} />, tab === "inbox", () => onTab("inbox"),
         inbox > 0 && <span className={`pn-badge${urgent > 0 ? " urgent" : ""}`}>{inbox > 99 ? "99+" : inbox}</span>,
         inboxSays(inbox, urgent))}
+      {item("Activity", <ActivityIcon size={20} />, tab === "activity", () => onTab("activity"))}
       {item("Menu", <MenuIcon size={20} />, false, onMenu, menuNews && <span className="pn-dot" />, menuNews)}
     </nav>
   );
@@ -132,7 +133,7 @@ export function MoreSheet({ items, footer, onClose, label, children }: SheetProp
 }
 
 /** Menu's items in order: the tiles, then the rows under Settings (the theme picker sits before the last one). */
-export const PHONE_MENU_TILES = ["Team", "Terminal", "Files", "Schedules", "Memory", "Dreaming", "Connections", "Sent messages", "Browser"];
+export const PHONE_MENU_TILES = ["Team", "Terminal", "Files", "Schedules", "Memory", "Dreaming", "Connections", "Browser"];
 export const PHONE_MENU_ROWS = ["Board settings", "Notifications", "Report a bug"];
 
 /** The bottom bar's Menu: plan usage on top, then tiles, settings and the version. An item missing from `items` (no board open) is left out. */

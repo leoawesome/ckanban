@@ -40,6 +40,8 @@ use std::time::{Duration, SystemTime};
 
 use ckanban_board::browsers::{self, Browsers, FileLookup};
 use ckanban_board::core::{Core, Services};
+use ckanban_board::history::History;
+use futures_util::future::{BoxFuture, FutureExt, Shared};
 use ckanban_board::events::{self, EventHooks};
 use ckanban_board::gate::remote::RemoteFile;
 use ckanban_board::gate::request::{self, LISTENER_HEADER, Listener, Seen};
@@ -96,6 +98,7 @@ fn own_board_of(path: &str) -> Option<String> {
 }
 
 pub struct BoardMode {
+    history: Shared<BoxFuture<'static, Arc<History>>>,
     pub core: Arc<Core>,
     /// Teammates, squads and role notes (R11b).
     pub team: Arc<Team>,
@@ -896,7 +899,15 @@ pub async fn prepare(root: &Path, public_port: u16, remote_port: u16) -> Result<
     }
     let cf = Arc::new(crate::outside::cloudflare::settings::SettingsFile::new(root));
     let shares = crate::share::Shares::new(root, cf.clone(), core.bus.clone(), Arc::new(secrets_of(root)), Some(ckanban_board::extras::side_caller(Some(team.clone()))));
+    let reads = core.reads.clone();
+    let warm = tokio::task::spawn_blocking(move || {
+        let history = History::default();
+        history.warm(&reads);
+        Arc::new(history)
+    });
+    let history = async move { warm.await.unwrap_or_default() }.boxed().shared();
     Ok(Arc::new(BoardMode {
+        history,
         core,
         mates,
         legacy_setup,
@@ -1299,7 +1310,12 @@ impl BoardMode {
             return Some(events::stream(&self.core.bus, self.hooks.clone(), events::PING_EVERY));
         }
         let reads = self.core.reads.clone();
-        let (status, body) = tokio::task::spawn_blocking(move || reads.answer(&path, &query)).await.ok()??;
+        let (status, body) = if path == "/api/activity/history" {
+            let history = self.history.clone().await;
+            tokio::task::spawn_blocking(move || history.answer(&reads, &query)).await.ok()?
+        } else {
+            tokio::task::spawn_blocking(move || reads.answer(&path, &query)).await.ok()??
+        };
         let text = (self.hooks.mask)(&serde_json::to_string(&body).unwrap_or_else(|_| "null".into()));
         Some(json_text(status, text))
     }
@@ -3138,7 +3154,7 @@ impl BoardMode {
 fn is_read_route(path: &str) -> bool {
     let parts: Vec<&str> = path.split('/').filter(|p| !p.is_empty()).collect();
     match parts.as_slice() {
-        ["api", "inbox", ..] | ["api", "activity"] | ["api", "tickets"] | ["api", "profiles"] | ["api", "profiles", _] => true,
+        ["api", "inbox", ..] | ["api", "activity"] | ["api", "activity", "history"] | ["api", "tickets"] | ["api", "profiles"] | ["api", "profiles", _] => true,
         ["api", "profiles", _, "tickets"] | ["api", "profiles", _, "tickets", _] => true,
         _ => false,
     }

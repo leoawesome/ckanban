@@ -27,6 +27,15 @@ pub const STATUSES: [&str; 6] = ["backlog", "planning", "ready", "in_progress", 
 /// An answer: status and JSON body.
 pub type Answer = (u16, Value);
 
+/// Historical identity. Never assign an old ticket to today's default teammate.
+pub fn activity_who(people: &super::desk::People, bot: Option<&str>, ai: Option<&str>) -> Value {
+    let bot = bot.filter(|s| !s.is_empty());
+    let row = bot.and_then(|id| people.who.as_ref()?.known(id));
+    let field = |key| row.and_then(|r| r.get(key)).and_then(Value::as_str);
+    let name = field("handle").or_else(|| bot.filter(|s| !crate::team::memory::personal_id(s)));
+    json!({"bot":field("botId").or(bot), "name":name.map(|s| s.trim_start_matches('@')), "ai":ai.or_else(|| field("provider"))})
+}
+
 fn error(status: u16, msg: impl Into<String>) -> Answer {
     (status, json!({ "error": msg.into() }))
 }
@@ -503,6 +512,7 @@ impl Reads {
             kind: Kind,
             slug: String,
             ticket: Option<String>,
+            who: Option<String>,
             label: Option<String>,
             started: u64,
             last: u64,
@@ -522,6 +532,7 @@ impl Reads {
                     // The ticket's own run names the row; a stuck helper makes the whole row stuck.
                     if matches!(w.kind, Kind::Run | Kind::Chat) && !matches!(r.kind, Kind::Run | Kind::Chat) {
                         r.kind = w.kind;
+                        r.who = w.who.clone();
                     }
                     r.started = r.started.min(w.started_ms);
                     if stuck && !r.stuck {
@@ -531,7 +542,7 @@ impl Reads {
                         r.last = r.last.max(w.last_ms());
                     }
                 }
-                None => rows.push(Row { kind: w.kind, slug: w.slug.clone(), ticket: w.ticket.clone(), label: w.label.clone(), started: w.started_ms, last: w.last_ms(), stuck }),
+                None => rows.push(Row { kind: w.kind, who: w.who.clone(), slug: w.slug.clone(), ticket: w.ticket.clone(), label: w.label.clone(), started: w.started_ms, last: w.last_ms(), stuck }),
             }
         }
         for r in rows {
@@ -546,6 +557,7 @@ impl Reads {
             items.push(json!({
                 "state": if r.stuck || stalled { "stuck" } else { "working" },
                 "kind": r.kind.as_str(),
+                "who": r.who,
                 "profile": r.slug,
                 "profileName": names.get(&r.slug).cloned().unwrap_or_else(|| Value::String(r.slug.clone())),
                 "id": r.ticket,
@@ -560,6 +572,19 @@ impl Reads {
             if !items.iter().any(|i| i.get("profile") == r.get("profile") && i.get("id") == r.get("id")) {
                 items.push(r);
             }
+        }
+        let mut people = std::collections::HashMap::new();
+        for item in &mut items {
+            let slug = item["profile"].as_str().unwrap_or("");
+            let t = item["id"].as_str().and_then(|id| self.index.peek(slug)?.get(id).cloned());
+            let bot = item["who"].as_str().or_else(|| t.as_ref()?.s("teammate"));
+            let ai = t.as_ref().filter(|_| item["kind"] != "huddle").and_then(|t| t.s("provider"));
+            item["who"] = if item["kind"] == "job" || (bot.is_none() && ai.is_none()) {
+                Value::Null
+            } else {
+                let team = people.entry(slug.to_string()).or_insert_with(|| self.index.people(slug));
+                activity_who(team, bot, ai)
+            };
         }
         let count = |s: &str| items.iter().filter(|i| i.get("state").and_then(Value::as_str) == Some(s)).count();
         let counts = json!({ "needsYou": count("needs_you"), "stuck": count("stuck"), "working": count("working") });

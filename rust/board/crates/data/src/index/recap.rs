@@ -55,7 +55,7 @@ pub fn card_of(list: &BoardList, i: usize) -> Option<usize> {
 }
 
 /// When a run of it ended, or it moved to Done, whichever is later ("" for neither).
-fn ended_at(t: &Tk) -> String {
+pub fn ended_at(t: &Tk) -> String {
     let run = t.s("runEndedAt").unwrap_or("");
     let done = if t.status == "done" { t.s("doneAt").unwrap_or("") } else { "" };
     run.max(done).to_string()
@@ -167,6 +167,17 @@ impl Reads {
         (200, json!({ "tickets": rows, "total": picks.len(), "counts": counts, "boards": boards.len() }))
     }
 
+    /// Read a result only after the card has made the page.
+    pub fn finished_line(&self, slug: &str, by: &Tk) -> String {
+        let session = by.s("sessionId").filter(|s| !s.is_empty()).and_then(|s| self.live.session(s));
+        let last = session.as_ref().and_then(|s| s.get("lastMessage")).filter(|m| m.get("role").and_then(Value::as_str) == Some("assistant"));
+        let shown = |text: &str| Some(without_result(text).trim().to_string()).filter(|x| !x.is_empty());
+        let text = last.and_then(|m| m.get("text")).and_then(Value::as_str).and_then(shown)
+            .or_else(|| self.viewer.comments.last_ai(&self.index.ticket_dir(slug, &by.id)).and_then(|c| shown(&c)))
+            .unwrap_or_else(|| by.s("lastActivity").unwrap_or("").to_string());
+        super::cmdbar::cap(&text)
+    }
+
     fn recap_row(&self, p: &Pick) -> Value {
         let card = p.list.at(p.card);
         let by = p.list.at(p.by);
@@ -175,16 +186,7 @@ impl Reads {
         let line = match p.group {
             Group::Needs => needs_line(card, &p.attention, session().as_ref()),
             Group::Working => activity(),
-            Group::Finished => {
-                // What the card shows under the title: Claude's last message, else its last result comment.
-                let session = session();
-                let last = session.as_ref().and_then(|s| s.get("lastMessage")).filter(|m| m.get("role").and_then(Value::as_str) == Some("assistant"));
-                let shown = |text: &str| Some(without_result(text).trim().to_string()).filter(|x| !x.is_empty());
-                let text = last.and_then(|m| m.get("text")).and_then(Value::as_str).and_then(shown)
-                    .or_else(|| self.viewer.comments.last_ai(&self.index.ticket_dir(&p.slug, &by.id)).and_then(|c| shown(&c)))
-                    .unwrap_or_else(activity);
-                super::cmdbar::cap(&text)
-            }
+            Group::Finished => self.finished_line(&p.slug, by),
         };
         let mut m = Map::new();
         m.insert("profile".into(), p.slug.clone().into());

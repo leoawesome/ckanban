@@ -304,6 +304,8 @@
   --usage-name-w: 72px;
   /* Phone touch target (MASTER §10). */
   --tap: 44px;
+  --tap-touch: 48px;
+  --activity-width: 756px;
   /* The desktop minimum for a click target (a mouse is more precise than a finger). */
   --tap-desk: 40px;
   /* A photo thumbnail under a question in the question form (QuestionPhotos.tsx). */
@@ -2240,23 +2242,6 @@ p.waiting-jobs-note { margin: 0; font-size: var(--fs-sm); }
   .send-missing { min-height: var(--tap); padding-right: var(--sp-3); }
   .send-card .proposal-actions .btn, .send-all .btn { min-height: var(--tap); font-size: var(--fs-md); }
   .send-card .proposal-actions .btn.primary { width: 100%; margin-left: 0; }
-}
-/* Sent messages (SentMessagesDialog.tsx): what is always OK, and what went out */
-.sent-body { display: flex; flex-direction: column; gap: var(--sp-3); padding: var(--sp-4) var(--sp-5) var(--sp-5); }
-.sent-body h3 { margin: 0; font-size: var(--fs-sm); font-weight: 600; color: var(--muted); }
-.sent-body h3:not(:first-child) { margin-top: var(--sp-4); }
-.sent-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--sp-3); }
-.sent-row { display: flex; align-items: center; gap: var(--sp-4); border: 1px solid var(--border); border-radius: var(--r-md); background: var(--surface); padding: var(--sp-4); overflow-wrap: anywhere; }
-.sent-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: var(--sp-2); }
-.sent-top { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: var(--sp-1) var(--sp-4); font-size: var(--fs-md); }
-.sent-text { font-size: var(--fs-md); white-space: pre-wrap; }
-.sent-text:not(.open) { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
-.sent-foot { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1) var(--sp-4); }
-.sent-foot .link-btn { font-size: var(--fs-sm); min-height: var(--sp-6); }
-.sent-row .btn { min-height: var(--tap-desk); }
-.sent-more { align-self: center; min-height: var(--tap-desk); }
-@media (max-width: 720px) {
-  .sent-foot .link-btn, .sent-row .btn, .sent-more { min-height: var(--tap); }
 }
 /* propose_teammate: a teammate the user saves with one click */
 .teammate-card.done { border-color: var(--border); }
@@ -11862,6 +11847,79 @@ button.tk-go:active { opacity: 0.75; }
 .speech-bar { grid-area: 4 / 1 / 5 / -1; font-variant-numeric: tabular-nums; color: var(--text); }
 .speech-wave { display: flex; align-items: center; flex: 1; min-width: 0; gap: var(--sp-2h); }
 .speech-wave::before { content: ""; flex: none; width: var(--sp-2); height: var(--sp-2); border-radius: 50%; background: var(--err); }
+
+/* Activity. The same scrollport holds current work, sticky filters and paged history. */
+.app-col > .team-page.activity { flex: 1; min-height: 0; overflow: hidden; background: var(--bg); position: relative; }
+.activity-scroll { flex: 1; min-width: 0; overflow: auto; overscroll-behavior: contain; scroll-padding-bottom: calc(var(--tap-touch) + var(--sp-6)); scroll-padding-top: calc(var(--tap) + var(--sp-6)); }
+.app:has(.rail):has(.ai-fab) .activity-scroll {
+  padding-right: max(0px, calc(var(--ai-face) + var(--sp-5) - max(0px, (100% - var(--activity-width)) / 2)));
+}
+.activity-inner { max-width: var(--activity-width); margin: 0 auto; padding: var(--sp-4); font-size: var(--fs-md); line-height: 1.45; overflow-wrap: anywhere; }
+.activity h2 { margin: 0; padding: var(--sp-5) var(--sp-1) var(--sp-3); color: var(--muted); font-size: var(--fs-sm); font-weight: 600; }
+.activity-inner > h2:first-child { padding-top: 0; }
+.activity b { font-weight: 600; }
+.activity-box, .activity-item { border: 1px solid var(--border); background: var(--surface); overflow: hidden; }
+.activity-box { border-radius: var(--r-bubble); }
+.activity .activity-box > * + *, .sent-row + .sent-row { border-top: 1px solid var(--border); }
+.activity-filters + div > div:first-child > h2, .activity-filters + h2 { padding-top: var(--sp-3); }
+.activity-item.first { border-radius: var(--r-bubble) var(--r-bubble) 0 0; }
+.activity-item.last { border-bottom-left-radius: var(--r-bubble); border-bottom-right-radius: var(--r-bubble); }
+.activity-item:not(.last) { border-bottom: 0; }
+.activity :is(.btn, .link-btn, .send-link) { min-height: var(--tap); min-width: var(--tap); }
+.activity :is(button, a) { touch-action: manipulation; }
+.activity :is(button, a):focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.activity :is(button, a):active { opacity: .75; }
+.activity-line, .activity-work, .activity-more, .activity-skeleton, .sent-row { display: flex; gap: var(--sp-4); align-items: center; width: 100%; min-height: var(--tap); padding: var(--sp-3h) var(--sp-4); border: 0; color: inherit; font: inherit; background: transparent; text-align: left; }
+.activity button:enabled { cursor: pointer; }
+.activity button:disabled { opacity: .65; }
+@media (hover: hover) {
+  .activity :is(button.activity-line, button.activity-work, .activity-more, .activity-filters button[aria-pressed=false]):hover { background: var(--surface-2); }
+}
+.activity-work { padding-block: var(--sp-2h); gap: var(--sp-3h); }
+.activity-work b { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.activity-work small { max-width: 55%; }
+.activity .activity-work.muted { color: var(--muted); }
+.activity-work i { flex: none; width: var(--sp-3); height: var(--sp-3); border-radius: 50%; background: var(--info); }
+.activity-face { flex: none; display: grid; place-items: center; width: var(--fs-2xl); color: var(--muted); }
+.activity-work .activity-face { width: var(--sp-6); }
+.activity small { display: block; font-size: var(--fs-xs); color: var(--muted); font-variant-numeric: tabular-nums; }
+.activity-filters { position: sticky; top: 0; z-index: var(--z-raised); display: flex; gap: var(--sp-3); overflow-x: auto; scrollbar-width: none; margin: var(--sp-4) calc(-1 * var(--sp-4)) 0; padding: var(--sp-3) var(--sp-4); background: var(--bg); }
+.activity-filters button { flex: none; min-height: var(--tap-desk); min-width: var(--tap); border-radius: var(--r-pill); background: var(--surface); border: 1px solid var(--border-strong); padding: 0 var(--sp-5); color: var(--text); font-size: var(--fs-sm); font-weight: 600; }
+.activity-filters [aria-pressed=true] { color: var(--on-accent); background: var(--accent-strong); border-color: var(--accent-strong); }
+.activity-filters [aria-pressed=true]:focus-visible { outline-color: var(--on-accent); outline-offset: -4px; }
+.activity-line:not(.quiet) { align-items: flex-start; }
+.activity-line > span:not(.activity-face), .sent-main { flex: 1; min-width: 0; }
+.activity-line:not(.quiet) small { display: flex; gap: var(--sp-3); justify-content: space-between; }
+.activity-line time { flex: none; white-space: nowrap; }
+.activity-line b { display: block; }
+.activity-line.quiet, .activity-summary, .activity-more, .activity-details { font-size: var(--fs-sm); color: var(--muted); }
+.activity-summary { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 1; overflow: hidden; margin-top: var(--sp-1); }
+.activity-full, .activity-details { display: block; white-space: pre-wrap; }
+.activity-details { padding: var(--sp-2) var(--sp-4) var(--sp-3) calc(var(--tap-desk) + var(--sp-4)); }
+.activity-details > div + div { margin-top: var(--sp-3); }
+.activity-bad { color: var(--err); }
+.activity-more { justify-content: center; }
+.activity-new { position: absolute; z-index: var(--z-raised); left: 50%; transform: translateX(-50%); bottom: var(--sp-5); }
+.activity:focus-within:has(.activity-scroll :focus-visible) .activity-new { bottom: 0; }
+.activity-state { display: flex; flex-direction: column; align-items: center; padding: var(--tap-desk) var(--sp-6); text-align: center; color: var(--muted); }
+.activity-state b { color: var(--text); font-size: var(--fs-lg); margin-bottom: var(--sp-2); }
+.activity-state button { margin-top: var(--sp-5); }
+.activity-warning { color: var(--warn); padding-block: var(--sp-3); }
+.activity-skeleton { height: calc(2 * var(--sp-7)); }
+.activity-skeleton i { flex: 1; height: var(--sp-4); background: var(--surface-2); border-radius: var(--r-pill); }
+.activity-skeleton i:first-child { flex: none; width: var(--fs-2xl); height: var(--fs-2xl); }
+.sent-list { list-style: none; margin: 0; padding: 0; }
+.sent-main { display: flex; flex-direction: column; gap: var(--sp-2); }
+.sent-foot { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1) var(--sp-4); }
+.sent-foot :is(a, button) { display: inline-flex; align-items: center; font-size: var(--fs-sm); }
+@media (max-width: 720px), (pointer: coarse) {
+  .activity-filters button, .activity-line, .activity-work, .activity-more, .activity :is(.btn, .link-btn, .send-link) { min-height: var(--tap-touch); min-width: var(--tap-touch); }
+}
+@media (max-width: 720px) {
+  .app-col:has(> .activity) { padding-top: var(--safe-top); padding-inline: max(env(safe-area-inset-left), env(safe-area-inset-right)); }
+  .activity-work small span { display: none; }
+  .activity-summary { -webkit-line-clamp: 2; }
+}
 
 /* Android share sheet and its destination in the message box. */
 .share-scroll { overflow-y: auto; padding: var(--sp-3) var(--sp-5) var(--sp-5); }
