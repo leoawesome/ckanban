@@ -69,16 +69,18 @@ const opened: string[] = [];
 async function open(o: { phone?: boolean; covered?: boolean } = {}) {
   opened.length = 0;
   if (o.phone) window.happyDOM.setInnerWidth(390);
-  function Host() {
+  function Host({ phone }: { phone: boolean }) {
     const page = useChatPage();
     const [p, setPlace] = useState(NO_PLACE);
     const [web, setWeb] = useState(false);
     place = p;
-    return createElement(ChatPage, { page, phone: !!o.phone, web, onWeb: setWeb, onDirty: (d: boolean) => { dirty = d; }, covered: !!o.covered, place: p, onPlace: setPlace, onOpenTicket: (b: string, id: string, asked?: boolean) => opened.push(`${b}/${id}${asked ? " at its card" : ""}`), onOpenTeammate: (h: string) => opened.push(h) });
+    return createElement(ChatPage, { page, phone, web, onWeb: setWeb, onDirty: (d: boolean) => { dirty = d; }, covered: !!o.covered, place: p, onPlace: setPlace, onOpenTicket: (b: string, id: string, asked?: boolean) => opened.push(`${b}/${id}${asked ? " at its card" : ""}`), onOpenTeammate: (h: string) => opened.push(h) });
   }
-  root.render(createElement(TicketLinkContext.Provider, { value: boardLinks }, createElement(Host), createElement(Toaster)));
+  const render = (phone: boolean) => root.render(createElement(TicketLinkContext.Provider, { value: boardLinks }, createElement(Host, { phone }), createElement(Toaster)));
+  render(!!o.phone);
   await until(() => document.querySelector(".chatp textarea"), 5000);
   await settled();
+  return render;
 }
 const page = () => document.body.textContent!;
 const button = (label: string) => [...document.querySelectorAll<HTMLButtonElement>("button, [role=menuitem]")].find((b) => (b.getAttribute("aria-label") ?? b.textContent)!.trim() === label)!;
@@ -93,6 +95,19 @@ const event = async (e: object) => { source.onmessage({ data: JSON.stringify({ p
 const sent = (end: string) => calls.filter((c) => c.path.endsWith(end) && c.how !== "GET").map(({ body }) => { if (end !== "/messages") return body; const { requestId: _, ...rest } = body; return rest; });
 /** The ids of the messages sent, in order. */
 const sentIds = () => calls.filter((c) => c.path.endsWith("/messages") && c.how !== "GET").map((c) => c.body.requestId);
+
+test("turning sideways and back while the camera is open keeps the same draft target", async () => {
+  const render = await open({ phone: true });
+  const field = box();
+  await type(field, "Keep this");
+  for (const width of [844, 390]) {
+    window.happyDOM.setInnerWidth(width);
+    render(width === 390);
+    await settled();
+    expect(field.isConnected).toBe(true);
+    expect(box().value).toBe("Keep this");
+  }
+});
 
 test("the teammates: who is main, the last line, and what needs the user", async () => {
   chats = [mate(PIP, "Pip", { last: { at, from: "teammate", text: 'On it.\nCKANBAN_RESULT: {"status":"done"}' }, fresh: 2 }), mate(MOSS, "Moss", { last: { at, from: "board", what: "ready", text: "Rose boxes", board: "shop", ticketId: "Roses" } })];

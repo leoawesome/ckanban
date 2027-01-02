@@ -6166,7 +6166,8 @@ a.btn.pa-link { align-self: flex-start; color: var(--text); text-decoration: non
   .desc-editor-foot .btn.image-pick.desc-editor-tool { background: var(--surface-2); }
   .desc-editor-foot .desc-editor-tool:not(.image-pick) { padding: 0 var(--sp-2h); }
   .image-pick-group .btn.image-pick { min-height: var(--tap); padding: 0 var(--sp-3); }
-  .image-pick-group .btn.file-pick { min-width: var(--tap); justify-content: center; }
+  .desc-editor-foot.phone .camera-pick .image-pick-label { display: none; }
+  .desc-editor-foot.phone .camera-pick, .image-pick-group .btn.file-pick { min-width: var(--tap); justify-content: center; }
   .desc-editor-foot .desc-editor-tool:active { background: var(--surface-2); }
   .desc-editor-tool kbd { border: 0; background: none; padding: 0; font: 600 var(--fs-lg) system-ui, sans-serif; color: var(--muted); }
   .desc-editor-status { font-size: var(--fs-sm); color: var(--muted); padding: 0 var(--sp-2h); }
@@ -11290,6 +11291,7 @@ button.tk-go:active { opacity: 0.75; }
 .chat-over > .chat-jump > .jump-latest { right: var(--over-side); }
 /* The + menu's sheet lies over everything, so the box that holds it does too. */
 .chat-over:has(.sheet-wrap) { z-index: var(--z-sheet); }
+.chat-over > .chat-composer:has(.sheet-wrap) { z-index: var(--z-sheet); }
 /* What stands over the box: as wide as it, with a fill of its own. */
 .floats > .chat-over > :not(.chat-jump, .chatp-undo, .chat-composer) { margin: 0 var(--over-side) var(--sp-3); box-shadow: var(--shadow-pop); }
 /* Right over the box, whose own shadow is there already: a light one, and as round as the bar. */

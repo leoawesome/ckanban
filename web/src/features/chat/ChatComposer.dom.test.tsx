@@ -415,3 +415,52 @@ test("the shorter removed line keeps the time the first one had left", async () 
     expect(lines()).toEqual(["Photo 1 removed"]);
   } finally { Date.now = real; }
 });
+
+test("the phone + menu opens a single-shot camera only with touch and leaves the photo in the draft", async () => {
+  const { useState } = await import("react");
+  const sent: string[] = [];
+  function Box() {
+    const [draft, setDraft] = useState("Keep this");
+    const target = useRef<HTMLTextAreaElement>(null);
+    return createElement(ChatComposer, {
+      images: useImagePaste(setDraft), target, phone: true, field: {}, draft, setDraft,
+      running: false, stopping: false, onStop: () => {}, onSend: () => sent.push(draft), hint: null, context: null,
+    });
+  }
+  const click = (s: string) => act(async () => document.querySelector<HTMLButtonElement>(s)!.click());
+  const clicks = new AbortController();
+  const rows = () => [...document.querySelectorAll(".sheet-item")].map(b => b.textContent);
+  const url = "/api/attachments/0123456789abcdef0123456789abcdef.png";
+  globalThis.fetch = (async () => Response.json({ url })) as unknown as typeof fetch;
+  Object.defineProperty(window.navigator, "maxTouchPoints", { value: 0, configurable: true });
+  try {
+    act(() => window.happyDOM.setInnerWidth(390));
+    await act(async () => root.render(createElement(Box)));
+    await click(".add-pick");
+    expect(rows()).toEqual(["Photo", "File"]);
+    expect(document.querySelector("input[capture]")).toBeNull();
+    Object.defineProperty(window.navigator, "maxTouchPoints", { value: 1 });
+    await act(async () => window.happyDOM.setInnerWidth(391));
+    expect(rows()).toEqual(["Photo", "Camera", "File"]);
+    expect(document.querySelector('input[accept="image/*"][multiple]:not([capture])')).toBeTruthy();
+    const open = mock(() => {});
+    document.addEventListener("click", e => {
+      if ((e.target as Element).matches("input[capture]")) open();
+    }, { capture: true, signal: clicks.signal });
+    await click('.sheet-item[title="Take a photo"]');
+    expect(open).toHaveBeenCalledTimes(1);
+    const input = document.querySelector<HTMLInputElement>('input[capture="environment"]')!;
+    expect(input.accept).toBe("image/*");
+    expect(input.multiple).toBe(false);
+    await act(async () => window.happyDOM.setInnerWidth(844));
+    expect(document.querySelector(".add-pick")).toBeNull();
+    Object.defineProperty(input, "files", { value: [new File(["x"], "cake.png", { type: "image/png" })] });
+    await act(async () => { input.dispatchEvent(new Event("change", { bubbles: true })); });
+    expect(document.querySelector(".draft-photo img")?.getAttribute("src")).toBe(url);
+    expect(document.querySelector("textarea")!.value).toContain("Keep this");
+    expect(sent).toEqual([]);
+  } finally {
+    clicks.abort();
+    Reflect.deleteProperty(window.navigator, "maxTouchPoints");
+  }
+});

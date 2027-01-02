@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState, type RefObject } from "react";
 import { ACCEPT, FILE_KINDS, PHOTO_ACCEPT } from "../lib/attachText";
 import { HeaderMenu, type MenuItem } from "../app/HeaderMenu";
-import { CropIcon, ImageIcon, PaperclipIcon, PlusIcon } from "./icons";
+import { useCamera } from "./useCamera";
+import { CameraIcon, CropIcon, ImageIcon, PaperclipIcon, PlusIcon } from "./icons";
 import { api } from "../lib/api";
 import type { useImagePaste } from "../lib/imagePaste";
 import { MoreSheet } from "../app/PhoneNav";
@@ -9,7 +10,7 @@ import { usePhone } from "../hooks/usePhone";
 
 /**
  * "Attach" button next to a markdown box: opens the system picker and adds the chosen images and files like a paste.
- * The way in where paste and drop don't work. Phones get two buttons instead: Photo (images only, so the phone opens
+ * The way in where paste and drop don't work. Phones separate the camera from Photo (images only, so the phone opens
  * its gallery straight away) and a paperclip for files; a mixed picker there only offers Camera / Files. With `merged`
  * both chats get a single "+" menu for attachments and any extra tools.
  */
@@ -29,7 +30,10 @@ export function ImagePickButton({ images, target, disabled, className = "", merg
   const [sheet, setSheet] = useState(false);
   const photo = useRef<HTMLInputElement>(null);
   const file = useRef<HTMLInputElement>(null);
-  // No `capture`: the phone then offers its library rather than only the camera.
+  const camera = useCamera(files => {
+    if (!disabled && target.current) images.pick(target.current, files);
+  });
+  // No `capture` on Photo or File: the phone then offers its library rather than only the camera.
   const input = (ref: RefObject<HTMLInputElement>, accept: string) => (
     <input ref={ref} type="file" accept={accept} multiple hidden tabIndex={-1}
       onChange={(e) => {
@@ -49,6 +53,7 @@ export function ImagePickButton({ images, target, disabled, className = "", merg
         {sheet && (
           <MoreSheet label="Add" onClose={() => setSheet(false)} items={[
             { label: "Photo", icon: <ImageIcon />, title: "Add photos from your gallery", onSelect: () => photo.current?.click() },
+            ...(camera ? [{ label: "Camera", icon: <CameraIcon />, title: "Take a photo", onSelect: camera }] : []),
             { label: "File", icon: <PaperclipIcon />, title: `Add a file: ${FILE_KINDS}`, onSelect: () => file.current?.click() },
             ...(extra ?? []),
           ]} />
@@ -84,6 +89,12 @@ export function ImagePickButton({ images, target, disabled, className = "", merg
           title="Add photos from your gallery" onClick={() => photo.current?.click()}>
           <ImageIcon /> <span className="image-pick-label">Photo</span>
         </button>
+        {camera && (
+          <button type="button" className={`btn small image-pick camera-pick ${className}`} disabled={disabled}
+            aria-label="Camera" title="Take a photo" onClick={camera}>
+            <CameraIcon /> <span className="image-pick-label">Camera</span>
+          </button>
+        )}
         <button type="button" className={`btn small image-pick file-pick ${className}`} disabled={disabled}
           aria-label="Add file" title={`Add a file: ${FILE_KINDS}`} onClick={() => file.current?.click()}>
           <PaperclipIcon />{split && <span className="image-pick-label">File</span>}

@@ -18,3 +18,7 @@ test("a ticket or panel holding an open window is over the faces, and under wind
   // The ticket comes after ⌘K in the page: in the same layer it would cover it.
   expect(held).toBeLessThan(token("modal"));
 });
+
+test("the open phone + menu takes taps above the chat's waiting button", () => {
+  expect(layer(".chat-over > .chat-composer:has(.sheet-wrap)") ?? 0).toBeGreaterThan(layer(".chat-jump")!);
+});

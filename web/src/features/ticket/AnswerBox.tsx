@@ -1,7 +1,8 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import { AttachmentChips } from "../../components/AttachmentChips";
 import { FormError } from "../../components/formParts";
-import { ImageIcon } from "../../components/icons";
+import { useCamera } from "../../components/useCamera";
+import { CameraIcon, ImageIcon } from "../../components/icons";
 import { PHOTO_ACCEPT, photoMarkdown } from "../../lib/attachText";
 import { autoGrow } from "../../lib/autoGrow";
 import { enterSends } from "../../lib/enterSends";
@@ -21,7 +22,7 @@ export interface BoxPictures {
 
 /**
  * A free-text answer box of the question form: grows to about 6 lines, then scrolls. Enter runs `onEnter`, Shift+Enter
- * adds a new line, and nothing fires while an IME is composing. The button on its right adds pictures (so do a paste
+ * adds a new line, and nothing fires while an IME is composing. The buttons on its right add pictures (so do a paste
  * and a drop on the box); they stand as tiles under the words.
  */
 export function AnswerBox({ value, onChange, onEnter, autoFocus, disabled, placeholder, label, className = "", inputRef, pictures }: {
@@ -43,11 +44,12 @@ export function AnswerBox({ value, onChange, onEnter, autoFocus, disabled, place
   const [over, setOver] = useState(false);
   useLayoutEffect(() => autoGrow(ref.current, 6), [value]);
   const { photos, uploads, error } = pictures;
-  const add = (list: FileList | null | undefined) => {
+  const add = (list: FileList | File[] | null | undefined) => {
     const files = Array.from(list ?? []);
     if (files.length && !disabled) pictures.add(files);
     return files.length > 0;
   };
+  const camera = useCamera(add);
   const remove = (token: string) => {
     const src = photos.find((p) => photoMarkdown(p) === token);
     if (src) pictures.remove(src);
@@ -78,10 +80,15 @@ export function AnswerBox({ value, onChange, onEnter, autoFocus, disabled, place
               if (!e.repeat) onEnter();
             }
           }} />
+        {camera && (
+          <button type="button" className="qbox-add" disabled={disabled} aria-label="Take a photo" title="Take a photo" onClick={camera}>
+            <CameraIcon size={20} />
+          </button>
+        )}
         <button ref={button} type="button" className="qbox-add" disabled={disabled} aria-label="Add a picture" title="Add a picture" onClick={() => picker.current?.click()}>
           <ImageIcon size={20} />
         </button>
-        {/* No `capture`: the phone then offers its library too. */}
+        {/* No `capture` on the gallery input: the phone then offers its library too. */}
         <input ref={picker} type="file" accept={PHOTO_ACCEPT} multiple hidden tabIndex={-1}
           onChange={(e) => {
             add(e.currentTarget.files);

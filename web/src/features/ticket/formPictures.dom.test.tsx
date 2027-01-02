@@ -39,7 +39,7 @@ const leave = () => { act(() => root?.unmount()); root = null; document.body.rep
 afterEach(() => { leave(); localStorage.clear(); sessionStorage.clear(); });
 
 async function show(props: Partial<Props> = {}, width = 1280) {
-  window.happyDOM.setInnerWidth(width);
+  act(() => window.happyDOM.setInnerWidth(width));
   if (!root) {
     sent = [];
     root = createRoot(document.body.appendChild(document.createElement("div")));
@@ -212,4 +212,44 @@ test("the answered form, and one taken back unsent, show tiles that open large, 
   expect((el("details.qcard") as HTMLDetailsElement).open).toBe(true);
   expect(el(".qa-unsent").textContent).toBe("Your answer, not sent:");
   expect(el(".qa-unsent img").getAttribute("src")).toBe(src(1));
+});
+
+test("only a touch phone gets a camera beside the answer's gallery, and photos wait for Send", async () => {
+  Object.defineProperty(window.navigator, "maxTouchPoints", { value: 0, configurable: true });
+  try {
+    await show({}, 390);
+    expect(all('[aria-label="Take a photo"], input[capture]')).toHaveLength(0);
+    Object.defineProperty(window.navigator, "maxTouchPoints", { value: 1 });
+    await show({}, 391);
+    const camera = el('.qbox [aria-label="Take a photo"]');
+    expect(camera?.nextElementSibling?.getAttribute("aria-label")).toBe("Add a picture");
+    expect(el(".qbox input:not([capture])").getAttribute("accept")).toBe("image/*");
+    await type("This size");
+    await click(camera);
+    const input = el("input[capture]") as HTMLInputElement;
+    expect(input.getAttribute("capture")).toBe("environment");
+    expect(input.accept).toBe("image/*");
+    expect(input.multiple).toBe(false);
+    await act(async () => { input.dispatchEvent(new Event("cancel")); });
+    expect(el("input[capture]")).toBeUndefined();
+    for (const n of [1, 2]) {
+      await click(el('.qbox [aria-label="Take a photo"]'));
+      const input = el("input[capture]") as HTMLInputElement;
+      await act(async () => window.happyDOM.setInnerWidth(844));
+      expect(all('[aria-label="Take a photo"]')).toHaveLength(0);
+      if (n === 2) await act(async () => window.happyDOM.setInnerWidth(390));
+      Object.defineProperty(input, "files", { value: [picture()], configurable: true });
+      await act(async () => { input.dispatchEvent(new Event("change", { bubbles: true })); });
+      expect(main().disabled).toBe(true);
+      await ups[n - 1].ok(n);
+      await act(async () => window.happyDOM.setInnerWidth(390));
+    }
+    expect(tiles()).toEqual([src(1), src(2)]);
+    expect((el("textarea.qother") as HTMLTextAreaElement).value).toBe("This size");
+    expect(sent).toEqual([]);
+    await show({}, 1280);
+    expect(all('[aria-label="Take a photo"], input[capture]')).toHaveLength(0);
+  } finally {
+    Reflect.deleteProperty(window.navigator, "maxTouchPoints");
+  }
 });

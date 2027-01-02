@@ -108,7 +108,7 @@ function Side() {
 }
 const loadedRow = () => get(".chatp-tickets small")?.textContent ? get(".chatp-tickets") : null;
 function Line() {
-  return createElement(TicketsLine, { all: useAllTickets(), covered: false, children: [createElement(AllTicketsRow, { key: "row", close() {} }), createElement(NeedsPill, { key: "pill" })], onOpen: (x) => { opened.push(`${x.board}/${x.id}`); } });
+  return createElement(TicketsLine, { phone: true, all: useAllTickets(), covered: false, children: [createElement(AllTicketsRow, { key: "row", close() {} }), createElement(NeedsPill, { key: "pill" })], onOpen: (x) => { opened.push(`${x.board}/${x.id}`); } });
 }
 const start = (what: () => ReturnType<typeof createElement>) => {
   opened.length = 0;

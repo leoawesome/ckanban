@@ -171,7 +171,7 @@ function Page({ page, state, phone, tools, onMates, web, onWeb, onDirty, covered
     <MatesContext.Provider value={state.chats}><OpenPageContext.Provider value={onOpenPage}><QuestionsContext.Provider value={questions}><div ref={ref} className={`chatp${phone ? "" : wide ? " wide" : ` narrow side-${side}`}${web || (file && !phone) ? " web" : ""}`}>
       <FileLinksProvider slug={chat?.homeBoard?.slug ?? state.home ?? ""} back={phone ? "Chat" : undefined} pane={pane} fileRef={openFile} onDirty={onDirty} onOpen={() => { if (web) onWeb(false); }}>
       {!phone && (wide || side === "mates") && list}
-      {phone ? <TicketsLine all={all} view={view} covered={covered} onOpen={open}>{conversation}</TicketsLine> : conversation}
+      <TicketsLine phone={phone} all={all} view={view} covered={covered} onOpen={open}>{conversation}</TicketsLine>
       {!phone && <TicketsSide all={all} view={view} ticket={place.ticket} asked={asked} away={!tickets} onOpen={open} onBack={() => onPlace({ ...place, ticket: null })} />}
       {!phone && !web && !file && <ColumnEdges page={ref} only={wide ? null : side} />}
       {web && !phone && <BrowserPane full={webFull} onFull={setWebFull} start={webAt} onClose={() => onWeb(false)} />}

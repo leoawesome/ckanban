@@ -35,7 +35,8 @@ export function AllTicketsRow({ close }: { close: () => void }) {
 }
 
 /** Both phone buttons open the same sheet. A ticket opened here returns to the same place. */
-export function TicketsLine({ all, view, covered, onOpen, children }: {
+export function TicketsLine({ phone, all, view, covered, onOpen, children }: {
+  phone: boolean;
   children: ReactNode;
   all: AllTickets;
   /** The open teammate has a home board: the sheet starts with its own list. The button counts every board. */
@@ -52,17 +53,24 @@ export function TicketsLine({ all, view, covered, onOpen, children }: {
   const back = useRef<number | null>(null);
   const wasCovered = useRef(covered);
   useEffect(() => {
+    if (!phone) {
+      back.current = null;
+      setOpen(false);
+    }
     const closed = wasCovered.current && !covered;
     wasCovered.current = covered;
     if (closed && back.current !== null) afterBackSteps(() => setOpen(true));
-  }, [covered]);
+  }, [covered, phone]);
   useLayoutEffect(() => {
     const el = scroller();
     if (!open || !el) return;
     if (back.current !== null) el.scrollTop = back.current;
     back.current = null;
   }, [open]);
-  const questions = useQuestionList(), n = countGroups(all.tickets ?? []), asked = asking(questions.list).length;
+  const questions = useQuestionList();
+  // Keep the same provider around the draft when a phone turns sideways with the camera open.
+  if (!phone) return <PhoneTickets.Provider value={null}>{children}</PhoneTickets.Provider>;
+  const n = countGroups(all.tickets ?? []), asked = asking(questions.list).length;
   n.needs += asked;
   n.snoozed += questions.list.length - asked;
   // The sheet's Back step goes first here too. The user stays in the chat then: the sheet doesn't come back.
