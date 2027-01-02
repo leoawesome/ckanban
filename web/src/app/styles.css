@@ -4066,8 +4066,10 @@ button.badge.job-chip:hover { filter: brightness(0.96); text-decoration: underli
   box-shadow: var(--shadow-panel); overflow: hidden; display: flex; flex-direction: column; max-height: 72vh;
 }
 .cmdbar-input { display: flex; align-items: center; gap: var(--sp-3h); padding: var(--sp-4) var(--sp-5); border-bottom: 1px solid var(--border); color: var(--muted); }
+.cmdbar-input[role="status"] { border-bottom: 0; }
 .cmdbar-input input, .cmdbar-input input:focus { flex: 1; min-width: 0; border: 0; outline: 0; box-shadow: none; border-radius: 0; font: inherit; font-size: var(--fs-lg); background: none; color: var(--text); padding: 0; }
 .cmdbar-input input { min-height: var(--sp-6); }
+.cmdbar-list > .picker-empty { padding-inline: var(--sp-5); }
 .cmdbar-list { overflow-y: auto; padding-bottom: var(--sp-2h); }
 .cmdbar-group { display: flex; align-items: center; gap: var(--sp-3); padding: var(--sp-3h) var(--sp-5) var(--sp-2); }
 .cmdbar-group-note { text-transform: none; letter-spacing: 0; font-weight: 500; }

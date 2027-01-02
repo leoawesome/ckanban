@@ -1,4 +1,4 @@
-//! The ⌘K command bar's ticket rows (`src/board/cmdbar.ts`, ranking from `web/src/lib/fuzzy.ts`): every open ticket on
+//! The ⌘K command bar's ticket rows (ranking from `web/src/lib/fuzzy.ts`): every open ticket on
 //! every board, and a search of the Done ones that sends only the best few. Positions and lengths count UTF-16 units,
 //! as in JavaScript.
 
@@ -153,12 +153,14 @@ fn index_of(hay: &[u16], needle: &[u16], from: usize) -> Option<usize> {
 
 /// `fuzzyMatch`: (score, matched positions); None when the letters aren't there in order.
 pub fn fuzzy_match(text: &str, query: &str) -> Option<(f64, Vec<usize>)> {
-    let t = lower16(text);
-    let q: Vec<u16> = units(&query.to_lowercase().chars().filter(|c| !is_space(*c)).collect::<String>());
+    fuzzy_units(&lower16(text), &units(&query.to_lowercase().chars().filter(|c| !is_space(*c)).collect::<String>()))
+}
+
+fn fuzzy_units(t: &[u16], q: &[u16]) -> Option<(f64, Vec<usize>)> {
     if q.is_empty() {
         return Some((0.0, vec![]));
     }
-    if let Some(d) = index_of(&t, &q, 0) {
+    if let Some(d) = index_of(t, q, 0) {
         let at = (0..q.len()).map(|i| d + i).collect();
         let score = if d == 0 || non_word(t[d - 1]) { -1000.0 + d as f64 } else { -500.0 + d as f64 };
         return Some((score, at));
@@ -166,7 +168,7 @@ pub fn fuzzy_match(text: &str, query: &str) -> Option<(f64, Vec<usize>)> {
     let mut score = 0.0;
     let mut last: isize = -1;
     let mut at = Vec::new();
-    for &ch in &q {
+    for &ch in q {
         let from = (last + 1) as usize;
         let i = t.iter().skip(from).position(|&c| c == ch)? + from;
         score += (i as isize - last - 1) as f64;
@@ -176,43 +178,63 @@ pub fn fuzzy_match(text: &str, query: &str) -> Option<(f64, Vec<usize>)> {
     Some((score, at))
 }
 
-/// The typed words, lower case, as `best_match` takes them (split once per search, not per title).
-pub(super) fn query_words(query: &str) -> Vec<Vec<u16>> {
-    query.split(is_space).filter(|w| !w.is_empty()).map(lower16).collect()
+/// Shared by all chunks of one search. The phrase regex scans the original string.
+pub(super) struct Query {
+    id: String,
+    compact: Vec<u16>,
+    title_phrase: Vec<u16>,
+    phrase: Option<regex::Regex>,
+    words: Vec<(String, bool)>,
 }
 
-/// `bestMatch`'s score: typed words with spaces between them count as found when the title has them as a phrase, or
-/// each one at the start of a word (a word that begins with a Chinese character: anywhere), in any order; otherwise `fuzzy_match`.
-fn best_match(text: &str, query: &str, words: &[Vec<u16>]) -> Option<f64> {
-    words_match(text, words).or_else(|| fuzzy_match(text, query).map(|(s, _)| s))
-}
-
-/// `best_match` without `fuzzy_match`: None for a single word too. The board search's rule for titles (`done_search`).
-pub(super) fn words_match(text: &str, words: &[Vec<u16>]) -> Option<f64> {
-    if words.len() < 2 {
-        return None;
-    }
-    let t = lower16(text);
-    // As on the page, where the marked letters would be the wrong ones.
-    if t.len() != len16(text) {
-        return None;
-    }
-    let word_start = |i: usize| i == 0 || non_word(t[i - 1]);
-    if let Some(d) = index_of(&t, &words.join(&(b' ' as u16)), 0) {
-        return Some((if word_start(d) { -1000.0 } else { -500.0 } + d as f64).min(-1.0));
-    }
-    let starts_a_word = |w: &Vec<u16>| {
-        let chinese = char::decode_utf16(w.iter().copied()).next().is_some_and(|c| c.is_ok_and(is_chinese));
-        let mut from = 0;
-        while let Some(i) = index_of(&t, w, from) {
-            if chinese || word_start(i) {
-                return true;
-            }
-            from = i + 1;
+impl Query {
+    pub(super) fn new(query: &str) -> Self {
+        let id = super::text::js_trim(query).to_lowercase();
+        let parts: Vec<_> = id.split(is_space).filter(|w| !w.is_empty()).collect();
+        let pattern = parts.iter().map(|w| regex::escape(w)).collect::<Vec<_>>()
+            .join(r"[\t\n\x0B\x0C\r \u{A0}\u{1680}\u{2000}-\u{200A}\u{2028}\u{2029}\u{202F}\u{205F}\u{3000}\u{FEFF}]+");
+        Self {
+            compact: units(&parts.concat()),
+            title_phrase: units(&parts.join(" ")),
+            phrase: regex::RegexBuilder::new(&pattern).case_insensitive(true).build().ok(),
+            words: parts.iter().map(|w| (w.to_string(), w.starts_with(is_chinese))).collect(),
+            id,
         }
-        false
-    };
-    words.iter().all(starts_a_word).then_some(-1.0)
+    }
+
+    /// Like wordsAt in fuzzy.ts. The caller supplies lowercase text.
+    pub(super) fn words_match(&self, lower: &str) -> bool {
+        self.words.len() > 1 && self.words.iter().all(|(word, han)| {
+            let mut from = 0;
+            while let Some(offset) = lower[from..].find(word) {
+                let i = from + offset;
+                if *han || word_start(lower, i) {
+                    return true;
+                }
+                from = i + word.chars().next().unwrap().len_utf8();
+            }
+            false
+        })
+    }
+}
+
+fn word_start(text: &str, i: usize) -> bool {
+    i == 0 || !matches!(text.as_bytes()[i - 1], b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'_')
+}
+
+/// bestMatch in fuzzy.ts: phrase, word starts, then fuzzy letters.
+fn best_match(text: &str, query: &Query) -> Option<f64> {
+    let lower = text.to_lowercase();
+    let t = units(&lower);
+    if query.words.len() > 1 && t.len() == len16(text) {
+        if let Some(d) = index_of(&t, &query.title_phrase, 0) {
+            return Some((if d == 0 || non_word(t[d - 1]) { -1000.0 } else { -500.0 } + d as f64).min(-1.0));
+        }
+        if query.words_match(&lower) {
+            return Some(-1.0);
+        }
+    }
+    fuzzy_units(&t, &query.compact).map(|(s, _)| s)
 }
 
 fn match_tier(score: f64) -> u8 {
@@ -225,18 +247,20 @@ fn match_tier(score: f64) -> u8 {
     }
 }
 
-/// `findSnippet`'s score only (the ranking needs no text): the query's words as a phrase, any whitespace between.
-fn snippet_score(text: &str, query: &str) -> Option<f64> {
-    let words: Vec<&str> = query.split(is_space).filter(|w| !w.is_empty()).collect();
-    if words.is_empty() || text.is_empty() {
+/// findSnippet in fuzzy.ts. Negative for a phrase, zero for words in any order.
+pub(super) fn snippet_score(text: &str, query: &Query) -> Option<f64> {
+    if text.is_empty() || query.words.is_empty() {
         return None;
     }
-    let pattern = format!("(?i){}", words.iter().map(|w| regex::escape(w)).collect::<Vec<_>>().join(r"[\t\n\x0B\x0C\r \u{A0}\u{1680}\u{2000}-\u{200A}\u{2028}\u{2029}\u{202F}\u{205F}\u{3000}\u{FEFF}]+"));
-    let re = regex::Regex::new(&pattern).ok()?;
-    let m = re.find(text)?;
-    let start16 = len16(&text[..m.start()]);
-    let word_start = start16 == 0 || text[..m.start()].chars().last().is_some_and(|c| !(c.is_ascii_alphanumeric() || c == '_'));
-    Some(if word_start { -1000.0 } else { -500.0 } + start16.min(499) as f64)
+    if let Some(m) = query.phrase.as_ref()?.find(text) {
+        let pos = len16(&text[..m.start()]).min(499);
+        return Some(if word_start(text, m.start()) { -1000.0 } else { -500.0 } + pos as f64);
+    }
+    if query.words.len() < 2 {
+        return None;
+    }
+    let lower = text.to_lowercase();
+    (query.words_match(&lower) && len16(&lower) == len16(text)).then_some(0.0)
 }
 
 fn pr_number(url: &Value) -> Option<String> {
@@ -246,9 +270,9 @@ fn pr_number(url: &Value) -> Option<String> {
     (!digits.is_empty()).then_some(digits)
 }
 
-/// `otherMatch`'s score: the PR number, then the result summary, then the description.
-fn other_score(row: &CmdRow, query: &str) -> Option<f64> {
-    let q = super::text::js_trim(query);
+/// otherMatch: PR number first, then phrase before loose words, summary first on a tie.
+fn other_score(row: &CmdRow, query: &Query) -> Option<f64> {
+    let q = query.id.as_str();
     let num = q.strip_prefix('#').unwrap_or(q);
     if let Some(pr) = pr_number(&row.pr_url) {
         if !num.is_empty() && num.chars().all(|c| c.is_ascii_digit()) && pr == num {
@@ -268,32 +292,30 @@ fn other_score(row: &CmdRow, query: &str) -> Option<f64> {
 
 /// `rankTickets`: the best `limit` rows for the query (the exact ID first, then title, then PR, summary, description, then title letters
 /// in order; the current board first within a kind).
-pub fn rank(rows: Vec<CmdRow>, query: &str, current: Option<&str>, limit: usize) -> Vec<CmdRow> {
+fn rank(rows: Vec<CmdRow>, query: &Query, current: Option<&str>, limit: usize) -> Vec<CmdRow> {
     let here = |r: &CmdRow| if Some(r.profile.as_str()) == current { 0 } else { 1 };
-    if super::text::js_trim(query).is_empty() {
+    if query.id.is_empty() {
         let mut v: Vec<CmdRow> = rows.into_iter().filter(|r| r.status != "done").collect();
         v.sort_by(|a, b| here(a).cmp(&here(b)).then((b.running as u8).cmp(&(a.running as u8))).then(b.updated_at.cmp(&a.updated_at)));
         v.truncate(limit);
         return v;
     }
-    let id = super::text::js_trim(query).to_lowercase();
-    // Kinds, as on the page: -1 the exact ID, 0-1 title substring, 2 PR/summary/description, 3 title letters in order.
+    // -1 exact id, 0-1 title, 2 PR or phrase, 3 description or summary words, 4 scattered letters.
     let mut hits: Vec<(i8, f64, CmdRow)> = Vec::new();
-    let words = query_words(query);
     for row in rows {
-        if row.id.to_lowercase() == id {
+        if row.id.to_lowercase() == query.id {
             hits.push((-1, 0.0, row));
             continue;
         }
-        let m = best_match(&row.title, query, &words);
+        let m = best_match(&row.title, query);
         if let Some(s) = m.filter(|s| match_tier(*s) != 2) {
             hits.push((match_tier(s) as i8, s, row));
             continue;
         }
         if let Some(s) = other_score(&row, query) {
-            hits.push((2, s, row));
+            hits.push((if s < 0.0 { 2 } else { 3 }, s, row));
         } else if let Some(s) = m {
-            hits.push((3, s, row));
+            hits.push((4, s, row));
         }
     }
     hits.sort_by(|a, b| {
@@ -306,9 +328,9 @@ pub fn rank(rows: Vec<CmdRow>, query: &str, current: Option<&str>, limit: usize)
     hits.into_iter().map(|h| h.2).collect()
 }
 
-/// `searchDone`'s chunked ranking over one board's Done rows (each chunk's best join the best so far).
+/// Chunked ranking over one board's Done rows (each chunk's best join the best so far).
 pub struct DoneSearch<'a> {
-    pub query: &'a str,
+    pub(super) query: Query,
     pub current: Option<&'a str>,
     pub n: usize,
     pub best: Vec<CmdRow>,
@@ -320,19 +342,18 @@ impl DoneSearch<'_> {
         if chunk.is_empty() {
             return;
         }
-        let ids: Vec<String> = chunk.iter().map(|(r, _)| r.id.clone()).collect();
-        let rows: Vec<CmdRow> = chunk.iter().map(|(r, _)| r.clone()).collect();
-        let top: Vec<CmdRow> = rank(rows, self.query, self.current, self.n * 2)
+        let (rows, tickets): (Vec<_>, Vec<_>) = chunk.into_iter().unzip();
+        let top: Vec<CmdRow> = rank(rows, &self.query, self.current, self.n * 2)
             .into_iter()
             .filter_map(|r| {
-                let at = ids.iter().position(|i| *i == r.id)?;
-                let row = with_main(r, chunk[at].1, list);
+                let ticket = tickets.iter().find(|t| t.id == r.id)?;
+                let row = with_main(r, ticket, list);
                 (row.main_ticket != Some(None)).then_some(row)
             })
             .collect();
         let mut all = std::mem::take(&mut self.best);
         all.extend(top);
-        self.best = rank(all, self.query, self.current, self.n);
+        self.best = rank(all, &self.query, self.current, self.n);
     }
 
     pub fn chunk_size() -> usize {
@@ -382,7 +403,7 @@ mod tests {
         assert_eq!(fuzzy_match("Relogin", "login").map(|m| m.0), Some(-498.0));
         assert_eq!(fuzzy_match("Fix login", "fl").map(|m| m.0), Some(3.0));
         assert_eq!(fuzzy_match("abc", "zz"), None);
-        assert_eq!(snippet_score("the quick  brown fox", "quick brown"), Some(-996.0));
+        assert_eq!(snippet_score("the quick  brown fox", &Query::new("quick brown")), Some(-996.0));
         assert_eq!(cap(&"é".repeat(4001)).chars().count(), 4000);
     }
 
@@ -396,7 +417,7 @@ mod tests {
             json!({"id": "middle", "title": "Backoffice mockup", "status": "done"}),
         ]);
         let rows: Vec<_> = l.tickets.iter().map(|t| (CmdRow::new("b", &Value::Null, t, false, None), &**t)).collect();
-        let mut s = DoneSearch { query: "mockup  Office", current: Some("b"), n: CMD_SEARCH_LIMIT, best: Vec::new() };
+        let mut s = DoneSearch { query: Query::new("mockup  Office"), current: Some("b"), n: CMD_SEARCH_LIMIT, best: Vec::new() };
         s.flush(rows, &l);
         // As on the page: the phrase, then every word at a word's start, then a description.
         assert_eq!(s.best.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(), ["both", "office", "body"]);
@@ -405,7 +426,7 @@ mod tests {
     /// The same cases as `fuzzy.test.ts` ("Chinese words").
     #[test]
     fn chinese_words_are_found_inside_a_title() {
-        let score = |title: &str, q: &str| best_match(title, q, &query_words(q));
+        let score = |title: &str, q: &str| best_match(title, &Query::new(q));
         assert_eq!(score("普通手把也包了", "手把"), Some(-998.0));
         for q in ["厨房 衣柜", "衣柜 厨房"] {
             assert_eq!(score("新家厨房和衣柜报价", q), Some(-1.0), "{q}");
@@ -434,7 +455,7 @@ mod tests {
         ]);
         let find = |q: &str| {
             // The other board goes first, so its hit must also survive every later chunk.
-            let mut s = DoneSearch { query: q, current: Some("here"), n: CMD_SEARCH_LIMIT, best: Vec::new() };
+            let mut s = DoneSearch { query: Query::new(q), current: Some("here"), n: CMD_SEARCH_LIMIT, best: Vec::new() };
             for (slug, list) in [("other", &other), ("here", &here)] {
                 let rows: Vec<_> = list.tickets.iter().map(|t| (CmdRow::new(slug, &Value::Null, t, false, None), &**t)).collect();
                 for chunk in rows.chunks(DoneSearch::chunk_size()) {
@@ -452,5 +473,36 @@ mod tests {
         let task = &find("t_20260103_task")[0];
         assert_eq!((task.id.as_str(), task.main_ticket.clone()), ("t_20260103_task", Some(Some(("t_20260102_main".into(), "Main".into())))));
         assert!(find("t_20260104_lone").is_empty());
+    }
+
+    #[test]
+    fn description_words_in_one_field() {
+        let l = board(vec![
+            json!({"id":"loose","title":"Supply","body":"Order a cake","status":"done","order":1}),
+            json!({"id":"phrase","title":"Dessert","body":"Order cake","status":"done","order":2}),
+            json!({"id":"title","title":"Order the cake","status":"done","order":3}),
+            json!({"id":"split","title":"Order","body":"Cake","status":"done","order":4}),
+            json!({"id":"han","title":"Plan","body":"新家厨房和衣柜报价","status":"done","order":5}),
+        ]);
+
+        let find = |q: &str| {
+            let rows = l.tickets.iter().map(|t| {
+                let board = if t.id == "loose" { "here" } else { "away" };
+                CmdRow::new(board, &Value::Null, t, false, None)
+            }).collect();
+            rank(rows, &Query::new(q), Some("here"), 20).into_iter().map(|r| r.id).collect::<Vec<_>>()
+        };
+
+        assert_eq!(find("order cake"), ["title", "phrase", "loose"]);
+        assert_eq!(find("cake order"), ["title", "loose", "phrase"]);
+        assert!(find("zebra invoice").is_empty());
+        assert!(find("ake order").is_empty());
+        assert_eq!(find("衣柜 厨房"), ["han"]);
+        let mut row = CmdRow::new("here", &Value::Null, l.get("loose").unwrap(), false, Some("Order a cake".into()));
+        row.body.clear();
+        let q = Query::new("cake order");
+        assert_eq!(other_score(&row, &q), Some(0.0));
+        row.body = "Cake order".into();
+        assert_eq!(other_score(&row, &q), Some(-1000.0));
     }
 }

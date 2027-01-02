@@ -692,7 +692,7 @@ impl Reads {
                 let lim = js_number(param(query, "limit").as_deref()).floor();
                 let lim = if lim.is_nan() || lim == 0.0 { CMD_SEARCH_LIMIT as f64 } else { lim };
                 let n = lim.clamp(1.0, 50.0) as usize;
-                let mut search = DoneSearch { query: &query_text, current: current.as_deref(), n, best: Vec::new() };
+                let mut search = DoneSearch { query: super::cmdbar::Query::new(&query_text), current: current.as_deref(), n, best: Vec::new() };
                 for (slug, name) in &boards {
                     let list = self.index.list(slug);
                     let mut chunk: Vec<(CmdRow, &Tk)> = Vec::new();

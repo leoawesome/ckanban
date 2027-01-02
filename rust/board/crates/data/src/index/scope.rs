@@ -5,7 +5,7 @@
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
 
-use super::cmdbar::{query_words, words_match};
+use super::cmdbar::{Query, snippet_score};
 use super::family::{main_of, parent_in};
 use super::store::BoardList;
 use super::ticket::Tk;
@@ -236,16 +236,18 @@ pub fn done_page(list: &BoardList, offset: f64, limit: f64, after: Option<&str>)
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Hit {
     ExactId,
-    /// The typed text, in the title or description.
+    /// The typed text in the title.
     Text,
     /// Every typed word starts a word of the title, in any order.
     Words,
+    Description,
+    DescriptionWords,
     /// The typed text, in the id.
     PartOfId,
 }
-const HITS: [Hit; 4] = [Hit::ExactId, Hit::Text, Hit::Words, Hit::PartOfId];
+const HITS: [Hit; 6] = [Hit::ExactId, Hit::Text, Hit::Words, Hit::Description, Hit::DescriptionWords, Hit::PartOfId];
 
-/// The Done search (`doneSearch`), with any of the tags: `SEARCH_LIMIT` cards at a time after the first `skip`, and how
+/// The Done search (textMatch in toolTickets.ts), with any of the tags: `SEARCH_LIMIT` cards at a time after the first `skip`, and how
 /// many cards match in all. A task without a card counts as its main ticket's card (tags too), and comes along with the
 /// way up to it. Better matches first, each kind in the column's order, so looser ones never push out better ones. The
 /// ticket whose id is exactly the text is always on the first page. The page puts that one first (`toolTickets.ts`).
@@ -256,7 +258,7 @@ pub fn done_search(list: &BoardList, text: &str, tags: &[String], skip: f64) -> 
     if q.is_empty() {
         return (picked(vec![]), 0);
     }
-    let words = query_words(&q);
+    let query = Query::new(&q);
     // Each card with its best match, and the task without a card it comes from.
     let mut cards = HashMap::<usize, (Hit, Option<usize>)>::new();
     let (mut elsewhere, mut exact) = (Vec::new(), None);
@@ -268,12 +270,15 @@ pub fn done_search(list: &BoardList, text: &str, tags: &[String], skip: f64) -> 
             continue;
         }
         let id = t.id.to_lowercase();
+        let title = t.title.to_lowercase();
         let hit = if id == q {
             Hit::ExactId
-        } else if format!("{}\n{}", t.title, t.body).to_lowercase().contains(&q) {
+        } else if title.contains(&q) {
             Hit::Text
-        } else if words_match(&t.title, &words).is_some() {
+        } else if query.words_match(&title) && title.encode_utf16().count() == t.title.encode_utf16().count() {
             Hit::Words
+        } else if let Some(score) = snippet_score(&t.body, &query) {
+            if score < 0.0 { Hit::Description } else { Hit::DescriptionWords }
         } else if id.contains(&q) {
             Hit::PartOfId
         } else {
@@ -557,7 +562,7 @@ mod tests {
         assert_eq!(find("page wedding"), ["t_1"]);
         assert_eq!(find("Pag  WED"), ["t_1"]);
         assert_eq!(find("wedding page"), ["t_1"]);
-        // Not a word's start, not the description, no scattered letters.
+        // Not a word's start, not split across fields, no scattered letters.
         assert!(find("edding build").is_empty());
         assert!(find("guests wedding").is_empty());
         assert!(find("wdg pge").is_empty());
@@ -604,5 +609,24 @@ mod tests {
         let (tagged, n) = find(&ui, 0.0);
         assert_eq!((n, tagged.len()), (31, 33));
         assert_eq!(find(&ui, 100.0), (vec![], 31));
+    }
+
+    #[test]
+    fn description_words_in_one_field() {
+        let l = board(vec![
+            json!({"id":"loose","title":"Supply","body":"Order a cake","status":"done","order":1}),
+            json!({"id":"phrase","title":"Dessert","body":"Order cake","status":"done","order":2}),
+            json!({"id":"title","title":"Order the cake","status":"done","order":3}),
+            json!({"id":"split","title":"Order","body":"Cake","status":"done","order":4}),
+            json!({"id":"han","title":"Plan","body":"新家厨房和衣柜报价","status":"done","order":5}),
+        ]);
+
+        let find = |q: &str| done_search(&l, q, &[], 0.0).0.tickets.iter().map(|&i| l.at(i).id.clone()).collect::<Vec<_>>();
+
+        assert_eq!(find("order cake"), ["title", "phrase", "loose"]);
+        assert_eq!(find("cake order"), ["title", "loose", "phrase"]);
+        assert!(find("zebra invoice").is_empty());
+        assert!(find("ake order").is_empty());
+        assert_eq!(find("衣柜 厨房"), ["han"]);
     }
 }

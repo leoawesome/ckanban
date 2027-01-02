@@ -2164,7 +2164,7 @@ export function App() {
             }} restartPending={restart.pending}
             collapsed={collapsed} temporary={temporary} setTemporary={setTemporary} onCollapse={setColumnCollapsed}
             slug={slug ?? undefined} jobs={jobs ?? undefined} onOpenJobs={openSchedules} via={searchVia}
-            filter={filtering ? { incomplete: !!doneStatus, lead, key: JSON.stringify([slug, q, tagKey, [...filters]]), all: visibleTickets, doneMore: doneUnseen, clear: () => { clearSearch(); setFilters(new Set()); } } : undefined}
+            filter={filtering ? { hasWords: !!typedWords, incomplete: !!doneStatus, lead, key: JSON.stringify([slug, q, tagKey, [...filters]]), all: visibleTickets, doneMore: doneUnseen, clear: () => { clearSearch(); setFilters(new Set()); } } : undefined}
             suggested={filtering ? 0 : suggestions.value?.items.length}
             backlogTop={!filtering ? <>
               {boardIsNew(profile.createdAt) && (

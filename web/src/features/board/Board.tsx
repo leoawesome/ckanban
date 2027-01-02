@@ -92,10 +92,10 @@ interface Props {
   onCollapse: (id: Status, v: boolean) => void;
   /**
    * Phones, while a search or filter is on: every ticket the board shows unfiltered (and Done's cards not loaded yet),
-   * for the "N of M match" line at the top of each column, and Clear filters. lead: the card whose id was searched in
+   * for the "N of M match" line at the top of each column, and Clear search or Clear filters. lead: the card whose id was searched in
    * full: it comes first in its tile, and its tile opens.
    */
-  filter?: { incomplete?: boolean; lead?: string | null; key: string; all: Ticket[]; doneMore: number; clear: () => void };
+  filter?: { hasWords: boolean; incomplete?: boolean; lead?: string | null; key: string; all: Ticket[]; doneMore: number; clear: () => void };
   /** 📌 Pin (true) or unpin a ticket (the card's pin button). */
   onPin?: (id: string, on: boolean) => void;
   /** Show only this tag. */
@@ -365,8 +365,8 @@ function Column({ id, label, hint, claude, tickets, queue = NO_QUEUE, held = fal
   collapsed: boolean; onCollapse: (v: boolean) => void; filtered: boolean; incomplete?: boolean; ctx: CardCtx; phone?: boolean;
   /** Done only: its paging. */
   done?: DonePaging;
-  /** Phones while filtering: the column's count before the filter, and Clear filters. */
-  match?: { total: number; clear: () => void };
+  /** Phones while filtering: the column's count before the filter, and Clear search or Clear filters. */
+  match?: { hasWords: boolean; total: number; clear: () => void };
   /** The dragged card would land here if it were let go now. */
   lit?: boolean;
   /** The card being dragged: a windowed column keeps it drawn, and every tile shows its drop label. */
@@ -554,7 +554,7 @@ function Column({ id, label, hint, claude, tickets, queue = NO_QUEUE, held = fal
           {match && !loading && (
             <div className="col-filter-bar">
               <span>{incomplete ? label : `${count} of ${match.total} match`}</span>
-              <button className="link-btn" onClick={match.clear}>Clear filters</button>
+              <button className="link-btn" onClick={match.clear}>{match.hasWords ? "Clear search" : "Clear filters"}</button>
             </div>
           )}
           {!loading && top}
@@ -1010,7 +1010,7 @@ export function Board({ tickets, loading = false, onOpen, onAnswer, onMove, onAd
         waitsElsewhere={c.id === "review" && [...byColumn].some(([place, list]) => place !== "review" && list.some((t) => t.attention))}
         worksElsewhere={c.id === "in_progress" && !!byColumn.get("review")?.some((t) => t.running || !!t.familyWorking)}
         traces={c.id === "review" ? traces : undefined} noMatch={folds && here === 0 && !(id === "done" && filter?.incomplete) && !(id === "review" && traces.length > 0)}
-        match={phone && filter && totals ? { total: totals(c.id), clear: filter.clear } : undefined}
+        match={phone && filter && totals ? { hasWords: filter.hasWords, total: totals(c.id), clear: filter.clear } : undefined}
         collapsed={!phone && collapsed.has(c.id) && !(filter && temporary === c.id)} onCollapse={(v) => setColumnCollapsed(c.id, v)} />
     );
   };

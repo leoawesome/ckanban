@@ -478,3 +478,61 @@ test("a found chat's text starts near the word on a phone, and as sent on a comp
     globalThis.fetch = original;
   }
 });
+
+test("empty results have the command bar's own inset", async () => {
+  const css = await Bun.file(new URL("./styles.css", import.meta.url)).text();
+  expect(css.match(/\.cmdbar-list > \.picker-empty\s*\{[^}]+\}/)?.[0]).toContain("padding-inline: var(--sp-5)");
+});
+
+async function showResults(query: string, check: (host: HTMLElement) => void, indexing = false) {
+  const original = globalThis.fetch;
+  const host = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(host);
+  const noop = () => {};
+  const body = "A long introduction with several spare words before cake";
+  globalThis.fetch = (async (url: string) => {
+    const scope = new URL(url, location.href).searchParams.get("scope");
+    return Response.json(scope === "open" ? [] : scope === "done"
+      ? [{ profile: "west", profileName: "West", title: "CB supply", id: "t_1", status: "done", body, summary: "" }]
+      : { hits: [], total: 0, indexing });
+  }) as typeof fetch;
+  try {
+    root.render(createElement(CommandBar, { initial: query, profiles: [{ slug: "east", name: "Corner bakery", path: "", baseBranch: "" }],
+      current: "east", tickets: [], needYou: new Map(), actions: [{ id: "copy", label: "Copy bakery key", run: noop }],
+      onOpenTicket: noop, onOpenChat: noop, onSwitchBoard: noop, onClose: noop }));
+    await wait(() => host.textContent.includes("CB supply") && !host.textContent.includes("Searching"));
+    check(host);
+  } finally {
+    root.unmount();
+    host.remove();
+    globalThis.fetch = original;
+  }
+}
+
+test("scattered boards and actions yield to tickets, initials stay", async () => {
+  for (const q of ["cake", "cb"]) await showResults(q, host => {
+    for (const label of ["Corner bakery", "Copy bakery key"]) expect(host.textContent.includes(label)).toBe(q === "cb");
+  });
+});
+
+test("older chat progress follows results before the key hints", async () => {
+  await showResults("supply", host => {
+    const status = host.textContent.indexOf("Still reading older chats");
+    expect(status).toBeGreaterThan(host.textContent.indexOf("CB supply"));
+    expect(status).toBeLessThan(host.textContent.indexOf("↑"));
+  }, true);
+});
+
+test("phone excerpts bring the marked letters into view", async () => {
+  const wide = window.innerWidth;
+  window.happyDOM.setInnerWidth(390);
+  try {
+    await showResults("cake", host => {
+      const snippet = host.querySelector(".cmdbar-snippet")!;
+      expect(snippet.querySelector("mark")?.textContent).toBe("cake");
+      expect(snippet.textContent.indexOf("cake")).toBeLessThan(32);
+    });
+  } finally {
+    window.happyDOM.setInnerWidth(wide);
+  }
+});

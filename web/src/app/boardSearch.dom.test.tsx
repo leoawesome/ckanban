@@ -294,6 +294,7 @@ for (const width of [1280, 390]) test(`nothing found: the tiles fold and one row
     expect([foundRow(), rowButtons()]).toEqual(["No tickets match this filter", width < 720 ? ["Clear filters"] : []]);
     // A match: no row, its tile open, and the chat line still says where its messages are.
     await search("Boxes");
+    if (width < 720) expect(document.querySelector(".col-filter-bar button")?.textContent).toBe("Clear search");
     expect([foundRow(), cardsIn("review"), chatLine()!.textContent]).toEqual([null, ["t_20261201_aaaa"], "1 chat message on all boards"]);
     if (width < 720) {
       await search("bloom");

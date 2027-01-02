@@ -108,3 +108,32 @@ test("findSnippet matches a phrase across whitespace and trims long text around 
   expect(m.at.map((i) => m.text[i]).join("")).toBe("rate limit");
   expect(findSnippet("nothing here", "rate limit")).toBeNull();
 });
+
+test("description and summary words stay in one field and follow phrases", () => {
+  const loose = row("here", "Supply", { body: "Order a cake" });
+  const phrase = row("away", "Dessert", { body: "Order cake", summary: "Order the cake" });
+  const title = row("away", "Order the cake");
+  const split = row("here", "Order", { body: "Cake" });
+  const summary = row("here", "Note", { summary: "Order a cake" });
+  const find = (q: string) => rankTickets([loose, phrase, title, split, summary], q, "here");
+  expect(find("order cake").map(h => h.row)).toEqual([title, phrase, loose, summary]);
+  expect(find("order cake")[1].snippet?.field).toBe("body");
+  expect(find("cake order").map(h => h.row)).toEqual([title, loose, summary, phrase]);
+  expect(find("zebra invoice")).toEqual([]);
+  expect(find("ake order")).toEqual([]);
+  expect(findSnippet("新家厨房和衣柜报价", "衣柜 厨房")?.at).toEqual([2,3,5,6]);
+});
+
+test("plain excerpts keep literal signs and mark even a hidden address", () => {
+  const text = "## **Now:**\n- _fresh_ *hot* `bread` [menu](https://shop.test/loaf)\n```txt\nCake\n```\nsnake_case 2 ** 3 *";
+  const m = findSnippet(text, "cake")!;
+  expect(m.text).toBe("Now: fresh hot bread menu Cake snake_case 2 ** 3 *");
+  expect(m.at.map(i => m.text[i]).join("")).toBe("Cake");
+  const address = findSnippet(text, "loaf")!;
+  expect(address.at.map(i => address.text[i]).join("")).toBe("loaf");
+});
+
+test("a loose excerpt marks repeated words together, after a distant first hit", () => {
+  const m = findSnippet("Order " + "far ".repeat(50) + "**Cake** to order a cake", "order cake")!;
+  expect(m.at.map(i => m.text[i]).join("")).toBe("Cakeordercake");
+});

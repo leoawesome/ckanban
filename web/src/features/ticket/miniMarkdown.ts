@@ -84,10 +84,14 @@ export function miniMarkdown(text: string): string {
 }
 
 /** The text without its marks, for places that show it plain (inside a button, a tooltip). */
-export function plainMarkdown(text: string): string {
+export function plainMarkdown(text: string, excerpt?: { keepAddresses: boolean }): string {
+  if (excerpt) {
+    text = text.replace(/^[ \t]*(?:```|~~~).*$/gm, "")
+      .replace(/^[ \t]*(?:#{1,6}|[-+*•]|\d{1,3}[.)])[ \t]+/gm, "");
+  }
   return text
     .replace(/`([^`\n]+)`/g, "$1")
-    .replace(/\[([^\]\n]+)\]\(([^)\s]+)\)/g, "$1")
+    .replace(/\[([^\]\n]+)\]\(([^)\s]+)\)/g, excerpt?.keepAddresses ? "$1 $2" : "$1")
     .replace(/\*\*(?!\s)(.+?)\*\*|__(?!\s)(.+?)__/g, (_, a, b) => a ?? b)
     .replace(/(?<![\w*])\*(?![\s*])(.+?)(?<!\s)\*(?![\w*])/g, "$1")
     .replace(/(?<!\w)_(?![\s_])(.+?)(?<!\s)_(?!\w)/g, "$1")

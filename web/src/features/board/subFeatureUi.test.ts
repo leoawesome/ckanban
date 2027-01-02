@@ -85,7 +85,7 @@ test("Part of hover texts say what will happen, in plain words", () => {
 });
 
 // The same rule as the server's Done search (done_search in data/src/index/scope.rs): change both.
-test("search: a title with every typed word at a word's start matches in any order, a description only as typed", () => {
+test("search: titles and descriptions match words in any order", () => {
   const t = (title: string, body = "") => ({ id: "t_1", title, body }) as any;
   const hit = (title: string, q: string, body = "") => textMatch(t(title, body), q);
   expect(hit("Wedding page for Mia", "page wedding")).toBe(true);
@@ -94,7 +94,7 @@ test("search: a title with every typed word at a word's start matches in any ord
   // As typed: anywhere, also in the middle of a word and in the description.
   expect(hit("Wedding page", "edding pa")).toBe(true);
   expect(hit("Mia", "wedding page", "The wedding page")).toBe(true);
-  expect(hit("Mia", "page wedding", "The wedding page")).toBe(false);
+  expect(hit("Mia", "page wedding", "The wedding page")).toBe(true);
   expect(hit("Wedding", "page wedding", "The page")).toBe(false);
   // A word's middle, scattered letters, and words that only run together don't count.
   expect(hit("Backoffice mockup", "mockup office")).toBe(false);
@@ -114,4 +114,11 @@ test("search: what is left to load leaves out every card already held, whichever
   expect(unseenFound({ tickets: page }, [], "cake", [])).toBe(0);
   // Tags alone: every card that has one.
   expect(unseenFound({ tickets: page, matched: 120 }, held, "", ["shop"])).toBe(18);
+});
+
+test("board search finds description words in either order within one field", () => {
+  const t = { id: "t_1", title: "Supply", body: "Order a cake", status: "done", createdAt: "" };
+  for (const q of ["order cake", "cake order", "ake"]) expect(textMatch(t, q)).toBe(true);
+  for (const q of ["zebra invoice", "ake order", "supply cake"]) expect(textMatch(t, q)).toBe(false);
+  expect(textMatch({ ...t, body: "新家厨房和衣柜报价" }, "衣柜 厨房")).toBe(true);
 });

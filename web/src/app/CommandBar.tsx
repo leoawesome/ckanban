@@ -7,7 +7,7 @@ import { avatarColor, avatarLetter } from "../features/avatar/avatar";
 import { mainTicketOf, onBoard } from "../features/family/family";
 import { bestMatch, highlightRuns, matchTier, rankTickets, type Snippet } from "../lib/fuzzy";
 import { ChatIcon, CheckIcon, ChevronDownIcon, ChevronRightIcon, SearchIcon } from "../components/icons";
-import { fromHit, wordHits } from "../features/chatsearch/chatHits";
+import { nearHit, wordHits } from "../features/chatsearch/chatHits";
 import { fullTime, timeAgo } from "../lib/time";
 import { Keys } from "../components/KeyHint";
 import { usePhone } from "../hooks/usePhone";
@@ -15,6 +15,12 @@ import { useAlertShuts, useFocusTrap, useLayer } from "../lib/layers";
 import { useBackdropClose } from "../lib/sheet";
 import { afterBackSteps, useBackEntry } from "./backEntry";
 import { namesAction } from "./commandOrder";
+
+function initialPositions(label: string, query: string): number[] | null {
+  const initials = [...label.toLowerCase().matchAll(/(?<![\p{L}\p{N}])[\p{L}\p{N}]/gu)];
+  const q = query.toLowerCase().replace(/\s+/g, "");
+  return initials.map(m => m[0]).join("").startsWith(q) ? initials.slice(0, q.length).map(m => m.index!) : null;
+}
 
 export interface CommandAction {
   id: string;
@@ -273,33 +279,41 @@ export function CommandBar({ profiles, current, tickets, inbox = noInbox, snooze
       const feature = `${row.profile}/${row.mainTicket?.id ?? row.id}`;
       if (seen.has(feature)) return [];
       seen.add(feature);
+      if (phone && snippet) snippet = { ...snippet, ...nearHit(snippet.text, snippet.at, 6) };
       return [{ kind: "ticket", key: `t:${row.profile}/${row.id}`, row, at, snippet }];
     }).slice(0, query ? 15 : 8);
     // An action or a board with the typed words.
-    let real = false;
+    let real = !!ranked.length && !ranked[0].loose;
     // Keep the list order when nothing is typed; otherwise best match first.
     const matched = <T,>(list: T[], text: (x: T) => string, words?: (x: T) => string | undefined) => {
       const out = list.flatMap((x, i) => {
         const also = words?.(x);
         // Found by its other words: nothing in the label is marked.
         const m = also && namesAction(also, query) ? { score: bestMatch(also, query)?.score ?? 0, at: [] } : bestMatch(text(x), query);
-        if (m && query && matchTier(m.score) < 2) real = true;
-        return m ? [{ x, i, at: m.at, score: m.score }] : [];
+        if (!m) return [];
+        // Initials count even when the greedy fuzzy match picked a letter inside an earlier word.
+        const loose = !!query && matchTier(m.score) === 2;
+        const initials = loose ? initialPositions(text(x), query) : null;
+        if (!loose || initials) real = true;
+        return [{ x, i, at: initials ?? m.at, score: m.score, loose: loose && !initials }];
       });
       return query ? out.sort((a, b) => a.score - b.score) : out;
     };
-    const actionItems: Item[] = matched(query ? actions : actions.filter((a) => !a.searchOnly), (a) => a.label, (a) => a.words)
+    const commands = matched(query ? actions : actions.filter((a) => !a.searchOnly), (a) => a.label, (a) => a.words);
+    const boards = matched(profiles, (p) => p.name);
+    // Scattered letters in any group wait for all searches so rows never replace each other under the pointer.
+    const fallback = !real && !pending && !chats.hits.length;
+    const actionItems: Item[] = commands.filter(m => !m.loose || fallback)
       .map(({ x, at }) => ({ kind: "action", key: `a:${x.id}`, action: x, at }));
-    const boardItems: Item[] = matched(profiles, (p) => p.name)
+    const boardItems: Item[] = boards.filter(m => !m.loose || fallback)
       .map(({ x, i, at }) => ({ kind: "board", key: `b:${x.slug}`, profile: x, num: i < 9 && !x.lessUsed ? i + 1 : null, at }));
     const chatItems: Item[] = chatQuery ? chats.hits.map((h) => {
-      const hit = phone ? { ...h, snippet: fromHit(h.snippet, chatQuery) } : h;
-      return { kind: "chat", key: `c:${h.board}/${h.ticketId}/${h.uuid}`, hit, at: wordHits(hit.snippet, chatQuery) };
+      const marks = wordHits(h.snippet, chatQuery);
+      const { text, at } = phone ? nearHit(h.snippet, marks) : { text: h.snippet, at: marks };
+      return { kind: "chat", key: `c:${h.board}/${h.ticketId}/${h.uuid}`, hit: phone ? { ...h, snippet: text } : h, at };
     }) : [];
     if (chatItems.length && canLoadChats) chatItems.push({ kind: "moreChats", key: "more-chats" });
-    // Titles that only hold the letters scattered are a last resort: they wait for every search to answer, so no row
-    // takes their place under the pointer.
-    const shown = ranked[0]?.loose && (real || pending || chatItems.length) ? [] : listed;
+    const shown = ranked[0]?.loose && !fallback ? [] : listed;
     // Typing an action's name ("Board settings") lists the actions first, so Enter runs it rather than a ticket. They
     // take the room of some tickets, and the ones that don't have the name go last, so a chat message stays in sight.
     const named = actionItems.filter((a) => a.kind === "action" && (namesAction(a.action.label, query) || namesAction(a.action.words ?? "", query)));
@@ -386,7 +400,6 @@ export function CommandBar({ profiles, current, tickets, inbox = noInbox, snooze
             </div>
           ))}
           {pending && <div className="cmdbar-input"><span className="spinner" aria-hidden />Searching…</div>}
-          {!pending && !chat.failed && chats.indexing && !chats.hits.length && <div className="cmdbar-input">Still reading older chats…</div>}
         </div>
         <div className="cmdbar-list" id="cmdbar-list" role="listbox" aria-label="Results">
           {items.length === 0 && !pending && !failures.length && !chats.indexing && <div className="picker-empty">Nothing matches “{q.trim()}”.</div>}
@@ -469,6 +482,7 @@ export function CommandBar({ profiles, current, tickets, inbox = noInbox, snooze
             );
           })}
         </div>
+        {!pending && !chat.failed && chats.indexing && !chats.hits.length && <div role="status" className="cmdbar-input">Still reading older chats…</div>}
         <div className="cmdbar-foot">
           <span><kbd>↑</kbd> <kbd>↓</kbd> move</span>
           <span><kbd>↵</kbd> open</span>
