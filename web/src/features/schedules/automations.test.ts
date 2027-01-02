@@ -74,3 +74,22 @@ test("adding a connection to a saved automation asks to read the script; a new o
   expect(addsPass(["a", "b"], ["b"])).toBe(false);
   expect(addsPass(undefined, ["a"])).toBe(false);
 });
+
+const comments = "  #!/bin/bash\r\n  \n\t# example\n";
+const draft = { name: "Watch", script: comments, column: "backlog" as const, autoStart: false };
+for (const openedScript of [undefined, "echo ok"]) test(`comments alone block a ${openedScript ? "changed" : "new"} script`, () => {
+  expect(saveBlocker({ ...draft, openedScript })).toBe("Add a command under How it checks to save it. Lines starting with # don't run.");
+});
+
+test("an unchanged saved example and a command after comments can be saved", () => {
+  expect(saveBlocker({ ...draft, openedScript: comments })).toBeNull();
+  expect(saveBlocker({ ...draft, script: comments + "  echo '#'" })).toBeNull();
+});
+
+test("missing name and comments have one explanation", () => {
+  expect(saveBlocker({ ...draft, name: " " })).toBe("Give it a name and add a command under How it checks to save it. Lines starting with # don't run.");
+});
+
+test("missing name and empty script have one explanation", () => {
+  expect(saveBlocker({ ...draft, name: "", script: " " })).toBe("Give it a name and add a check script under How it checks to save it.");
+});

@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { api, type Loop, type LoopColumn, type LoopInput, type LoopPatch, type LoopTest, type Pass, type Profile, type Ticket } from "../../lib/api";
-import { addsPass, COLUMN_LABEL, COLUMN_MEANING, EVERY_CHOICES, everyLabel, groupLastItems, loopStatus, loopSubtitle, saveBlocker } from "./automations";
+import { addsPass, COLUMN_LABEL, COLUMN_MEANING, EVERY_CHOICES, everyLabel, groupLastItems, hasCommand, loopStatus, loopSubtitle, saveBlocker } from "./automations";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { FeaturePicker } from "../board/FeaturePicker";
 import { ChevronDownIcon, ChevronLeftIcon, LoopIcon, MoreIcon, PenIcon, PlusIcon, SparkIcon } from "../../components/icons";
@@ -305,9 +305,37 @@ function LoopEditor({ slug, passes, tickets, loop, otherBoards = [], phone, onBa
   const added = addsPass(loop?.passes, passIds);
   const readNote = useRef<HTMLDivElement>(null);
   useEffect(() => { if (added) readNote.current?.scrollIntoView?.({ block: "nearest" }); }, [added]);
-  const blocker = saveBlocker({ name, script, column, autoStart });
+  const canTest = hasCommand(script);
+  const testId = useRef(0);
+  const [testError, setTestError] = useState<string | null>(null);
+  const clearTest = () => {
+    testId.current++;
+    setTest(null);
+    setTestError(null);
+    setBusy(current => current === "test" ? null : current);
+  };
+
+  // Only the current test owns its result, error and busy flag. An edit frees the form immediately.
+  const runTest = async () => {
+    const id = ++testId.current;
+    setBusy("test");
+    setTest(null);
+    setTestError(null);
+    setErr(null);
+    setNote(null);
+    try {
+      const result = await api.testLoop(slug, script, passIds);
+      if (id === testId.current) setTest(result);
+    } catch (e: any) {
+      if (id === testId.current) setTestError(e.message);
+    } finally {
+      if (id === testId.current) setBusy(null);
+    }
+  };
 
   const act = async (key: string, fn: () => Promise<void>) => {
+    testId.current++;
+    setTestError(null);
     setBusy(key);
     setErr(null);
     setNote(null);
@@ -327,6 +355,8 @@ function LoopEditor({ slug, passes, tickets, loop, otherBoards = [], phone, onBa
   });
 
   const [opened, setOpened] = useState(input);
+  const blocker = saveBlocker({ name, script, column, autoStart, openedScript: loop ? opened.script : undefined });
+  const reason = blocker ?? (!canTest ? "Add a command under How it checks. Lines starting with # don't run." : null);
   /** The script on show already waited for the user to read it. */
   const [reading, setReading] = useState(changed);
   /** The script changed meanwhile and the new text took the old one's place, which the user hadn't touched. */
@@ -337,7 +367,7 @@ function LoopEditor({ slug, passes, tickets, loop, otherBoards = [], phone, onBa
     setScript(text);
     setOpened((o) => ({ ...o, script: text }));
     setReading(changed);
-    setTest(null);
+    clearTest();
     setSwapped(true);
   };
   // Never under the user's hands: not over an edit, nor when Save would let a script run that they read before it changed.
@@ -364,7 +394,7 @@ function LoopEditor({ slug, passes, tickets, loop, otherBoards = [], phone, onBa
     const sent = input();
     let l: Loop;
     void send(sent.name, async () => { l = loop ? await api.updateLoop(slug, loop.id, patch(sent)) : await api.createLoop(slug, sent); }, {
-      start: () => { setBusy("save"); setErr(null); setNote(null); },
+      start: () => { setBusy("save"); setTestError(null); setErr(null); setNote(null); },
       failed: m => { setErr(m); setBusy(null); },
       saved: open => onSaved(l, open),
     });
@@ -382,7 +412,10 @@ function LoopEditor({ slug, passes, tickets, loop, otherBoards = [], phone, onBa
     if (c === "backlog") setAutoStart(false);
   };
 
-  const togglePass = (id: string) => setPassIds((ids) => (ids.includes(id) ? ids.filter((x) => x !== id) : [...ids, id]));
+  const togglePass = (id: string) => {
+    clearTest();
+    setPassIds((ids) => (ids.includes(id) ? ids.filter((x) => x !== id) : [...ids, id]));
+  };
   const usable = passes.filter((p) => p.kind !== "key" || p.envName || p.url);
   const tabs: { id: Tab; label: string; count?: number }[] = [
     { id: "settings", label: "Settings" },
@@ -395,7 +428,7 @@ function LoopEditor({ slug, passes, tickets, loop, otherBoards = [], phone, onBa
   const unsaved = !saving && JSON.stringify(input()) !== JSON.stringify(opened);
   useEffect(() => { onDirty?.(unsaved); }, [unsaved]);
   useEffect(() => () => onDirty?.(false), []);
-  const footNote = err ?? note ?? (busy ? null : blocker) ?? (saving ? "Saving continues if you close this window." : "Changes apply after you save.");
+  const footNote = err ?? testError ?? note ?? (busy ? null : reason) ?? (saving ? "Saving continues if you close this window." : "Changes apply after you save.");
 
   return (
     <form className="auto-form" onSubmit={save}>
@@ -577,13 +610,13 @@ function LoopEditor({ slug, passes, tickets, loop, otherBoards = [], phone, onBa
                 </>} />
                 <div className="auto-val">
                   <div ref={readNote} role="status">{added && <div className="mcp-msg">Read the script: it will run with this connection.</div>}</div>
-                  <textarea id={`${ids}-script`} rows={9} className="mono auto-script" value={script} onChange={(e) => setScript(e.target.value)} spellCheck={false} />
+                  <textarea id={`${ids}-script`} rows={9} className="mono auto-script" value={script} onChange={(e) => { clearTest(); setScript(e.target.value); }} spellCheck={false} />
                   <div className="auto-line">
-                    <button type="button" className="btn" disabled={!!busy || !script.trim()}
-                      onClick={() => act("test", async () => setTest(await api.testLoop(slug, script, passIds)))}>
+                    <button type="button" className="btn" disabled={!!busy || !canTest} onClick={runTest}
+                      aria-describedby={!canTest ? `${ids}-note` : undefined}>
                       {busy === "test" ? "Testing…" : "Test"}
                     </button>
-                    {test && <span className={`small ${test.error ? "danger-text" : "muted"}`}>{test.error ? test.error : `Found ${test.found} item${test.found === 1 ? "" : "s"}`}</span>}
+                    {test && <span role="status" className={`small ${test.error ? "danger-text" : "muted"}`}>{test.error ? test.error : `Found ${test.found} item${test.found === 1 ? "" : "s"}`}</span>}
                   </div>
                   {test && test.items.length > 0 && <ul className="auto-found">{test.items.map((i) => <li key={i.id}>{i.title}</li>)}</ul>}
                   {test?.stderr.trim() && <details className="mcp-details"><summary>Error output</summary><pre>{test.stderr}</pre></details>}
@@ -596,7 +629,7 @@ function LoopEditor({ slug, passes, tickets, loop, otherBoards = [], phone, onBa
 
       </fieldset>
       <div className="auto-foot">
-        <span className={`auto-foot-note${err ? " err" : note ? "" : !busy && blocker ? " why" : " idle"}`} role="status">{footNote}</span>
+        <span id={`${ids}-note`} className={`auto-foot-note${err || testError ? " err" : note ? "" : !busy && reason ? " why" : " idle"}`} role="status">{footNote}</span>
         {!phone && loop && <fieldset disabled={saving} style={{ display: "contents" }}>
           {otherBoards.length > 0 && (
             <Select<string> value="" ariaLabel="Copy to another board" options={otherBoards.map((b) => ({ value: b.slug, label: b.name }))}

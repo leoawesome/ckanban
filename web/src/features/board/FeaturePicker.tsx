@@ -1,3 +1,4 @@
+import { SelectChevron } from "../../components/Select";
 import { featureChoices, type FeatureMaker, type SavedFeature } from "./featureChoices";
 import type { FeatureTicket } from "../family/family";
 
@@ -15,9 +16,12 @@ export function FeaturePicker({ tickets, value, saved, onChange, maker, ariaLabe
   ariaLabel?: string;
 }) {
   return (
-    <select className="feature-picker" value={value} onChange={(e) => onChange(e.target.value)} aria-label={ariaLabel}>
-      <option value="">Its own card</option>
-      {featureChoices(tickets, value, maker, saved).map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
-    </select>
+    <span className="feature-pick">
+      <select className="feature-picker" value={value} onChange={(e) => onChange(e.target.value)} aria-label={ariaLabel}>
+        <option value="">Its own card</option>
+        {featureChoices(tickets, value, maker, saved).map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+      </select>
+      <SelectChevron />
+    </span>
   );
 }

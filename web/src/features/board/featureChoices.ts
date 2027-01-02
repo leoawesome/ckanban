@@ -1,6 +1,6 @@
 import { featureRoot, groupsOf, type FeatureTicket } from "../family/family";
 
-/** What puts its tickets in the feature: the words differ ("each run" / "each new ticket"). */
+/** What puts its tickets in the feature: the words differ ("runs" / "new tickets"). */
 export type FeatureMaker = "schedule" | "automation";
 
 /** The feature it was saved with, and that ticket's title from the server (null: it no longer exists). */
@@ -14,22 +14,21 @@ export interface SavedFeature { id: string; title: string | null }
  */
 export function featureChoices(tickets: FeatureTicket[], current: string, maker: FeatureMaker = "schedule", saved?: SavedFeature): { value: string; label: string }[] {
   const out: { value: string; label: string }[] = [];
-  const put = maker === "schedule" ? "Put each run in" : "Put each new ticket in";
   const moves = maker === "schedule" ? "runs move it back to Review" : "new tickets move it back to Review";
   const tops = tickets.filter((t) => t.main && featureRoot(tickets, t.id)?.id === t.id);
   for (const done of [false, true]) {
     for (const top of tops.filter((t) => (t.status === "done") === done)) {
       const mark = done ? ` (done: ${moves})` : "";
-      out.push({ value: top.id, label: `${put}: ${top.title}${mark}` });
-      for (const g of groupsOf(tickets, top.id)) out.push({ value: g.id, label: `${put}: ${top.title} › ${g.title}${mark}` });
+      out.push({ value: top.id, label: `${top.title}${mark}` });
+      for (const g of groupsOf(tickets, top.id)) out.push({ value: g.id, label: `${top.title} › ${g.title}${mark}` });
     }
   }
   for (const id of new Set([saved?.id, current])) {
     if (!id || out.some((o) => o.value === id)) continue;
     const t = tickets.find((x) => x.id === id);
-    out.push({ value: id, label: `${put}: ${t ? `${t.title} (can't take tasks now)`
-      : id !== saved?.id ? "a feature not in this list now"
-      : saved.title ?? "a ticket that no longer exists"}` });
+    out.push({ value: id, label: t ? `${t.title} (can't take tasks now)`
+      : id !== saved?.id ? "A feature not in this list now"
+      : saved.title ?? "A ticket that no longer exists" });
   }
   return out;
 }

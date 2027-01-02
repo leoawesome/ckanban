@@ -91,6 +91,7 @@ for (const kind of ["loops", "schedules"] as const) for (const make of [false, t
     else if (kind === "schedules") await t.click("New schedule");
     else { await t.click("New automation"); await act(async () => { [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(b => b.textContent?.includes("Write it yourself"))!.click(); await Bun.sleep(5); }); }
     await t.type(NAME[kind], "Morning round");
+    if (make && kind === "loops") await t.type(".auto-script", "# example\necho ok");
     if (make && kind === "schedules") await t.type('[placeholder="Order list {date}"]', "Round");
     await act(async () => { await Bun.sleep(240); }); // the timing check
   };
@@ -184,21 +185,20 @@ test("Save this version closes and confirms too", () => open("loops", async t =>
 }, { state: "script_changed", problems: ["The script changed"] }));
 
 for (const kind of ["schedules", "loops"] as const) {
-  const put = kind === "schedules" ? "Put each run in" : "Put each new ticket in";
   const select = () => document.querySelector<HTMLSelectElement>("select.feature-picker")!;
   const options = () => [...select().options].map(o => o.text);
 
   test(`${HEAD[kind]}: a finished feature the page didn't load is named, and stays in the list`, () => open(kind, async t => {
     await t.click("Edit");
-    expect(select().selectedOptions[0].text).toBe(`${put}: Winter sale`);
+    expect(select().selectedOptions[0].text).toBe("Winter sale");
     await act(async () => { select().value = ""; select().dispatchEvent(new Event("change", { bubbles: true })); });
-    expect(options()).toEqual(["Its own card", `${put}: Winter sale`]);
+    expect(options()).toEqual(["Its own card", "Winter sale"]);
     expect(select().value).toBe("");
   }, { partOf: "t_old", partOfTitle: "Winter sale" }));
 
   test(`${HEAD[kind]}: a deleted feature is still called gone`, () => open(kind, async t => {
     await t.click("Edit");
-    expect(select().selectedOptions[0].text).toBe(`${put}: a ticket that no longer exists`);
+    expect(select().selectedOptions[0].text).toBe("A ticket that no longer exists");
   }, { partOf: "t_old", partOfTitle: null }));
 }
 
@@ -348,4 +348,72 @@ test("schedule deleted meanwhile: a plain sentence, and the form keeps its text"
   await t.click("Close");
   await t.writes[1]!.reply(Response.json({ error: "schedule digest not found" }, { status: 404 }));
   expect(t.toasts()).toContain('Couldn\'t save "Morning round": This schedule was deleted.');
+}));
+
+const found = () => Response.json({ found: 1, items: [{ id: "a", title: "Blue parcel" }], stderr: "trace" });
+
+for (const edit of ["script", "connection", "retest"]) test(`automation: clear the whole result on ${edit}`, () => open("loops", async t => {
+  await t.click("Edit");
+  await t.click("How it checks");
+  await t.click("Test");
+  await t.writes[0]!.reply(found());
+  expect(t.text()).toContain("Found 1 item");
+  if (edit === "script") {
+    await t.type(".auto-script", "exit 3");
+    await t.type(".auto-script", "echo");
+  } else if (edit === "connection") await t.press(".auto-conn input");
+  else await t.click("Test");
+  expect(t.text()).not.toMatch(/Found 1 item|Blue parcel|Error output/);
+}));
+
+for (const late of ["answer", "error"]) test(`automation: ignore a late ${late} after an edit`, () => open("loops", async t => {
+  await t.click("Edit");
+  await t.click("How it checks");
+  await t.click("Test");
+  await t.type(".auto-script", "exit 3");
+  const released = !t.save()!.disabled;
+  await t.writes[0]!.reply(late === "answer" ? found() : failed());
+  expect(t.text()).not.toMatch(/Found 1 item|Blue parcel|Disk is full/);
+  expect(released).toBe(true);
+}));
+
+test("automation: an old test cannot end the next test", () => open("loops", async t => {
+  await t.click("Edit");
+  await t.click("How it checks");
+  await t.click("Test");
+  await t.press(".auto-conn input");
+  await t.click("Test");
+  await t.writes[0]!.reply(failed());
+  expect(t.text()).toContain("Testing…");
+  expect(t.text()).not.toContain("Disk is full");
+  await t.writes[1]!.reply(found());
+  expect(t.text()).toContain("Found 1 item");
+}));
+
+test("automation: saved comments allow rename but explain why Test is off", () => open("loops", async t => {
+  await t.click("Edit");
+  await t.type(NAME.loops, "Blue");
+  await t.click("How it checks");
+  expect(t.save()!.disabled).toBe(false);
+  expect(document.querySelector(".auto-foot-note.why")?.textContent).toBe("Add a command under How it checks. Lines starting with # don't run.");
+  await t.click("Test");
+  expect(t.writes).toHaveLength(0);
+}, { script: "# old" }));
+
+for (const choice of ["Cancel", "Delete"]) test(`automation: ${choice} in the delete question never saves edits`, () => open("loops", async t => {
+  await t.click("Edit");
+  await t.type(NAME.loops, "Blue");
+  await t.click("Delete");
+  await t.press(choice === "Cancel" ? ".confirm-actions .ghost" : ".confirm-actions .danger");
+  expect(t.writes.map(w => w.method)).toEqual(choice === "Cancel" ? [] : ["DELETE"]);
+}));
+
+test("automation: a script refresh drops the pending result", () => open("loops", async t => {
+  await t.click("Edit");
+  await t.click("How it checks");
+  await t.click("Test");
+  await t.changes({ script: "echo refreshed" });
+  expect(document.querySelector<HTMLTextAreaElement>(".auto-script")!.value).toBe("echo refreshed");
+  await t.writes[0]!.reply(found());
+  expect(t.text()).not.toContain("Blue parcel");
 }));

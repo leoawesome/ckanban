@@ -61,10 +61,10 @@ export function ConfirmDialog({ title, children, confirmLabel, cancelLabel = "Ca
         </div>
         <div className={`form-actions confirm-actions${cancelPrimary ? " cancel-main" : ""}`}>
           {/* A primary (non-destructive) confirm takes the focus, so Enter confirms (e.g. ⌘⇧Enter then Enter starts work). */}
-          <button ref={cancelRef} className={`btn ${cancelPrimary ? "primary" : "ghost"}`} onClick={onCancel} autoFocus={cancelPrimary || tone !== "primary"}>
+          <button type="button" ref={cancelRef} className={`btn ${cancelPrimary ? "primary" : "ghost"}`} onClick={onCancel} autoFocus={cancelPrimary || tone !== "primary"}>
             {cancelLabel}<KeyHint keys="Esc" />
           </button>
-          <button className={cancelPrimary ? "btn" : `btn ${tone}`} onClick={confirm} disabled={busy || confirmDisabled} autoFocus={!cancelPrimary && tone === "primary"}>
+          <button type="button" className={cancelPrimary ? "btn" : `btn ${tone}`} onClick={confirm} disabled={busy || confirmDisabled} autoFocus={!cancelPrimary && tone === "primary"}>
             {busy ? busyLabel : confirmLabel}{!cancelPrimary && tone === "primary" && <KeyHint keys="↵" />}
           </button>
         </div>

@@ -15,10 +15,21 @@ export const COLUMN_MEANING: Record<LoopColumn, string> = {
 
 export const EVERY_CHOICES = [5, 15, 60];
 
+export function hasCommand(script: string): boolean {
+  return script.split(/\r?\n/).some(line => {
+    const text = line.trim();
+    return text !== "" && !text.startsWith("#");
+  });
+}
+
 /** Why Save is greyed out, in plain words (null: it can be saved). */
-export function saveBlocker(f: { name: string; script: string; column: LoopColumn; autoStart: boolean }): string | null {
-  if (!f.name.trim()) return "Give it a name to save it.";
-  if (!f.script.trim()) return "Add a check script under How it checks to save it.";
+export function saveBlocker(f: { name: string; script: string; openedScript?: string; column: LoopColumn; autoStart: boolean }): string | null {
+  const named = !!f.name.trim();
+  const add = named ? "Add" : "Give it a name and add";
+  if (!f.script.trim()) return `${add} a check script under How it checks to save it.`;
+  if (f.script !== f.openedScript && !hasCommand(f.script))
+    return `${add} a command under How it checks to save it. Lines starting with # don't run.`;
+  if (!named) return "Give it a name to save it.";
   if (f.column !== "backlog" && !f.autoStart) return `Tick "Let the work start by itself" in Settings, or pick Backlog, to save it.`;
   return null;
 }

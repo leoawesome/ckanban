@@ -203,9 +203,7 @@ export function Select<T extends string>({ value, options, onChange, footer, cla
         aria-controls={open ? listId : undefined} aria-activedescendant={open ? `${listId}-${active}` : undefined}
         onClick={() => (open ? setOpen(false) : openMenu())}>
         <span className="select-value">{renderValue ? renderValue(current) : current?.label ?? "Select…"}</span>
-        <svg className="select-chevron" width="10" height="10" viewBox="0 0 10 10" aria-hidden>
-          <path d="M2 3.5 5 6.5 8 3.5" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
-        </svg>
+        <SelectChevron />
       </button>
       {badge}
       {open && createPortal(
@@ -247,5 +245,13 @@ export function Select<T extends string>({ value, options, onChange, footer, cla
         document.body,
       )}
     </div>
+  );
+}
+
+export function SelectChevron() {
+  return (
+    <svg className="select-chevron" width="10" height="10" viewBox="0 0 10 10" aria-hidden>
+      <path d="M2 3.5 5 6.5 8 3.5" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
   );
 }
