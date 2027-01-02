@@ -18,7 +18,7 @@ const nav = () => (globalThis as unknown as { history: HistoryLike }).history;
 const win = () => (globalThis as unknown as { window: WindowLike }).window;
 
 /** `watched`: it has no entry, a CloseWatcher hears Back for it while it is on top. */
-type Layer = { token: string; onBack: () => void; keep?: boolean; ignorePop?: () => boolean; again?: boolean; watched?: boolean };
+type Layer = { token: string; onBack: () => void; keep?: boolean; ignorePop?: () => boolean; again?: boolean; watchUntouched?: boolean; watched?: boolean };
 
 /** Open layers, bottom first. */
 const live: Layer[] = [];
@@ -46,7 +46,7 @@ function watcherClass(): (new () => Watcher) | null {
 /** Keeps the one watcher on the top layer, when that layer is watched. */
 function watchTop() {
   const last = live[live.length - 1];
-  const layer = last?.watched ? last : null;
+  const layer = last?.watched || last?.watchUntouched ? last : null;
   if ((watcher?.layer ?? null) === layer) return;
   const old = watcher;
   watcher = null;
@@ -59,6 +59,12 @@ function watchTop() {
     if (watcher?.w !== w) return; // ended by this module
     watcher = null;
     touched = false;
+    // Chat needs a real entry for its address, even before the first tap. Chrome may skip
+    // its parent on a gesture. An explicit one-step traversal still reaches that parent.
+    if (!layer.watched && layersOf(nav().state).at(-1) === layer.token) {
+      nav().go(-1);
+      return;
+    }
     drop(layer);
     layer.onBack();
   };
@@ -195,12 +201,14 @@ function enter(l: Layer, s: Record<string, unknown>) {
   // going-back flush can no longer reach (it only goes back over closed layers at the top).
   const chain = layersOf(s);
   if (chain.length && closing.has(chain[chain.length - 1])) {
+    l.watchUntouched = false;
     closing.delete(chain[chain.length - 1]);
     nav().replaceState({ ...s, ckLayers: [...chain.slice(0, -1), l.token] }, "");
     return;
   }
   // A page (`keep`) opened by itself keeps its entry: a ticket can open over it from an alert, without a touch.
-  if (!touched && (!l.keep || l.again) && watcherClass()) {
+  l.watchUntouched = l.watchUntouched && !touched && !!watcherClass();
+  if (!l.watchUntouched && !touched && (!l.keep || l.again) && watcherClass()) {
     l.watched = true;
     return;
   }
@@ -219,8 +227,8 @@ function addEntry(l: Layer) {
  * other way; that goes back over its entry (batched with other layers closing in the same moment). `again`: the layer
  * was open already and stayed open after a Back.
  */
-export function openBackEntry(onBack: () => void, keep = false, again = false, ignorePop?: () => boolean): () => void {
-  const layer: Layer = { token: `l${++seq}`, onBack, keep, again, ignorePop };
+export function openBackEntry(onBack: () => void, keep = false, again = false, ignorePop?: () => boolean, watchUntouched = false): () => void {
+  const layer: Layer = { token: `l${++seq}`, onBack, keep, again, ignorePop, watchUntouched };
   let closed = false;
   afterPendingBack(() => {
     if (!closed) push(layer);
@@ -250,7 +258,7 @@ export function openBackEntry(onBack: () => void, keep = false, again = false, i
  * works too: with a question open (useBackAnswer) that one answers it.
  * When it closes another way, its entry is gone from history right after.
  */
-export function useBackEntry(active: boolean, onBack: () => void, opts?: { keep?: boolean; ignorePop?: () => boolean }) {
+export function useBackEntry(active: boolean, onBack: () => void, opts?: { keep?: boolean; watchUntouched?: boolean; ignorePop?: () => boolean }) {
   const keep = !!opts?.keep;
   const ignorePop = useRef(opts?.ignorePop);
   ignorePop.current = opts?.ignorePop;
@@ -268,8 +276,8 @@ export function useBackEntry(active: boolean, onBack: () => void, opts?: { keep?
       (asks[asks.length - 1] ?? fn.current)();
       again.current = true;
       setGen((g) => g + 1);
-    }, keep, stayed, () => !!ignorePop.current?.());
-  }, [active, gen, keep]);
+    }, keep, stayed, () => !!ignorePop.current?.(), opts?.watchUntouched);
+  }, [active, gen, keep, opts?.watchUntouched]);
 }
 
 /** While `active`, a question open over a layer: Back calls `cancel`, and the layer under it stays as it is. */

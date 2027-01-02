@@ -12,7 +12,6 @@ import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { CheckIcon, TeamIcon, ShieldCheckIcon, ChevronRightIcon, CloseIcon, CopyIcon, PlugIcon, PlusIcon, TerminalIcon } from "../../components/icons";
 import { EmptyState, FormError, LoadState, SecretInput } from "../../components/formParts";
 import { tabKeys } from "../../lib/tabKeys";
-import { usePhone } from "../../hooks/usePhone";
 import { Modal, PageForms, useFormDirty } from "../../components/Modal";
 import { timeAgo } from "../../lib/time";
 import { useNow } from "../../hooks/useNow";
@@ -169,7 +168,6 @@ function BoardConnections({ state, refreshKey = 0, onClose, onRunInTerminal, boa
   useEffect(() => { loadConns(); }, [refreshKey, state?.checkedAt, tab]);
   const passes = board?.passes ?? [];
   const servers = state?.servers.filter((s) => s.scope !== "claude.ai") ?? [];
-  const phone = usePhone();
 
   // Point each waiting tab at its sign-in link once the server has it; close it if the sign-in ended without one.
   useEffect(() => {
@@ -637,7 +635,7 @@ function BoardConnections({ state, refreshKey = 0, onClose, onRunInTerminal, boa
   if (onDirty) return (
     <main className="settings-page cx-modal connections-page">
       {/* The top bar names the page on a computer. */}
-      {!pageOpen && <h2 className={phone ? undefined : "sr-only"}>Connections</h2>}
+      {!pageOpen && <h2 className="sr-only">Connections</h2>}
       <PageForms onDirty={onDirty} onClose={onClose}>{content}</PageForms>
     </main>
   );

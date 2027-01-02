@@ -1,3 +1,4 @@
+import { usePhoneDetail } from "../../app/PhonePage";
 import { hashFor, parseHash } from "../../app/hash";
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { api } from "../../lib/api";
@@ -30,6 +31,7 @@ export function RoutinePage({ title, item, action, head, list, children, back, e
   /** Nothing to list: this one message in the middle, without New or the list. */
   empty?: ReactNode;
 }) {
+  const sharedHeader = usePhoneDetail(back ? item || title : undefined);
   const scroll = useRef(0);
   const listRef = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
@@ -37,12 +39,12 @@ export function RoutinePage({ title, item, action, head, list, children, back, e
   }, [!!back]);
   return <main className="routine-page">
     <h2 className="sr-only">{title}</h2>
-    <header>
+    {(!back || !sharedHeader) && <header>
       {back ? <>
         <button className="btn ghost" aria-label="Back to list" onClick={back}><ChevronLeftIcon size={20} aria-hidden /></button>
         <strong className="routine-item-name">{item}</strong>
       </> : <>{head}{!empty && <div className="routine-new">{action}</div>}</>}
-    </header>
+    </header>}
     {empty ? <div className="routine-empty">{empty}</div> : <div className="routine-columns">
       {!back && <div ref={listRef} className="routine-list" onScroll={e => { scroll.current = e.currentTarget.scrollTop; }}>{list}</div>}
       {children && <div className="routine-content"><div className="routine-inner">{children}</div></div>}

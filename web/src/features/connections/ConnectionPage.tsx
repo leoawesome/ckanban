@@ -1,3 +1,4 @@
+import { usePhoneDetail } from "../../app/PhonePage";
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { api, type AiId, type Connection, type ConnectionsState } from "../../lib/api";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
@@ -69,6 +70,7 @@ export function ConnectionPage({ c, state, onBack, onChanged, onSignIn, signingI
   const ask = useDiscardAsk(dirty);
   const back = () => ask.leave(onBack);
   // Phone: Back goes to the list. When it asks instead, the page keeps a Back step, so the next Back asks again.
+  const sharedHeader = usePhoneDetail(c.name);
   useBackEntry(usePhone(), back);
   // A change from elsewhere (another tab, the server's sign-in finishing) resets what is shown when nothing was edited here.
   useEffect(() => { if (n > 0) setBase(c); else show(c); }, [JSON.stringify(partsOf(c))]);
@@ -122,11 +124,11 @@ export function ConnectionPage({ c, state, onBack, onChanged, onSignIn, signingI
 
   return (
     <div className="cx-page" ref={top}>
-      <div className="auto-phone-bar cx-bar">
+      {!sharedHeader && <div className="auto-phone-bar cx-bar">
         <button type="button" className="icon-btn" onClick={back} aria-label="Back to connections"><ChevronLeftIcon size={20} /></button>
         <h3>{c.name}</h3>
         <button type="button" className="icon-btn" onClick={close} aria-label="Close"><CloseIcon /></button>
-      </div>
+      </div>}
       <div ref={pane} className="cx-body" {...(busy && { inert: "" })}>
         <div className="cx-status">
           <span className={`badge ${tone}`}>{badge}</span>

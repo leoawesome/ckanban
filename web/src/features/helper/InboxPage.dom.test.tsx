@@ -155,3 +155,74 @@ test("an urgent card leaves out a question its alert already says, and says any 
     host.remove();
   }
 });
+
+test("phone Inbox saves a watcher from JobSheet, shows a failure in place and keeps problems under the header", async () => {
+  Object.assign(globalThis, { EventSource: class { addEventListener() {} close() {} } });
+  const { InboxHeader } = await import("./InboxHeader");
+  const { setHelperStatus, useHelper } = await import("./helper");
+  window.happyDOM.setInnerWidth(390);
+  const original = globalThis.fetch;
+  const host = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(host);
+  const mate = (name: string) => ({ name, handle: name, label: name, canWork: true, runsOn: { ai: "claude" } });
+  const team = { jobs: [{ id: "alerts", kind: "alerts", scope: "global", who: "Pip" }],
+    teammates: [mate("Pip"), mate("Mira"), { ...mate("Bo"), scope: "board" }] };
+  const status = { on: true, line: "Pip is watching", by: mate("Pip"), lastCheckAt: new Date().toISOString(), lines: {} };
+  let fail = true, watcher = "Pip";
+  globalThis.fetch = (async (path: string, init: RequestInit) => {
+    if (path.endsWith("/teammates")) return Response.json(team);
+    if (path.endsWith("/jobs")) {
+      if (fail) return Response.json({ error: "Save failed" }, { status: 409 });
+      watcher = JSON.parse(String(init.body)).jobs.alerts;
+      return Response.json(team);
+    }
+    return Response.json({ ...status, by: mate(watcher) });
+  }) as unknown as typeof fetch;
+  function Screen({ total }: { total: number | null }) {
+    const { status } = useHelper();
+    return createElement("div", null,
+      createElement(InboxHeader, { team: team as any, status, slug: "east", total, search: () => {} }),
+      createElement(InboxPage, { helper: { status }, rows: inboxRows([], [], []), items: [],
+        alerts: { state: "ready", view: { waiting: [] } }, inboxState: "ready", onSetupPush: () => {} } as any));
+  }
+  const click = async (selector: string) => act(async () => { document.querySelector<HTMLButtonElement>(selector)!.click(); });
+  try {
+    await act(async () => { setHelperStatus(status as any); root.render(createElement(Screen, { total: 3 })); });
+    expect(host.textContent).toContain("Pip is watching · 3 need you on all boards");
+    expect(host.querySelector('.inbox-watcher small svg[width="12"][aria-hidden="true"]')).toBeTruthy();
+    expect(host.querySelector(".inbox-count")?.textContent).toBe("3 need you on all boards");
+    expect(host.querySelector(".phone-inbox-status")).toBeNull();
+    await click(".inbox-watcher");
+    expect(document.body.textContent).toContain("Checked at");
+    expect(document.querySelector("[role=radio][aria-disabled]")?.textContent).toContain("Only on this board");
+    await click("[role=radio]:nth-child(2)");
+    expect(document.querySelector(".modal")?.textContent).toContain("Save failed");
+    fail = false;
+    await click("[role=radio]:nth-child(2)");
+    expect(host.textContent).toContain("Mira is watching");
+    expect(document.querySelector(".modal")).toBeNull();
+    for (const key of ["problem", "paused"]) {
+      act(() => { setHelperStatus({ ...status, [key]: true, line: key + " until tomorrow" } as any); });
+      expect(host.querySelector(".helper-status.red")?.textContent).toContain(key + " until tomorrow");
+      expect(host.textContent).not.toContain("is watching");
+    }
+    act(() => setHelperStatus({ ...status, on: false } as any));
+    expect(host.querySelector(".inbox-watcher")).toBeNull();
+    expect(host.querySelector(".phone-title")?.textContent).toBe("Inbox3 need you on all boards");
+    act(() => root.render(createElement(Screen, { total: null })));
+    expect(host.querySelector(".phone-title")?.textContent).toBe("Inbox");
+    act(() => root.render(createElement(InboxHeader, { status: status as any, slug: null, team: null, total: 3, search: () => {} })));
+    expect(host.textContent).toContain("Pip is watching");
+    expect(host.querySelector(".phone-title svg")).toBeNull();
+    // With Chat alone the app has no board list yet. The picker reads the Chat home.
+    await act(async () => root.render(createElement(InboxHeader, { status: status as any, slug: "home", team: null, total: 0, search: () => {} })));
+    expect(!!host.querySelector(".inbox-watcher")).toBe(true);
+    await click(".inbox-watcher");
+    expect(document.querySelectorAll("[role=radio]")).toHaveLength(3);
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+    globalThis.fetch = original;
+    window.happyDOM.setInnerWidth(1280);
+  }
+});

@@ -22,11 +22,11 @@ export function NeedsPill() {
   );
 }
 
-export function AllTicketsRow({ close }: { close: () => void }) {
+export function AllTicketsRow() {
   const tickets = useContext(PhoneTickets);
   if (!tickets) return null;
   return (
-    <button type="button" className="tp-ln chatp-tickets" aria-haspopup="dialog" onClick={() => { close(); afterBackSteps(tickets.open); }}>
+    <button type="button" className="tp-ln chatp-tickets" aria-haspopup="dialog" onClick={tickets.open}>
       <TicketIcon size={20} aria-hidden />
       <span className="tp-ln-n"><b>All tickets</b> <small>{tickets.summary}</small></span>
       <ChevronRightIcon size={16} aria-hidden />

@@ -64,15 +64,18 @@ const change = async (width: number) => {
   await wait(() => !codex()!.checked);
 };
 
+const up = (width: number) => get(width === 390 ? '.phone-page-bar [aria-label="Back"]' : '.cx-page [aria-label="Back to connections"]')!.click();
+const closePage = (width: number) => get(width === 390 ? '.phone-page-bar [aria-label="Close"]' : '.cx-page [aria-label="Close"]')!.click();
+
 for (const width of [390, 1280]) {
   test(`${width}: ‹ asks; Cancel keeps the change, Discard goes to the list`, async () => {
     await change(width);
-    get('.cx-page [aria-label="Back to connections"]')!.click();
+    up(width);
     await wait(() => asked() === 1);
     expect(get("[role=alertdialog] h3")!.textContent).toBe("Discard changes?");
     await answer("Cancel");
     expect(codex()!.checked).toBe(false);
-    get('.cx-page [aria-label="Back to connections"]')!.click();
+    up(width);
     await wait(() => asked() === 1);
     await answer("Discard");
     expect(!!codex()).toBe(false);
@@ -81,7 +84,7 @@ for (const width of [390, 1280]) {
 
   test(`${width}: ✕ and another page ask one question, never two`, async () => {
     await change(width);
-    for (const leave of [() => get('.cx-page [aria-label="Close"]')!.click(),
+    for (const leave of [() => closePage(width),
       () => (width > 720 ? get(".rail-team")! : all(".phone-nav button").find((b) => /Board/.test(b.textContent! + b.getAttribute("aria-label")))!).click()]) {
       leave();
       await wait(() => asked() > 0);
@@ -90,7 +93,7 @@ for (const width of [390, 1280]) {
       await answer("Cancel");
       expect(codex()!.checked).toBe(false);
     }
-    get('.cx-page [aria-label="Close"]')!.click();
+    closePage(width);
     await wait(() => asked() === 1);
     await answer("Discard");
     expect(asked()).toBe(0);
@@ -135,6 +138,8 @@ test("the page is named once on a computer (the top bar does it) and has its hea
   document.body.innerHTML = "";
   await change(390);
   codex()!.click();
-  get('.cx-page [aria-label="Back to connections"]')!.click();
-  expect((await wait(() => all(".connections-page > h2")[0])).className).toBe("");
+  expect(all('button[aria-label^="Back"]')).toHaveLength(1);
+  up(390);
+  expect((await wait(() => all(".connections-page > h2")[0])).className).toBe("sr-only");
+  expect(get(".phone-page-bar b")?.textContent).toBe("Connections");
 });

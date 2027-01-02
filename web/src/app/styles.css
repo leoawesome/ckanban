@@ -10950,7 +10950,7 @@ button.look-row:hover, button.look-row:active { background: var(--surface-2); }
 .chatp-mate[aria-current] { --row: var(--side-on); background: var(--row); box-shadow: var(--shadow-sm); }
 /* With two lines of words the face stands beside the name. */
 .chatp-mate:has(.asks) { align-items: flex-start; }
-.chatp-mate:active, .chatp-open:active { opacity: 0.75; }
+.chatp-mate:active { opacity: 0.75; }
 .chatp-mate-face { position: relative; flex: none; display: grid; place-items: center; width: 40px; }
 /* It works on a ticket. It stands still: several can work for hours. */
 .chatp-works { position: absolute; right: -2px; bottom: -2px; width: 14px; height: 14px; border: 2px solid var(--row); border-radius: 50%; background: var(--info); }
@@ -10971,7 +10971,7 @@ button.look-row:hover, button.look-row:active { background: var(--surface-2); }
 :root[data-mates-slim] .chatp-foot { gap: 0; }
 .chatp-mate-line > small { flex: 1; font-size: var(--fs-sm); }
 .chatp-main { flex: none; display: inline-flex; align-items: center; gap: var(--sp-2); color: var(--muted); font-size: var(--fs-xs); font-weight: 600; white-space: nowrap; }
-.chatp-open small > .chatp-main { vertical-align: -2px; }
+.phone-title small > .chatp-main { vertical-align: -2px; }
 .chatp-mate .chatp-main > .icon { fill: currentColor; }
 .chatp-mate.chatp-lead { position: relative; }
 .chatp-others { flex: none; margin: 0; padding: var(--sp-4) var(--sp-3) var(--sp-2); font-size: var(--fs-xs); font-weight: 600; color: var(--muted); overflow-wrap: anywhere; }
@@ -10992,17 +10992,13 @@ button.look-row:hover, button.look-row:active { background: var(--surface-2); }
 .chatp-mate.unread small { color: var(--text); }
 .chatp-newreply { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--ok); }
 @media (hover: hover) { .chatp-mate:not([aria-current]):hover { --row: var(--row-on); background: var(--row); } }
-.chatp-mate:focus-visible, .chatp-open:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.chatp-mate:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 /* Phones: who is open, in the row on top. */
-.chatp-open { flex: 1; min-width: 0; display: flex; align-items: center; gap: var(--sp-2h); height: var(--tap); padding: 0 var(--sp-3); border-radius: var(--r-md); border: 0; background: var(--surface-2); color: var(--text); font: inherit; text-align: left; cursor: pointer; }
-.chatp-open > :first-child { flex: none; }
-.chatp-open-text { min-width: 0; flex: 1; }
-.chatp-open-name { display: flex; align-items: center; gap: var(--sp-2h); }
-.chatp-open-name > .icon { flex: none; order: 1; margin-left: auto; }
-.chatp-open :is(b, small) { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.chatp-open b { font-size: var(--fs-lg); font-weight: 600; }
-.chatp-open small { display: block; font-size: var(--fs-xs); color: var(--muted); }
-.chatp-new { flex: none; min-height: var(--tap); }
+.phone-title { flex: 1; min-width: 0; text-align: left; }
+.phone-title :is(b, small) { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.phone-title b { font-size: var(--fs-lg); font-weight: 600; }
+.phone-title small { font-size: var(--fs-xs); color: var(--muted); }
+
 /* The chat */
 .chatp > .chatp-chat { display: flex; flex-direction: column; overflow: hidden; background: var(--chat-bg); }
 @media (min-width: 721px) {
@@ -11210,12 +11206,23 @@ button.tk-go:active { opacity: 0.75; }
   .chatp { display: flex; flex-direction: column; background: var(--bg); }
   .chatp > .chatp-chat { --chat-bg: var(--bg); --them-bubble: var(--surface); --stage-card: var(--surface); flex: 1; border: 0; }
   .chatp-top { flex: none; display: flex; align-items: center; }
-  .chatp-top > .icon-btn { flex: none; width: var(--tap); height: var(--tap); border: 1px solid var(--border); background: var(--surface); border-radius: var(--r-md); color: var(--text); }
-  .chatp-mates-list > .tp-ln, .chatp-sheet .chatp-tickets { padding-inline: var(--sp-3); border-radius: var(--r-md); border: none; }
-  .chatp-mates-list > .tp-ln { margin-block: var(--sp-1); background: var(--side-on); }
-  .chatp-sheet .chatp-tickets { padding-inline: var(--sp-5); border-top: 1px solid var(--border); }
-  .chatp-sheet .chatp-tickets small { display: inline; }
-  .chatp-sheet .tp-ln:active { opacity: 0.75; }
+  :is(.phone-page-bar, .chatp-top) > .icon-btn { flex: none; width: var(--tap); height: var(--tap); border: 1px solid var(--border); background: var(--surface); border-radius: var(--r-md); color: var(--text); }
+  .chatp-top { font-size: var(--fs-lg); }
+  .chatp-top > strong, .phone-page-bar > .phone-title b:only-child { font-size: var(--fs-xl); }
+  .phone-page-bar .profile-select { flex: 1; }
+  .inbox-watcher { flex: 1; min-width: 0; display: flex; align-items: center; gap: var(--sp-3); min-height: var(--tap); padding: 0; border: 0; border-radius: var(--r-md); background: none; color: inherit; font: inherit; cursor: pointer; }
+  .phone-title .inbox-summary { display: flex; align-items: center; gap: var(--sp-1); }
+  .inbox-summary > span:is(:first-child, :last-child) { overflow: hidden; text-overflow: ellipsis; }
+  .inbox-summary > .inbox-count { flex: 1; }
+  .phone-inbox-status .helper-status span { overflow-wrap: anywhere; }
+  .chatp-top > .chatp-back { width: auto; min-width: var(--tap); padding-inline: var(--sp-2h); gap: var(--sp-1); }
+  .chatp-top button:active, .chatp-tickets:active { opacity: .75; }
+  .chatp-directory { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+  .chatp-directory .chatp-mates-list { padding: var(--page-gutter); gap: var(--sp-3); }
+  .chatp-directory .chatp-mate { --row: var(--bg); padding-inline: 0; }
+  .chatp-directory :is(.chatp-lead, .chatp-tickets) { --row: var(--surface); background: var(--row); border: 1px solid var(--border); border-radius: var(--r-bubble); padding: var(--sp-3) var(--sp-4); }
+  .chatp-directory .chatp-tickets { flex: none; min-height: var(--tap); }
+  .chatp-directory .chatp-tickets small { display: inline; }
   /* Include the pill in useCovered's height so blur and changing counts follow the newest message. */
   .chatp-body .chat-jump:has(.waiting-wrap) { height: var(--tap); }
   .app.kb-open .chatp-body .waiting-wrap, .chatp-body .chat-jump:has(.ask-btn) .waiting-wrap { display: none; }
@@ -11255,7 +11262,6 @@ button.tk-go:active { opacity: 0.75; }
 /* One group of tickets: its name with a dot, and flat rows with a thin line between them. */
 .chatp-tile { flex: none; }
 .chatp-sheet { --border: var(--stage-line); background: var(--panel-bg); }
-.chatp-sheet.is-mates { --row-on: color-mix(in srgb, var(--text) 5%, var(--side-bg)); background: var(--side-bg); }
 .chatp-list ul { margin: 0; padding: 0; list-style: none; }
 /* The line to every board's tickets and back, above the tiles. */
 .chatp-other-boards { flex: none; display: flex; align-items: center; gap: var(--sp-3); width: 100%; min-height: var(--tap-desk); padding: var(--sp-2) var(--sp-3); border: 0; border-radius: var(--r-md); background: none; color: var(--muted); font: inherit; font-size: var(--fs-sm); font-weight: 500; text-align: left; cursor: pointer; }
@@ -11373,8 +11379,6 @@ button.tk-go:active { opacity: 0.75; }
 /* Phones: the tickets in the row over the chat, and the list as a sheet. */
 @media (max-width: 720px) {
   .chatp-sheet .chatp-list { padding-top: 0; }
-  .chatp-sheet .chatp-mate { min-height: 56px; }
-  .chatp-sheet .chatp-mates-list { padding-inline: var(--sp-3); }
   .chatp-alone > .tk-answer { padding: 0 var(--sp-3); }
 }
 @media (prefers-reduced-motion: reduce) { .chatp-row { transition: none; } }

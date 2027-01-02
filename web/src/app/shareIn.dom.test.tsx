@@ -530,6 +530,10 @@ test("phone Back from the unsaved question returns to the picker, then a pick op
     await wait(() => !entries.size);
     await settled(120);
     expect(get(".shared-for")?.textContent).toContain("Pip");
+    history.back();
+    await wait(() => !!get(".chatp-mates-list"));
+    expect(get(".chatp-mates-list")?.textContent).toContain("Not sent");
+    expect(get(".chatp-chat")).toBeNull();
     expect(localStorage.getItem("ckanban.shareDraft")).toContain("Mine");
   } finally {
     happyDOM.setViewport({ width: 1280 });

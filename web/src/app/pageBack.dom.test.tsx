@@ -361,3 +361,33 @@ for (const place of ["Defaults", "a teammate"]) test(`Shift+N on ${place} adds a
   shiftN();
   await wait(addingMate);
 });
+
+test("phone: a single header Back follows a detail, asks about edits and returns to Inbox", async () => {
+  await start(390);
+  button("Inbox", ".phone-nav button")!.click();
+  await at("Inbox");
+  await go("a", "Automations");
+  (await wait(() => button("Watcher"))).click();
+  await wait(() => get(".phone-page-bar")?.textContent?.includes("Watcher"));
+  const up = () => {
+    expect(all("button[aria-label^=Back]")).toHaveLength(1);
+    get(".phone-page-bar [aria-label=Back]")!.click();
+  };
+  up();
+  await at("Automations");
+  await back();
+  await at("Inbox");
+  await go(",", "Settings");
+  const field = await wait(() => all(".bset-form input").find(i => (i as HTMLInputElement).value === "east"));
+  Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(field, "east 2");
+  field.dispatchEvent(new Event("input", { bubbles: true }));
+  await settled(30);
+  up();
+  await wait(() => get("[role=alertdialog]"));
+  await answer("Cancel");
+  expect((field as HTMLInputElement).value).toBe("east 2");
+  up();
+  await wait(() => get("[role=alertdialog]"));
+  await answer("Discard");
+  await at("Inbox");
+});

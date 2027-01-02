@@ -95,7 +95,8 @@ beforeEach(() => {
   phone("Mozilla/5.0 (Linux; Android 10; K) Chrome/144");
 });
 afterEach(async () => {
-  await act(async () => root.unmount());
+  // Unmount closes layers through history.go. Let those steps land on this test’s history.
+  await doing(() => root.unmount());
   document.body.replaceChildren();
   phone(agent);
 });
@@ -155,4 +156,20 @@ test("a narrow computer window and an iPhone get no CloseWatcher; Back still can
   await esc();
   expect(open()).toBe("form + question");
   expect(most).toBe(0);
+});
+
+test("Android: a chat opened without a touch has separate Back steps for the chat and list", async () => {
+  const { openBackEntry } = await import("./backEntry");
+  await load();
+  const closed: string[] = [];
+  const list = openBackEntry(() => closed.push("list"), true, false, undefined, true);
+  const chat = openBackEntry(() => closed.push("chat"), true, false, undefined, true);
+  // Both entries need addresses, even before the first touch (reload, alerts and ticket links).
+  expect(at).toBe(3);
+  await back();
+  expect(closed).toEqual(["chat"]);
+  await back();
+  expect([closed, at, left]).toEqual([["chat", "list"], 1, false]);
+  chat();
+  list();
 });

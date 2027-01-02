@@ -1,3 +1,4 @@
+import { usePhoneDetail } from "../../app/PhonePage";
 // The Team page: three tabs, Teammates, Squads and Defaults. Teammates is a card each (TeammateList.tsx); a card opens
 // that teammate at full width (TeammatePage.tsx) with a way back to the cards. Every change goes through a sheet
 // (TeamSheets.tsx, RunsOnSheet.tsx). Squads lists who joins a huddle and the past huddles below; Defaults
@@ -164,6 +165,7 @@ export function TeamPage({ onDirty, slug, boardName, request, onPlace, onStartHu
   const openAccounts = (name: string) => { setErr(null); setAccountsOf(name); setScope(""); setView("defaults"); };
   const backToMate = () => ask.leave(() => { setErr(null); openMate(accountsOf!, direct, true); });
   // `keep`: a ticket opened from the teammate carries it, so a dialog closing over that ticket doesn't close the teammate.
+  const sharedHeader = usePhoneDetail();
   useBackEntry((showPage || !!fromMate) && !direct, back, { keep: true });
   useBackEntry(!!fromMate, backToMate, { keep: true });
   const place = showPage && !proposal ? selected : null;
@@ -326,7 +328,7 @@ export function TeamPage({ onDirty, slug, boardName, request, onPlace, onStartHu
       )}
       {err && <p className="tp-alert tp-pad-s" role="alert">{err}</p>}
 
-      {fromMate && <div className="bset-back"><button type="button" className="tp-back" onClick={backToMate}><ChevronLeftIcon size={16} /> @{mates.find((m) => m.name === fromMate)?.handle ?? fromMate}</button></div>}
+      {fromMate && !sharedHeader && <div className="bset-back"><button type="button" className="tp-back" onClick={backToMate}><ChevronLeftIcon size={16} /> @{mates.find((m) => m.name === fromMate)?.handle ?? fromMate}</button></div>}
       {view === "defaults" && <TeamDefaults key={`${slug}/${fromMate ?? ""}`} openAccounts={!!fromMate} slug={slug} scope={scope} onScope={setScope} reload={reload} onDirty={setDefaultsDirty} onAddTeammate={addTeammate} />}
       {view === "teammates" && (
         team === null ? <LoadState error={listError} onRetry={retryList} rows={4} className="tm-loading" />
@@ -341,7 +343,7 @@ export function TeamPage({ onDirty, slug, boardName, request, onPlace, onStartHu
             <TeammateList key={slug} slug={slug} mates={mates} hidden={showPage} editing={!!edit} selected={selected} onPick={pick} onAdd={addTeammate} />
             {showPage && (
               <div className="tp-side"><div className="tp-in">
-                <button type="button" className="tp-back" onClick={back}><ChevronLeftIcon size={16} /> All teammates</button>
+                {!sharedHeader && <button type="button" className="tp-back" onClick={back}><ChevronLeftIcon size={16} /> All teammates</button>}
                 {proposal ? (
                   <TeammateEditor key={proposal.isNew ? "new" : proposal.draft.name} slug={slug} boardName={boardName} initial={proposal.draft} isNew={proposal.isNew}
                     scope={proposal.scope} ais={gallery?.ais ?? null} current={presets?.find((p) => p.name === proposal.draft.name) ?? null} taken={mates.map((p) => p.name)}

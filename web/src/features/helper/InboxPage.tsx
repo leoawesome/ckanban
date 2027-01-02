@@ -60,7 +60,7 @@ export function InboxPage({ onSetupPush, rows, alerts, focusRequest, onFocusTake
   return (
     <main className="phone-inbox" ref={page} aria-labelledby="phone-inbox-title">
       <h2 id="phone-inbox-title" className="sr-only">Inbox</h2>
-      {helper?.status?.on && <div className="phone-inbox-status"><HelperStatusLine status={helper.status} reach={false} compact bare={!ready || alertsFailed} total={total} /></div>}
+      {helper?.status?.on && (!phone || helper.status.problem || helper.status.paused) && <div className="phone-inbox-status"><HelperStatusLine status={helper.status} reach={false} compact bare={phone || !ready || alertsFailed} total={total} /></div>}
       {/* Only beside tickets that loaded: while those fail too, their own line below says both. */}
       {ready && alertsFailed && (
         <LoadNotice retrying={alerts.state === "retrying"} onRetry={alerts.retry}>

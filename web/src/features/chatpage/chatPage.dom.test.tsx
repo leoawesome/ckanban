@@ -78,6 +78,7 @@ async function open(o: { phone?: boolean; covered?: boolean } = {}) {
   }
   const render = (phone: boolean) => root.render(createElement(TicketLinkContext.Provider, { value: boardLinks }, createElement(Host, { phone }), createElement(Toaster)));
   render(!!o.phone);
+  if (o.phone) (await until(() => document.querySelector<HTMLButtonElement>(".chatp-lead"))).click();
   await until(() => document.querySelector(".chatp textarea"), 5000);
   await settled();
   return render;
@@ -258,9 +259,9 @@ test("a home board is a heading in the list and stands in the header, on a phone
   root.unmount(); document.body.innerHTML = "";
   root = createRoot(document.body.appendChild(document.createElement("div")));
   await open({ phone: true });
-  const top = document.querySelector<HTMLElement>(".chatp-open")!;
-  expect(top.querySelector("small")!.textContent).toBe("Main · Flower shop · Opus 5.6");
-  expect(top.getAttribute("aria-label")).toBe("Teammates. Open: Pip, main teammate, Opus 5.6, at home on Flower shop");
+  const top = document.querySelector<HTMLElement>(".chatp-back")!;
+  expect(top.parentElement!.querySelector("small")!.textContent).toBe("Main · Flower shop · Opus 5.6");
+  expect(top.getAttribute("aria-label")).toBe("Back to teammates");
 });
 
 test("a model nobody chose is named in the header, with a title that says it is the default", async () => {
@@ -404,18 +405,18 @@ test("+ opens the new teammate window at once", async () => {
   expect(button("Add teammate")).toBeDefined();
 });
 
-test("on a phone the button names who is open and counts the others' news; the sheet switches the chat", async () => {
+test("on a phone Back counts the others' news and the list switches the chat", async () => {
   chats = [mate(PIP, "Pip", { fresh: 5 }), mate(MOSS, "Moss", { fresh: 2 })];
   await open({ phone: true });
-  const top = document.querySelector<HTMLElement>(".chatp-open")!;
-  expect(top.getAttribute("aria-label")).toBe("Teammates. Open: Pip, main teammate, Opus 5.6. 2 new from others");
-  expect(top.querySelector("small")!.textContent).toBe("Main · Opus 5.6");
+  const top = document.querySelector<HTMLElement>(".chatp-back")!;
+  expect(top.getAttribute("aria-label")).toBe("Back to teammates. 2 new from others");
+  expect(top.parentElement!.querySelector("small")!.textContent).toBe("Main · Opus 5.6");
   expect(document.querySelector(".chatp-mate")).toBeNull();
   top.click();
-  (await until(() => document.querySelectorAll<HTMLElement>(".modal .chatp-mate")[1])).click();
+  (await until(() => document.querySelectorAll<HTMLElement>(".chatp-directory .chatp-mate")[1])).click();
   await until(() => place.bot === MOSS);
   expect(document.querySelector(".modal")).toBeNull();
-  document.querySelector<HTMLElement>(".chatp-open")!.click();
+  document.querySelector<HTMLElement>(".chatp-back")!.click();
   (await until(() => button("New teammate"))).click();
   await until(() => button("Add teammate"));
   expect(document.querySelectorAll(".modal")).toHaveLength(1);
@@ -1391,8 +1392,8 @@ test("on a phone the button has the dot for a new reply of another, and says who
   const ROSA = "c".repeat(32);
   chats = [mate(PIP, "Pip"), mate(MOSS, "Moss", { last: lastSaid(1), seenAt: null })];
   await open({ phone: true });
-  const top = () => document.querySelector<HTMLElement>(".chatp-open")!;
-  const label = "Teammates. Open: Pip, main teammate, Opus 5.6";
+  const top = () => document.querySelector<HTMLElement>(".chatp-back")!;
+  const label = "Back to teammates";
   expect(top().getAttribute("aria-label")).toBe(`${label}. New reply from Moss`);
   expect(top().querySelector(".chatp-newreply")).not.toBeNull();
   chats = [...chats, mate(ROSA, "Rosa", { last: lastSaid(1), seenAt: null })];
@@ -2033,19 +2034,21 @@ test("phone keeps All tickets reachable with only work in progress", async () =>
   all = [ticket("Menu", "working")];
   await open({ phone: true });
   expect(document.querySelector(".waiting-btn")).toBeNull();
-  document.querySelector<HTMLButtonElement>(".chatp-open")!.click(); await settled();
-  const row = document.querySelector<HTMLButtonElement>(".chatp-sheet .chatp-tickets")!;
+  document.querySelector<HTMLButtonElement>(".chatp-back")!.click(); await settled();
+  const row = document.querySelector<HTMLButtonElement>(".chatp-directory .chatp-tickets")!;
   expect(row.textContent).toContain("1 working");
   row.click();
   await until(() => document.querySelector(".chatp-sheet .chatp-go"));
 });
 
-test("settings follows the open teammate in the phone list", async () => {
+test("the phone settings sheet has search, fresh start and teammate settings", async () => {
   chats.push(mate(MOSS, "Moss"));
   await open({ phone: true });
-  document.querySelector<HTMLButtonElement>(".chatp-open")!.click(); await settled();
-  const row = document.querySelector<HTMLButtonElement>(".chatp-mate[aria-current] + button")!;
-  expect(row.textContent).toContain("Pip's settings");
+  button("Chat settings").click();
+  await settled();
+  const rows = document.querySelectorAll<HTMLButtonElement>(".modal .tp-ln");
+  expect([...rows].map(r => r.querySelector(".tp-ln-t")?.textContent)).toEqual(["Search messages", "Start fresh", "Pip's settings"]);
+  const row = rows[2];
   row.click();
   await until(() => opened.length);
   expect(opened).toEqual([PIP]);

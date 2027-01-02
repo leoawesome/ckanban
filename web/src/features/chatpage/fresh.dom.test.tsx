@@ -61,7 +61,7 @@ async function open(phone = false) {
   if (phone) window.happyDOM.setInnerWidth(390);
   function Host() {
     const page = useChatPage();
-    const [p, set] = useState(NO_PLACE);
+    const [p, set] = useState(phone ? { ...NO_PLACE, bot: PIP } : NO_PLACE);
     place = p; setPlace = set;
     return createElement(ChatPage, { page, phone, covered: false, place: p, onPlace: set, onOpenTicket: () => {}, onOpenTeammate: () => {}, web: false, onCloseWeb: () => {} } as any);
   }

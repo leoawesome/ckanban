@@ -358,8 +358,9 @@ test("phone chat Back keeps the current routine and list position", async () => 
     window.happyDOM.setInnerWidth(390);
     await find(".phone-nav");
     list.scrollTop = 250;
-    // From Schedules a chat opens from the top bar search.
-    (await find('[aria-label="Search tickets and actions"]')).click();
+    // Schedules keeps the command shortcut without a second search button.
+    expect(document.querySelector('[aria-label="Search tickets and actions"]')).toBeNull();
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "k", metaKey: true }));
     const chat = () => [...document.querySelectorAll<HTMLElement>(".cmdbar [role=option]")].find((b) => b.textContent?.startsWith("Chat with "));
     (await until(chat, undefined, "a Chat with row in the command bar")).click();
     (await find('.ask-route [aria-label="Back to Schedules"]')).click();

@@ -198,9 +198,12 @@ const openChat = async () => {
   await start("#/east");
   await wait(() => [...document.querySelectorAll(".rail button, .phone-nav button")].some((b) => b.textContent?.includes("Chat")));
   if (window.innerWidth > 720) { press("g"); press("h"); }
-  else [...document.querySelectorAll<HTMLElement>(".phone-nav button")].find((b) => b.textContent?.includes("Chat"))!.click();
+  else {
+    chatTab();
+    (await wait(() => get(".chatp-lead"))).click();
+  }
   await shows("Pip");
-  await address("#/~chat");
+  await address(window.innerWidth > 720 ? "#/~chat" : `#/~chat/${PIP}`);
 };
 
 for (const [board, id, title] of [["west", "t_two", "Garnet"], ["east", "t_one", "Opal"]]) {
@@ -272,9 +275,11 @@ test("phone: a ticket found from the page opens over it, and Back returns to the
   await address("#/west/t_two");
   await wait(panel);
   history.back();
-  await address("#/~chat");
+  await address(`#/~chat/${PIP}`);
   await wait(() => !panel());
   expect([chatWith(), sheet()]).toEqual(["Chat with Pip", null]);
+  history.back();
+  await wait(list);
   history.back();
   await address("#/east");
 });
@@ -290,10 +295,12 @@ test("phone: Back from a ticket of the sheet is the sheet at its place, then the
   expect(sheet()).toBeNull();
   history.back();
   await wait(sheet, 3000, "the sheet again");
-  expect([location.hash, panel(), sheet()!.scrollTop]).toEqual(["#/~chat", null, 120]);
+  expect([location.hash, panel(), sheet()!.scrollTop]).toEqual([`#/~chat/${PIP}`, null, 120]);
   history.back();
   await wait(() => !sheet());
-  expect([location.hash, chatWith()]).toEqual(["#/~chat", "Chat with Pip"]);
+  expect([location.hash, chatWith()]).toEqual([`#/~chat/${PIP}`, "Chat with Pip"]);
+  history.back();
+  await wait(list);
   history.back();
   await address("#/east");
   expect(chatWith()).toBeNull();
@@ -314,7 +321,7 @@ test("phone: a ticket opened from the chat returns to the chat, also after one f
   history.back();
   await wait(() => !panel());
   await settled(50);
-  expect([location.hash, sheet()]).toEqual(["#/~chat", null]);
+  expect([location.hash, sheet()]).toEqual([`#/~chat/${PIP}`, null]);
 });
 
 test("phone: Back from settings returns to the chat opened by a direct link over #/", async () => {
@@ -329,8 +336,8 @@ test("phone: Back from settings returns to the chat opened by a direct link over
   }) as unknown as typeof fetch;
   await start(`#/~chat/${MOSS}`);
   await shows("Moss");
-  get(".chatp-open")!.click();
-  (await wait(() => get(".chatp-mates-list .tp-ln"))).click();
+  get("[aria-label='Chat settings']")!.click();
+  (await wait(() => phoneButton(".modal .tp-ln", "Moss's settings"))).click();
   await address("#/east");
   expect((await wait(() => get(".tp-switch .on"))).textContent).toBe("Settings");
   get(".tp-switch button")!.click();
@@ -365,7 +372,7 @@ test("phone: first visit to a teammate's own board keeps the ticket sheet's retu
   await address(`#/${own}/t_two`);
   await wait(panel, 3000);
   history.back();
-  await address("#/~chat");
+  await address(`#/~chat/${PIP}`);
   await wait(sheet, 2000, "the list after the first visit");
   expect(sheet()!.scrollTop).toBe(60);
 });
@@ -393,7 +400,7 @@ for (const via of ["link", "alert"]) {
     ["Automations", ".routine-page .segmented [aria-pressed=true]"], ["Team", ".team-page[aria-label=Team]"],
     ["Memory", ".team-page[aria-label=Memory]"], ["Dreaming", ".team-page[aria-label=Dreaming]"],
     ["Connections", ".connections-page"], ["Board settings", ".settings-page"],
-    ["Quick chat", ".app.ask-route"], ["Board", ".board"], ["Chat", ".chatp-chat"],
+    ["Quick chat", ".app.ask-route"], ["Board", ".board"], ["Chat", ".chatp-mates-list"],
   ]) test(`phone: chat ${via} from ${name} keeps the return page`, async () => {
     window.happyDOM.setInnerWidth(390);
     await start("#/east");
@@ -422,6 +429,9 @@ for (const via of ["link", "alert"]) {
     await address(`#/~chat/${MOSS}`);
     history.back();
     await settled(60);
+    expect([location.hash, !!list()]).toEqual(["#/~chat", true]);
+    history.back();
+    await settled(60);
     expect([location.hash, chatWith(), name === "Chat" ? !!get(".board") : here()]).toEqual(["#/east", null, true]);
   });
 
@@ -439,3 +449,79 @@ for (const via of ["link", "alert"]) {
     expect([field.isConnected, field.value, location.hash, chatWith(), !!get("[role=alertdialog]")]).toEqual([true, "east 2", "#/east", null, false]);
   });
 }
+
+const chatTab = () => phoneButton(".phone-nav button", "Chat")!.click();
+const list = () => get(".chatp-mates-list");
+for (const via of ["list", "alert", "search", "reload"]) test(`phone steps from ${via} through list to previous page`, async () => {
+  window.happyDOM.setInnerWidth(390);
+  await start("#/east");
+  if (via === "alert") {
+    phoneButton(".phone-nav button", "Inbox")!.click();
+    await wait(() => get(".phone-inbox"));
+    worker.dispatchEvent(new MessageEvent("message", { data: { type: "open", hash: `#/~chat/${MOSS}` } }));
+  } else if (via === "reload") {
+    typed(`#/~chat/${MOSS}`);
+    await shows("Moss");
+    await settled(40);
+    await reload();
+  } else {
+    if (via === "search") await search("Open Chat", "Open Chat");
+    else chatTab();
+    await settled(80);
+    expect(!!list()).toBe(true);
+    get(".chatp-mate:not(.chatp-lead)")!.click();
+  }
+  await shows("Moss");
+  await settled(40);
+  history.back();
+  await settled(80);
+  expect([!!list(), location.hash, chatWith()]).toEqual([true, "#/~chat", null]);
+  history.back();
+  await wait(() => get(via === "alert" ? ".phone-inbox" : ".board"));
+});
+
+test("phone steps leave unread chats alone until opened", async () => {
+  window.happyDOM.setInnerWidth(390);
+  const read = globalThis.fetch, loads = new Set<string>(), seen = new Set<string>();
+  globalThis.fetch = (async (path: string) => {
+    const url = new URL(path, location.href);
+    if (url.pathname === "/api/chat-page") return Response.json({ on, home: "east", chats:
+      [mate(PIP, "Pip", true), mate(MOSS, "Moss", false)].map(c => ({ ...c, fresh: 2 })), fresh: 4 });
+    const hit = url.pathname.match(/^\/api\/chat-page\/chats\/([^/]+)(\/seen)?$/);
+    if (hit) (hit[2] ? seen : loads).add(hit[1]);
+    return read(path);
+  }) as unknown as typeof fetch;
+  await start("#/east");
+  press("Shift");
+  chatTab();
+  await settled(100);
+  expect([[...loads], [...seen]]).toEqual([[], []]);
+  expect(document.querySelectorAll(".chatp-mate .chatp-fresh")).toHaveLength(2);
+  expect(get(".chatp-mate[aria-current]")).toBeNull();
+  get(".chatp-mate:not(.chatp-lead)")!.click();
+  await shows("Moss");
+  press("Shift");
+  await wait(() => seen.has(MOSS));
+  chatTab();
+  await wait(list);
+  expect([[...loads], [...seen]]).toEqual([[MOSS], [MOSS]]);
+});
+
+test("phone: after a direct chat start, Chat from Inbox still returns to Inbox over #/", async () => {
+  window.happyDOM.setInnerWidth(390);
+  await start(`#/~chat/${PIP}`);
+  await shows("Pip");
+  phoneButton(".phone-nav button", "Inbox")!.click();
+  await wait(() => get(".phone-inbox"));
+  await settled(50);
+  chatTab();
+  await wait(list);
+  get(".chatp-lead")!.click();
+  await shows("Pip");
+  get(".chatp-back")!.click();
+  await wait(list);
+  await settled(50);
+  history.back();
+  await settled(60);
+  expect([!!get(".phone-inbox"), !!get(".board")]).toEqual([true, false]);
+});

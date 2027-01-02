@@ -196,7 +196,7 @@ export function TakerPick({ what, value, takers, people, saved, onPick }: { what
 }
 
 /** Who does one job: every teammate, those who may not with the reason. */
-export function JobSheet({ job, mates, onPick, onClose }: { job: TeammateJob; mates: Teammate[]; onPick: (name: string) => Promise<void>; onClose: () => void }) {
+export function JobSheet({ job, mates, onPick, onClose, title }: { title?: string; job: TeammateJob; mates: Teammate[]; onPick: (name: string) => Promise<void>; onClose: () => void }) {
   const saved = useSavedAvatars();
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
@@ -208,12 +208,12 @@ export function JobSheet({ job, mates, onPick, onClose }: { job: TeammateJob; ma
     try { await onPick(n); } catch (e) { setErr((e as Error).message); setBusy(false); }
   };
   return (
-    <Modal title={`Who does “${job.title}”?`} onClose={onClose} className="tp-sheet">
+    <Modal title={title ?? `Who does “${job.title}”?`} onClose={onClose} className="tp-sheet">
       {job.note && <p className="tp-sub">{job.note}</p>}
       <RadioGroup label="Who does it" className="tp-opts">
         {mates.map((m) => (
           <OptionRow key={m.name} mate={{ ...deskMate(m.name, { ai: m.runsOn.ai, saved }), handle: m.handle ?? m.name }} state={m.canWork ? "plain" : "resting"} picked={m.name === now}
-            sub={restsWords(m) ?? m.does} off={busy ? undefined : jobOff(m, job)}
+            sub={restsWords(m) ?? m.does} off={jobOff(m, job) ?? (busy ? "Saving…" : undefined)}
             onPick={() => void pick(m.name)} />
         ))}
       </RadioGroup>

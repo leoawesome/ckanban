@@ -1,5 +1,5 @@
 // The Chat page: the user talks to one main teammate for all boards, and opens and answers every ticket beside the
-// chat. Computers: teammates, chat, tickets. Phones: the chat, with one row on top that opens the teammates and the tickets.
+// chat. Computers: teammates, chat, tickets. Phones: the list, then a chat.
 // The server's side is contracts/api.md, "Chat page". This file only puts the parts in place.
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { RAIL_W } from "../../app/panelState";
@@ -8,13 +8,13 @@ import { TeamIcon, TicketIcon } from "../../components/icons";
 import { LoadState } from "../../components/formParts";
 import { api, type ChatPageState, type PageQuestion } from "../../lib/api";
 import type { ChatTools } from "./ChatTools";
-import { ChatPane } from "./ChatPane";
+import { ChatPane, EmptyChat } from "./ChatPane";
 import { BrowserPane } from "./BrowserPane";
 import { ColumnEdges } from "./ColumnEdges";
 import { FileLinksProvider, type FilePane, type OpenFile } from "../files/FileViewer";
 import { placeForPages } from "../webview/openInApp";
 import type { AskedAt, ChatPlace, TicketToOpen } from "./place";
-import { othersNews, TeammateButton, TeammateList } from "./TeammateList";
+import { othersNews, PhoneIdentity, TeammateList } from "./TeammateList";
 import { TicketsLine } from "./TicketsLine";
 import { useHomeView } from "./homeView";
 import { MatesContext } from "./ticketWords";
@@ -103,8 +103,8 @@ function Page({ page, state, phone, tools, onMates, web, onWeb, onDirty, covered
   }, [phone, place.ticket]);
   // Without a teammate in the address the main one shows, and stays when another becomes main meanwhile (in another window).
   const first = useRef<string | null>(null);
-  const showing = place.bot ?? first.current;
-  const chat = state.chats.find((c) => c.bot === showing) ?? state.chats[0] ?? null;
+  const showing = place.bot ?? (phone ? null : first.current);
+  const chat = state.chats.find((c) => c.bot === showing) ?? (phone ? null : state.chats[0] ?? null);
   const view = useHomeView(chat, state.chats);
   first.current = place.bot === null ? chat?.bot ?? null : null;
   // Its teammate was taken off the list or deleted: the address says so too.
@@ -165,7 +165,10 @@ function Page({ page, state, phone, tools, onMates, web, onWeb, onDirty, covered
       <span className="chatp-side-label">{sideLabel}</span>{tickets && elsewhere.mark}
     </button>
   );
-  const conversation = <ChatPane key={chat?.bot ?? ""} page={page} chat={chat} phone={phone} top={phone && <TeammateButton {...mates} onSettings={onOpenTeammate} />} side={other} ticket={place.ticket} covered={covered || hidden}
+  const top = phone && chat && <PhoneIdentity chat={chat} page={page} back={() => onPlace({ bot: null, ticket: null })} />;
+  const conversation = phone && !chat
+    ? state.chats.length ? <TeammateList {...mates} phone /> : <EmptyChat page={page} phone onOpenTeammate={onOpenTeammate} />
+    : <ChatPane key={chat?.bot ?? ""} page={page} chat={chat} phone={phone} top={top} side={other} ticket={place.ticket} covered={covered || hidden}
     onOpenTicket={open} asks={place.asks} onAsked={() => onPlace({ ...place, asks: undefined })} onAsks={toAsks} askedAt={askedAt} onAskedAt={() => setAskedAt(null)} onOpenTeammate={onOpenTeammate} />;
   return (
     <MatesContext.Provider value={state.chats}><OpenPageContext.Provider value={onOpenPage}><QuestionsContext.Provider value={questions}><div ref={ref} className={`chatp${phone ? "" : wide ? " wide" : ` narrow side-${side}`}${web || (file && !phone) ? " web" : ""}`}>

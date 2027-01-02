@@ -218,7 +218,7 @@ test("a message's page and one without a board have the bar, and a phone has nei
   document.body.innerHTML = "";
   resetBackEntries();
   answers["/api/profiles"] = boards;
-  await start(".chatp-chat", 390);
+  await start(".chatp-directory", 390);
   expect([get(".chatp-foot"), get(".rail"), !!get(".app.chat-route > .topbar")]).toEqual([null, null, true]);
 });
 
@@ -247,4 +247,13 @@ test("phone Chat keeps its top row above restart and folder notices", async () =
   for (const notice of [strip, get(".banner.warn")!]) {
     expect(get(".chatp-top")!.compareDocumentPosition(notice) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   }
+});
+
+for (const home of ["east", null]) test(`phone: Chat with no teammate ${home ? "offers Team" : "offers the first teammate"}`, async () => {
+  answers["/api/chat-page"] = () => Response.json({ on: true, home, chats: [], fresh: 0 });
+  await start(".chatp-empty", 390);
+  expect(get(".chatp-top")?.textContent).toBe("Chat");
+  expect(get(".chatp-empty b")?.textContent).toBe("No teammate yet");
+  expect(get(".chatp-empty button")?.textContent).toBe(home ? "Open Team" : "Add a teammate");
+  expect(get(".chatp-chat .composer")).toBeNull();
 });

@@ -2,14 +2,13 @@ import { DndContext, DragOverlay, MouseSensor, useDraggable, useDroppable, useSe
 import { boxKey, sharedLabel, useBox } from "../board/sharedDraft";
 import { createContext, useContext, Fragment, useState, type ReactNode } from "react";
 import { afterBackSteps } from "../../app/backEntry";
-import { ChevronDownIcon, GearIcon, PlusIcon, StarIcon } from "../../components/icons";
-import { Modal } from "../../components/Modal";
+import { ChevronLeftIcon, PlusIcon, StarIcon } from "../../components/icons";
+import { PhoneTop } from "./ChatPane";
 import { toast } from "../../components/toast";
 import { api, type PageChat, type PageQuestion, type PageTicket } from "../../lib/api";
 import { reducedMotion } from "../../lib/motion";
 import { fullTime, plainPreview } from "../../lib/time";
 import { AllTicketsRow } from "./TicketsLine";
-import { Line } from "../team/TeammatePage";
 import { BotEditor } from "../team/BotProfile";
 import { byBoard, newReply, oneLine, rowTime } from "./chatRows";
 import { makeMain } from "./makeMain";
@@ -192,11 +191,9 @@ function skipClick() {
   window.addEventListener("mousedown", off, { once: true, capture: true });
 }
 
-/** The main teammate's tile, then the others under their home boards. `settings`: the phone's, where the order stays as long as it shows and nothing
- *  is dragged. */
-function MateRows({ page, chat, tickets, onPick, settings }: Mates & { settings?: ReactNode }) {
+function MateRows({ page, chat, tickets, onPick, phone }: Mates & { phone?: boolean }) {
   const [drag, setDrag] = useState<string | null>(null);
-  const { list, hold } = useSteady(page.state?.chats ?? [], !!settings || drag !== null);
+  const { list, hold } = useSteady(page.state?.chats ?? [], !!phone || drag !== null);
   const sensors = useSensors(useSensor(MouseSensor, ON_MOVE));
   // Who is main shows at once, also while the order holds still.
   const main = list.find((c) => c.main);
@@ -205,21 +202,18 @@ function MateRows({ page, chat, tickets, onPick, settings }: Mates & { settings?
   const rows = (
     <DraftHome.Provider value={page.state?.home ?? ""}><div className={`chatp-mates-list${dragged ? " dragging" : ""}`} {...hold}>
       {main && <MainTile c={main} tickets={tickets} mates={new Set(list.map((c) => c.bot))} open={main.bot === chat?.bot} onPick={onPick} dragged={dragged} />}
-      {main && main.bot === chat?.bot && settings}
       {byBoard(others).map(({ slug, name, chats }) => (
         <Fragment key={slug ?? ""}>
           {name !== null && <h3 className="chatp-others">{name}</h3>}
           {chats.map((c) => (
-            <Fragment key={c.bot}>
-              <MateRow c={c} tickets={tickets} open={c.bot === chat?.bot} onPick={onPick} />
-              {c.bot === chat?.bot && settings}
-            </Fragment>
+            <MateRow key={c.bot} c={c} tickets={tickets} open={c.bot === chat?.bot} onPick={onPick} />
           ))}
         </Fragment>
       ))}
+      {phone && <AllTicketsRow />}
     </div></DraftHome.Provider>
   );
-  if (settings) return rows;
+  if (phone) return rows;
   return (
     <DndContext accessibility={SILENT} sensors={sensors} collisionDetection={underPointer} autoScroll={false}
       onDragStart={(e) => setDrag(String(e.active.id))}
@@ -249,28 +243,22 @@ function NewTeammate({ page, onMade, onClose }: { page: ChatPageData; onMade: (b
   return <BotEditor slug={page.state!.home!} ais={null} onClose={onClose} saved={(id) => void made(id)} />;
 }
 
-/** Computers: the left column. */
-export function TeammateList({ foot, ...mates }: Mates & { /** What stands under the list. */ foot?: ReactNode }) {
+/** The left column on computers, the first screen on phones. */
+export function TeammateList({ foot, phone, ...mates }: Mates & { phone?: boolean; /** What stands under the list. */ foot?: ReactNode }) {
   const [making, setMaking] = useState(false);
+  const add = mates.page.state?.home && <button type="button" className="icon-btn" aria-label="New teammate" title="New teammate" onClick={() => setMaking(true)}><PlusIcon size={phone ? 20 : 16} aria-hidden /></button>;
   return (
-    <nav className="chatp-mates" aria-label="Teammates">
-      <header className="chatp-head">
-        <h2>Teammates</h2>
-        {mates.page.state?.home && <button type="button" className="icon-btn" aria-label="New teammate" title="New teammate" onClick={() => setMaking(true)}><PlusIcon size={16} /></button>}
-      </header>
-      <MateRows {...mates} />
+    <nav className={phone ? "chatp-directory" : "chatp-mates"} aria-label="Teammates">
+      {phone ? <PhoneTop><strong className="tp-grow">Chat</strong>{add}</PhoneTop>
+        : <header className="chatp-head"><h2>Teammates</h2>{add}</header>}
+      <MateRows {...mates} phone={phone} />
       {foot}
       {making && <NewTeammate page={mates.page} onMade={mates.onPick} onClose={() => setMaking(false)} />}
     </nav>
   );
 }
 
-/** Phones: who is open, whether it is the main one, its model, its home board, and how much news the others have or that one of them answered. A tap opens all teammates as a sheet. */
-export function TeammateButton(mates: Mates & { onSettings: (bot: string) => void }) {
-  const [shown, setShown] = useState<"list" | "new" | null>(null);
-  const { page, chat } = mates;
-  if (!chat) return null;
-  const close = () => setShown(null);
+export function PhoneIdentity({ page, chat, back }: { page: ChatPageData; chat: PageChat; back: () => void }) {
   const { mark, words } = othersNews(page.state?.chats ?? [], chat);
   const model = modelWords(chat.runsOn);
   const runs = model && <span title={defaultTitle(chat.runsOn)}>{model}</span>, home = chat.homeBoard?.name;
@@ -278,24 +266,14 @@ export function TeammateButton(mates: Mates & { onSettings: (bot: string) => voi
   const under = (chat.main ? [<span className="chatp-main"><StarIcon size={12} aria-hidden />Main</span>, home, runs] : [runs, home]).filter(Boolean);
   return (
     <>
-      <button type="button" className="chatp-open" aria-haspopup="dialog" onClick={() => setShown("list")}
-        aria-label={`Teammates. Open: ${[chat.label, chat.main && "main teammate", model, chat.homeBoard && `at home on ${chat.homeBoard.name}`].filter(Boolean).join(", ")}${words}`}>
-        <MateFace who={chat.bot} size={32} />
-        <span className="chatp-open-text">
-          <span className="chatp-open-name"><b>{chat.label}</b><ChevronDownIcon size={14} aria-hidden />{mark}</span>
-          {under.length > 0 && <small>{under.map((x, i) => <Fragment key={i}>{i > 0 && " · "}{x}</Fragment>)}</small>}
-        </span>
+      <button type="button" className="icon-btn chatp-back" aria-label={`Back to teammates${words}`} onClick={back}>
+        <ChevronLeftIcon size={20} aria-hidden />{mark}
       </button>
-      {shown === "list" && (
-        <Modal title="Teammates" onClose={close} focusDialog className="chatp-sheet is-mates"
-          beforeClose={<button type="button" className="btn ghost chatp-new" aria-label="New teammate" onClick={() => setShown("new")}><PlusIcon size={16} aria-hidden /> New</button>}>
-          <MateRows {...mates} onPick={(bot) => { close(); afterBackSteps(() => mates.onPick(bot)); }}
-            settings={<Line lead={<GearIcon size={20} aria-hidden />} title={`${chat.label}'s settings`} sub="Name, face, memory, main teammate"
-              onClick={() => { close(); afterBackSteps(() => mates.onSettings(chat.bot)); }} />} />
-          <AllTicketsRow close={close} />
-        </Modal>
-      )}
-      {shown === "new" && <NewTeammate page={page} onMade={mates.onPick} onClose={close} />}
+      <MateFace who={chat.bot} size={32} />
+      <span className="phone-title">
+        <b>{chat.label}</b>
+        {under.length > 0 && <small>{under.map((x, i) => <Fragment key={i}>{i > 0 && " · "}{x}</Fragment>)}</small>}
+      </span>
     </>
   );
 }

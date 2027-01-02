@@ -1,4 +1,7 @@
 // One teammate's chat: who it is with, what was said, and the message box.
+import { Modal } from "../../components/Modal";
+import { afterBackSteps } from "../../app/backEntry";
+import { Line } from "../team/TeammatePage";
 import { createPortal } from "react-dom";
 import { PhoneChatHeader } from "./ChatTools";
 import { ChatName } from "../ticket/DeskName";
@@ -55,20 +58,25 @@ const whereWords = ({ main, homeBoard, does }: PageChat) =>
   homeBoard ? `${main ? "your main teammate, " : ""}at home on ${homeBoard.name}`
     : main ? "your main teammate, on all boards" : does || "works on all your boards";
 
-function PhoneTop({ children }: { children: ReactNode }) {
+export function PhoneTop({ children }: { children: ReactNode }) {
   const host = useContext(PhoneChatHeader);
   const row = <div className="chatp-top">{children}</div>;
   return host ? createPortal(row, host) : row;
 }
 
 export function ChatPane(props: ChatPaneProps) {
-  const { chat, page, top, onOpenTeammate } = props;
+  const { chat, page, phone, onOpenTeammate } = props;
   const home = page.state?.home ?? null;
-  const [adding, setAdding] = useState(false);
   if (chat && home) return <MateChat {...props} chat={chat} home={home} />;
+  return <EmptyChat page={page} phone={phone} onOpenTeammate={onOpenTeammate} />;
+}
+
+export function EmptyChat({ page, phone, onOpenTeammate }: Pick<ChatPaneProps, "page" | "phone" | "onOpenTeammate">) {
+  const home = page.state?.home;
+  const [adding, setAdding] = useState(false);
   return (
     <section className="chatp-chat" aria-label="Chat">
-      {top && <PhoneTop>{top}</PhoneTop>}
+      {phone && <PhoneTop><strong>Chat</strong></PhoneTop>}
       <div className="chatp-empty">
         <b>No teammate yet</b>
         <p>{home ? "Add a teammate first. The one your boards start with is your main teammate here, until you pick another."
@@ -104,7 +112,7 @@ function MateChat({ page, chat, home, phone, top, side, ticket, covered, onOpenT
   }, [phone, chat.label, side]);
   // Kept here, so the "New" line is still there after a look at a found message.
   const newFrom = useNewFrom(chat);
-  const [dialog, setDialog] = useState<"edit" | "search" | "rules" | null>(null);
+  const [dialog, setDialog] = useState<"menu" | "edit" | "search" | "rules" | null>(null);
   const [hit, setHit] = useState<ChatSearchHit | null>(null);
   // The question stands in the chat as it goes on.
   useEffect(() => { if (asks) setHit(null); }, [asks]);
@@ -130,18 +138,23 @@ function MateChat({ page, chat, home, phone, top, side, ticket, covered, onOpenT
   const model = modelWords(chat.runsOn);
   const edit = () => setDialog("edit");
   const settings = `${chat.label}'s settings`;
-  const size = phone ? 20 : 16;
+  const choose = (run: () => void) => {
+    setDialog(null);
+    afterBackSteps(run);
+  };
   const actions = (
     <>
-      <button type="button" className="icon-btn" aria-label="Search older messages" title="Search older messages" onClick={() => setDialog("search")}><SearchIcon size={size} aria-hidden /></button>
-      {!hit && <button type="button" className="icon-btn" aria-label="Start fresh" title="Start fresh" onClick={() => freshen.current()}><RefreshIcon size={size} aria-hidden /></button>}
+      <button type="button" className="icon-btn" aria-label="Search older messages" title="Search older messages" onClick={() => setDialog("search")}><SearchIcon size={16} aria-hidden /></button>
+      {!hit && <button type="button" className="icon-btn" aria-label="Start fresh" title="Start fresh" onClick={() => freshen.current()}><RefreshIcon size={16} aria-hidden /></button>}
     </>
   );
   return (
     <section className="chatp-chat" aria-label={`Chat with ${chat.label}`}>
       <ChatTeammate.Provider value={{ handle: chat.bot, name: chat.label }}>
         {phone ? (
-          <PhoneTop>{top}{actions}</PhoneTop>
+          <PhoneTop>{top}
+            <button type="button" className="icon-btn" aria-label="Chat settings" aria-haspopup="dialog" aria-expanded={dialog === "menu"} onClick={() => setDialog("menu")}><GearIcon size={20} aria-hidden /></button>
+          </PhoneTop>
         ) : (
           <header ref={header} className="chatp-head chatp-who">
             <div className="chatp-who-text">
@@ -163,6 +176,11 @@ function MateChat({ page, chat, home, phone, top, side, ticket, covered, onOpenT
             : <LiveChat chat={chat} home={home} data={data} newFrom={newFrom} phone={phone} covered={covered} current={current} onOpenTicket={onOpenTicket} asks={asks} onAsked={onAsked} onAsks={onAsks} onChange={change} freshen={freshen} spot={spot} onSpotEnd={() => setSpot(null)} />}
         </div></TicketLinkContext.Provider></ChatName.Provider>
       </ChatTeammate.Provider>
+      {dialog === "menu" && <Modal title={chat.label} className="tp-sheet" focusDialog onClose={() => setDialog(null)}>
+        <Line lead={<SearchIcon size={20} aria-hidden />} title="Search messages" sub="Find something from this chat" onClick={() => setDialog("search")} />
+        {!hit && <Line lead={<RefreshIcon size={20} aria-hidden />} title="Start fresh" sub="New conversation; you can undo it" onClick={() => choose(freshen.current)} />}
+        <Line lead={<GearIcon size={20} aria-hidden />} title={settings} sub="Name, face, memory, main teammate" onClick={() => choose(() => onOpenTeammate(chat.bot))} />
+      </Modal>}
       {dialog === "edit" && <EditAppearance key={chat.bot} slug={home} id={chat.bot} onSaved={page.reload} onClose={() => setDialog(null)} />}
       {dialog === "search" && <ChatSearch chat={chat} onClose={() => setDialog(null)} onPick={(h) => { setDialog(null); setHit(h); }} />}
       {dialog === "rules" && <ChatRulesDialog chat={chat} onClose={() => setDialog(null)} />}
