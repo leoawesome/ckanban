@@ -214,6 +214,12 @@ test("the answered form, and one taken back unsent, show tiles that open large, 
   expect(el(".qa-unsent img").getAttribute("src")).toBe(src(1));
 });
 
+test("a computer keeps one picture button beside the words", async () => {
+  await show();
+  expect(all(".qbox-line > .qother + .qbox-add").map(b => b.getAttribute("aria-label"))).toEqual(["Add a picture"]);
+  expect(all(".qbox-tools, .qbox-add")).toHaveLength(1);
+});
+
 test("only a touch phone gets a camera beside the answer's gallery, and photos wait for Send", async () => {
   Object.defineProperty(window.navigator, "maxTouchPoints", { value: 0, configurable: true });
   try {
@@ -222,6 +228,10 @@ test("only a touch phone gets a camera beside the answer's gallery, and photos w
     Object.defineProperty(window.navigator, "maxTouchPoints", { value: 1 });
     await show({}, 391);
     const camera = el('.qbox [aria-label="Take a photo"]');
+    const row = el(".qbox-line > .qother + .qbox-tools");
+    expect(row?.firstElementChild === camera).toBe(true);
+    await click(row);
+    expect(document.activeElement === el(".qother")).toBe(true);
     expect(camera?.nextElementSibling?.getAttribute("aria-label")).toBe("Add a picture");
     expect(el(".qbox input:not([capture])").getAttribute("accept")).toBe("image/*");
     await type("This size");

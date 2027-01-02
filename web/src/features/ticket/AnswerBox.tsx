@@ -22,7 +22,7 @@ export interface BoxPictures {
 
 /**
  * A free-text answer box of the question form: grows to about 6 lines, then scrolls. Enter runs `onEnter`, Shift+Enter
- * adds a new line, and nothing fires while an IME is composing. The buttons on its right add pictures (so do a paste
+ * adds a new line, and nothing fires while an IME is composing. The buttons add pictures (so do a paste
  * and a drop on the box); they stand as tiles under the words.
  */
 export function AnswerBox({ value, onChange, onEnter, autoFocus, disabled, placeholder, label, className = "", inputRef, pictures }: {
@@ -42,7 +42,6 @@ export function AnswerBox({ value, onChange, onEnter, autoFocus, disabled, place
   const picker = useRef<HTMLInputElement>(null);
   const button = useRef<HTMLButtonElement>(null);
   const [over, setOver] = useState(false);
-  useLayoutEffect(() => autoGrow(ref.current, 6), [value]);
   const { photos, uploads, error } = pictures;
   const add = (list: FileList | File[] | null | undefined) => {
     const files = Array.from(list ?? []);
@@ -50,6 +49,13 @@ export function AnswerBox({ value, onChange, onEnter, autoFocus, disabled, place
     return files.length > 0;
   };
   const camera = useCamera(add);
+  const stacked = !!camera;
+  useLayoutEffect(() => autoGrow(ref.current, 6), [value, stacked]);
+  const gallery = (
+    <button ref={button} type="button" className="qbox-add" disabled={disabled} aria-label="Add a picture" title="Add a picture" onClick={() => picker.current?.click()}>
+      <ImageIcon size={20} />
+    </button>
+  );
   const remove = (token: string) => {
     const src = photos.find((p) => photoMarkdown(p) === token);
     if (src) pictures.remove(src);
@@ -69,7 +75,7 @@ export function AnswerBox({ value, onChange, onEnter, autoFocus, disabled, place
         e.preventDefault();
         add(e.dataTransfer.files);
       }}>
-      <div className="qbox-line">
+      <div className={stacked ? "qbox-line stacked" : "qbox-line"}>
         <textarea ref={(el) => { ref.current = el; if (inputRef) inputRef.current = el; }} rows={1} autoFocus={autoFocus} disabled={disabled}
           className={`qother ${className}`} value={value} placeholder={placeholder} aria-label={label}
           onChange={(e) => onChange(e.target.value)}
@@ -80,14 +86,16 @@ export function AnswerBox({ value, onChange, onEnter, autoFocus, disabled, place
               if (!e.repeat) onEnter();
             }
           }} />
-        {camera && (
-          <button type="button" className="qbox-add" disabled={disabled} aria-label="Take a photo" title="Take a photo" onClick={camera}>
-            <CameraIcon size={20} />
-          </button>
-        )}
-        <button ref={button} type="button" className="qbox-add" disabled={disabled} aria-label="Add a picture" title="Add a picture" onClick={() => picker.current?.click()}>
-          <ImageIcon size={20} />
-        </button>
+        {camera ? (
+          <div className="qbox-tools" onClick={(e) => {
+            if (e.target === e.currentTarget && !disabled) ref.current?.focus();
+          }}>
+            <button type="button" className="qbox-add" disabled={disabled} aria-label="Take a photo" title="Take a photo" onClick={camera}>
+              <CameraIcon size={20} />
+            </button>
+            {gallery}
+          </div>
+        ) : gallery}
         {/* No `capture` on the gallery input: the phone then offers its library too. */}
         <input ref={picker} type="file" accept={PHOTO_ACCEPT} multiple hidden tabIndex={-1}
           onChange={(e) => {

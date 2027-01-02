@@ -3236,12 +3236,16 @@ p.waiting-jobs-note { margin: 0; font-size: var(--fs-sm); }
 .qopt-row .qopt { flex: 1; min-width: 0; }
 .qpreview { flex: none; border: 1px solid var(--border); background: var(--bg); color: var(--accent-text); border-radius: var(--r-md); padding: 0 var(--sp-4); font-size: var(--fs-sm); font-weight: 600; cursor: pointer; }
 .qpreview:hover { border-color: var(--accent); }
-/* The form's text boxes (AnswerBox.tsx): the frame is .qbox; in it the words with the picture button on their right, and
+/* The form's text boxes (AnswerBox.tsx): inside .qbox the picture button sits beside the words unless there is
+   a camera too. Then both buttons sit below the words, with
    the pictures as tiles under them. "Or type your own" looks picked while it holds something, also beside a picked option. */
 .qbox { min-width: 0; border: 1px solid var(--border-strong); border-radius: var(--r-md); background: var(--bg); }
 .qbox.on { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
 .qbox:has(.qother:focus), .qbox.drop-target { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
 .qbox-line { display: flex; align-items: flex-end; }
+.qbox-line.stacked { display: block; }
+.qbox-line.stacked .qother { width: 100%; padding-right: var(--sp-4); }
+.qbox-tools { display: flex; justify-content: flex-end; cursor: text; }
 .qother { flex: 1; min-width: 0; min-height: var(--tap); font-size: var(--fs-sm); display: block; resize: none; line-height: 1.45; padding: var(--sp-4) 0 var(--sp-4) var(--sp-4); }
 .qother, .qother:focus { border: 0; background: none; box-shadow: none; }
 .qbox-add { flex: none; display: grid; place-items: center; width: var(--tap); height: var(--tap); padding: 0; border: 0; border-radius: var(--r-md); background: none;
