@@ -19,13 +19,20 @@ afterEach(() => {
 
 test("late words keep the original draft's recipient and leave other chats alone", () => {
   const data = new Map<string, string>();
-  const store = { getItem: (k: string) => data.get(k), setItem: (k: string, v: string) => data.set(k, v) } as Storage;
+  const store: Storage = {
+    get length() { return data.size; },
+    key: i => Array.from(data.keys())[i] ?? null,
+    clear: () => data.clear(),
+    getItem: k => data.get(k) ?? null,
+    setItem: (k, v) => { data.set(k, v); },
+    removeItem: k => { data.delete(k); },
+  };
   replace(globalThis, "localStorage", store);
   save(store, "a", { typed: "Before", face: "baker" });
   save(store, "b", "New");
   saveWords("a", "你好");
-  expect(loadSaved(store, "a")).toEqual({ typed: "Before 你好", face: "baker" });
-  expect(loadSaved(store, "b")).toBe("New");
+  expect(loadSaved<{ typed: string; face: string }>(store, "a")).toEqual({ typed: "Before 你好", face: "baker" });
+  expect(loadSaved<string>(store, "b")).toBe("New");
   expect(appendWords("One\n", "two")).toBe("One\ntwo");
   expect(appendWords("One", "")).toBe("One");
 });

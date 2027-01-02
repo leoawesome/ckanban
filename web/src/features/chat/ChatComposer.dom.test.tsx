@@ -464,3 +464,60 @@ test("the phone + menu opens a single-shot camera only with touch and leaves the
     Reflect.deleteProperty(window.navigator, "maxTouchPoints");
   }
 });
+
+function Actions({ draft = "", running = false, sending = false, uploading = false, aside = false, shared = false, send = () => {} }) {
+  const images = useImagePaste(() => {}, "inline", { key: "actions", text: draft });
+  return createElement(ChatComposer, {
+    images: { ...images, uploading }, target: useRef<HTMLTextAreaElement>(null), phone: true,
+    field: { placeholder: "Steer System Architect…" }, draft, setDraft: () => {},
+    speechDraft: shared ? undefined : () => {}, running, stopping: false, onStop: () => {}, onSend: send,
+    sendOff: sending, hint: null, context: null, aside: aside ? { off: () => {}, busy: sending } : null,
+  });
+}
+const showActions = (props: Parameters<typeof Actions>[0]) => act(() => root.render(createElement(Actions, props)));
+const buttons = () => Array.from(document.querySelectorAll<HTMLButtonElement>(".composer-actions button"));
+
+test("one action for the draft, plus Stop only while working with an empty box", () => {
+  const labels = (props: Parameters<typeof Actions>[0]) => {
+    showActions(props);
+    return buttons().map(b => b.getAttribute("aria-label"));
+  };
+  expect(labels({})).toEqual(["Speak your message"]);
+  for (const draft of ["hello", "![image](/api/attachments/0123456789abcdef0123456789abcdef.png)", "[file](/api/attachments/0123456789abcdef0123456789abcdef.txt)"]) {
+    expect(labels({ draft })).toEqual(["Send"]);
+    expect(labels({ draft, running: true })).toEqual(["Send"]);
+  }
+  expect(labels({ running: true, draft: " " })).toEqual(["Speak your message", expect.stringMatching(/^Stop /)]);
+  expect(labels({ running: true, aside: true })).toEqual(["Speak your message"]);
+  expect(labels({ running: true, aside: true, draft: "why" })).toEqual(["Ask aside"]);
+  expect(labels({ uploading: true, running: true })).toEqual(["Uploading…"]);
+  expect(buttons()[0].disabled).toBe(true);
+  for (const props of [{ sending: true }, { shared: true }]) {
+    expect(labels(props)).toEqual([props.sending ? "Sending…" : "Send"]);
+    expect(buttons()[0].disabled).toBe(true);
+  }
+});
+
+test("a double tap on Send cannot open the microphone and keyboard focus survives", () => {
+  let sent = false;
+  showActions({ draft: "hi", send: () => { sent = true; } });
+  const send = document.querySelector<HTMLButtonElement>(".go-btn.send")!;
+  send.focus();
+  act(() => send.click());
+  expect(sent).toBe(true);
+  showActions({});
+  const mic = document.querySelector<HTMLButtonElement>(".speech-icon")!;
+  act(() => mic.click());
+  expect(!!document.querySelector(".speech-card, .speech-bar")).toBe(false);
+  expect(document.activeElement === mic).toBe(true);
+});
+
+test("a long empty placeholder cannot wrap and inflate the measured row height", async () => {
+  showActions({});
+  expect(document.querySelector("textarea")!.getAttribute("rows")).toBe("1");
+  const css = await Bun.file(new URL("../../app/styles.css", import.meta.url)).text();
+  const placeholder = css.match(/\.chat-composer > textarea::placeholder\s*\{[^}]*\}/)?.[0] ?? "";
+  expect(placeholder).toContain("overflow: hidden");
+  expect(placeholder).toContain("text-overflow: ellipsis");
+  expect(css.match(/\.chat-composer > textarea:placeholder-shown\s*\{[^}]*\}/)?.[0] ?? "").toMatch(/white-space:\s*nowrap/);
+});

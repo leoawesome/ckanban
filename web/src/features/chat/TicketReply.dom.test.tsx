@@ -160,7 +160,9 @@ for (const [origin, choice] of [
       expect(sent[0]).toMatchObject({ text, typed: origin === "legacy", restartEligible: false, ...(choice === "normal" ? {} : choice === "Send anyway" ? { keep: true } : { fresh: true }) });
       expect(box().value).toBe("");
       expect(document.querySelector(".send-recovery")?.textContent).toContain("Retry is safe");
-      await send();
+      expect(document.querySelector('.composer [aria-label="Send"]')).toBeNull();
+      await act(async () => document.querySelector<HTMLButtonElement>('.composer [aria-label="Speak your message"]')!.click());
+      expect(document.querySelector(".speech-bar, .speech-card")).toBeNull();
       expect(sent).toHaveLength(1);
       await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="Retry failed message"]')!.click());
       expect(sent[1]).toEqual({ ...sent[0], requestId: expect.any(String) });

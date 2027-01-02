@@ -76,7 +76,7 @@ export function useSpeechControls(key: string | undefined, write: SpeechDraft | 
 
   const cancel = () => {
     speech.cancel();
-    requestAnimationFrame(() => mic.current?.focus());
+    requestAnimationFrame(() => (mic.current ?? target.current)?.focus());
   };
   useLayoutEffect(() => {
     if (!enabled) return;
@@ -111,8 +111,8 @@ export function useSpeechControls(key: string | undefined, write: SpeechDraft | 
           onClick={speech.stop}><CheckIcon size={20} /></button>
       </> : <span>{message}</span>}
     </div>,
-    button: <button type="button" ref={mic} className="go-btn speech-icon" aria-label="Speak your message" title="Speak your message"
-      disabled={disabled || busy || offer || !!retry} onClick={speech.tap}>
+    button: (guarded: () => boolean) => <button type="button" ref={mic} className="go-btn speech-icon" aria-label="Speak your message" title="Speak your message"
+      disabled={disabled || busy || offer || !!retry} onClick={() => !guarded() && speech.tap()}>
       <svg width="20" height="20" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" aria-hidden="true">
         <rect x="6" y="1.8" width="4" height="7.4" rx="2" /><path d="M3.6 7.4a4.4 4.4 0 0 0 8.8 0M8 11.8v2.4" />
       </svg>

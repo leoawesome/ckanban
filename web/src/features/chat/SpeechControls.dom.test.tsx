@@ -23,7 +23,7 @@ test("Escape cancels microphone access before the ticket's own Escape handler", 
   function Ticket({ owner }: { owner: boolean }) {
     useLayer(() => { closed = true; }, { base: true });
     const controls = useSpeechControls("a", owner ? () => {} : undefined, useRef(null));
-    return createElement("div", null, controls.status, controls.bar, controls.button);
+    return createElement("div", null, controls.status, controls.bar, controls.button?.(() => false));
   }
   await act(async () => root.render(createElement(Ticket, { owner: false })));
   expect(document.querySelector(".speech-icon")).toBeNull();

@@ -350,16 +350,12 @@ export function ReplyAnnouncer({ live }: { live: boolean }) {
   return <span className="sr-only" role="status">{said}</span>;
 }
 
-/** Clicks on Stop this soon after it took Send's place are a double tap on Send, not a stop. */
+/** A double tap on Send can land on the microphone or Stop as soon as the draft clears. */
 const STOP_GUARD_MS = 800;
 
-/**
- * The message box's one round button (mockup B, with A's soft Stop): Stop while Claude works and the box is empty (a
- * tinted circle with a red square, not a filled alarm), Send as soon as there is something to send. Stop takes Send's
- * place the moment a message goes out, so a double tap on Send can land on it: it ignores taps for STOP_GUARD_MS after
- * it takes Send's place (not when a running ticket is opened with Stop already there).
- */
-export function SendOrStop({ running, hasDraft, stopping, onStop, onSend, sendOff, uploading, label: says, busy, keyHint }: {
+export function SendOrStop({ running, hasDraft, stopping, onStop, onSend, sendOff, sending, uploading, microphone, label: says, busy, keyHint }: {
+  microphone?: (guarded: () => boolean) => ReactNode;
+  sending?: boolean;
   running: boolean;
   hasDraft: boolean;
   stopping: boolean;
@@ -375,28 +371,33 @@ export function SendOrStop({ running, hasDraft, stopping, onStop, onSend, sendOf
   keyHint?: ReactNode;
 }) {
   const { name: claude } = useSpeaker();
-  const isStop = running && !hasDraft;
-  const shownAt = useRef(0);
-  const wasStop = useRef(isStop);
-  useEffect(() => {
-    if (isStop && !wasStop.current) shownAt.current = Date.now();
-    wasStop.current = isStop;
-  }, [isStop]);
-  if (isStop) {
-    const label = stopping ? "Stopping…" : `Stop ${claude}`;
-    return (
-      <button type="button" className="go-btn stop" disabled={stopping} aria-label={label} title={label}
-        onClick={() => Date.now() - shownAt.current >= STOP_GUARD_MS && onStop()}>
+  const empty = !hasDraft && !uploading && !sending;
+  const stop = running && empty;
+  const speak = empty && microphone;
+  const send = !stop && !speak;
+  const wasSend = useRef(send);
+  const ignoreUntil = useRef(0);
+  useLayoutEffect(() => {
+    if (wasSend.current && !send) ignoreUntil.current = Date.now() + STOP_GUARD_MS;
+    wasSend.current = send;
+  }, [send]);
+  const guarded = () => Date.now() < ignoreUntil.current;
+  const stopLabel = stopping ? "Stopping…" : `Stop ${claude}`;
+  const label = uploading ? "Uploading…" : says ?? (sending ? "Sending…" : "Send");
+  // Keep the primary button in one React slot so changing its action preserves keyboard focus.
+  return <>
+    {speak ? speak(guarded) : send && (
+      <button type="button" className={`go-btn send${hasDraft ? " ready" : ""}`} disabled={!hasDraft || !!sendOff || !!uploading}
+        aria-label={label} title={label} onClick={onSend}>
+        {uploading || busy || sending ? <span className="spinner" aria-hidden /> : <ArrowUpIcon size={20} />}
+        {keyHint}
+      </button>
+    )}
+    {stop && (
+      <button type="button" className="go-btn stop" disabled={stopping} aria-label={stopLabel} title={stopLabel}
+        onClick={() => !guarded() && onStop()}>
         {stopping ? <span className="spinner" aria-hidden /> : <StopSquareIcon size={16} />}
       </button>
-    );
-  }
-  const label = uploading ? "Uploading…" : says ?? "Send";
-  return (
-    <button type="button" className={`go-btn send${hasDraft ? " ready" : ""}`} disabled={!hasDraft || !!sendOff || !!uploading}
-      aria-label={label} title={label} onClick={onSend}>
-      {uploading || busy ? <span className="spinner" aria-hidden /> : <ArrowUpIcon size={20} />}
-      {keyHint}
-    </button>
-  );
+    )}
+  </>;
 }

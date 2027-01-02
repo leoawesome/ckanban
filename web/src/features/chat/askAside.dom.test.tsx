@@ -73,15 +73,16 @@ const type = (text: string) => act(async () => {
 });
 const key = (name: string) => act(async () => { box().dispatchEvent(new KeyboardEvent("keydown", { key: name, bubbles: true, cancelable: true })); await new Promise((r) => setTimeout(r, 10)); });
 
-test("the + menu has it only while the run works, and typing adds no button", async () => {
+test("the + menu has it only while the run works, and typing replaces the microphone and Stop with Send", async () => {
   await draw({ running: false });
   expect(await row()).toBeUndefined();
   await act(async () => root.render(null));
   await draw();
   const buttons = () => document.querySelectorAll(".chat-composer button").length;
   const before = buttons();
+  expect(document.querySelector(".composer-actions .speech-icon + .stop")).toBeTruthy();
   await type("What is left?");
-  expect([buttons(), pill()]).toEqual([before, null]);
+  expect([buttons(), pill()]).toEqual([before - 1, null]);
   await turnOn();
   expect([pill()?.textContent, box().value, go().getAttribute("aria-label") ?? go().title]).toEqual(["Aside", "What is left?", "Ask aside"]);
 });

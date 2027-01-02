@@ -8458,6 +8458,9 @@ a.ts-row > .ts-row-value { flex: none; }
   border: 1px solid var(--border-strong); border-radius: var(--r-bubble); background: var(--chat-bg);
   scrollbar-width: none; /* the text scrolls inside once it is past its limit; no track beside it */
 }
+/* autoGrow measures the placeholder too. Only real text may add rows. */
+.chat-composer > textarea:placeholder-shown { white-space: nowrap; text-overflow: ellipsis; }
+.chat-composer > textarea::placeholder { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 :is(.chat, .chat-over) > .chat-composer > textarea:focus, :is(.chat, .chat-over) > .chat-composer > textarea.drop-target { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) !important; outline: none; }
 :is(.chat, .chat-over) > .chat-composer > textarea::-webkit-scrollbar { display: none; }
 :is(.chat, .chat-over) > .chat-composer > .composer-foot.one-row { display: contents; }
@@ -11748,7 +11751,7 @@ button.tk-go:active { opacity: 0.75; }
 
 /* Keep the editor mounted during dictation so pending files and the draft survive. */
 .chat-composer:has(> .speech-bar) > :not(.speech-bar, .sr-only) { display: none !important; }
-.chat-composer:has(.speech-icon) > .key-hint { right: calc(2 * var(--tap) + var(--sp-7)); }
+.chat-composer:has(.speech-icon + .stop) > .key-hint { right: calc(2 * var(--tap) + var(--sp-7)); }
 .chat-composer .go-btn.speech-icon { color: var(--glass-muted); background: none; }
 .chat-composer .speech-icon:hover:not(:disabled) { background: var(--surface-2); }
 .chat-composer .speech-icon:disabled { opacity: .5; }

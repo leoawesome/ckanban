@@ -96,9 +96,8 @@ export function ChatComposer({ images, target, extra, running, stopping, onStop,
       <div className="composer-foot one-row">
         {context}
         <span className="composer-actions">
-          {speech.button}
-          <SendOrStop running={running} hasDraft={!!draft.trim()} stopping={stopping} onStop={onStop} onSend={onSend}
-            sendOff={sendOff || images.interrupted} uploading={images.uploading} label={aside ? (aside.busy ? "Asking…" : "Ask aside") : undefined} busy={aside?.busy} keyHint={phone ? null : <KeyHint keys="↵" />} />
+          <SendOrStop microphone={speech.button} running={running && !aside} hasDraft={!!draft.trim()} stopping={stopping} onStop={onStop} onSend={onSend}
+            sendOff={sendOff || images.interrupted} sending={sendOff && !stopping} uploading={images.uploading} label={aside ? (aside.busy ? "Asking…" : "Ask aside") : undefined} busy={aside?.busy} keyHint={phone ? null : <KeyHint keys="↵" />} />
         </span>
         {!phone && meta && <span className="composer-meta">{meta}</span>}
       </div>
