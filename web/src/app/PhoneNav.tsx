@@ -1,13 +1,13 @@
 import { useLayoutEffect, useRef, type ReactNode } from "react";
 import type { MenuItem } from "./HeaderMenu";
-import { TeamIcon, BoardIcon, ChatIcon, ChevronRightIcon, CloseIcon, InboxIcon, MenuIcon } from "../components/icons";
+import { BoardIcon, ChatIcon, ChevronRightIcon, CloseIcon, InboxIcon, MenuIcon } from "../components/icons";
 import { useBackEntry } from "./backEntry";
 import { useAlertShuts, useFocusTrap, useLayer } from "../lib/layers";
 import { useBackdropClose, useSwipeClose } from "../lib/sheet";
 import { usePhone } from "../hooks/usePhone";
 import { ThemePicker } from "./ThemePicker";
 
-/** The pages both layouts share, "chat" (the Chat page, while it is on), and "ask": a teammate's full-screen chat on a phone, opened from Quick chats. */
+/** The pages both layouts share, "chat" (the Chat page, while it is on), and "ask": a teammate's full-screen chat on a phone, opened from search, Menu or a link. */
 export type PhoneTab = "board" | "chat" | "inbox" | "ask" | "team" | "memory" | "dreaming" | "settings" | "connections";
 /** Each screen's name, for back buttons that return to it ("‹ Inbox"). */
 export const PHONE_TAB_NAMES: Record<PhoneTab, string> = { board: "Board", chat: "Chat", inbox: "Inbox", ask: "Ask", team: "Team", memory: "Memory", dreaming: "Dreaming", settings: "Board settings", connections: "Connections" };
@@ -24,8 +24,9 @@ export const chatSays = (fresh: number): string | undefined => (fresh ? `${fresh
 export const lessonsText = (n: number) => `${n} new ${n === 1 ? "lesson" : "lessons"}`;
 
 /** "1 connection needs attention, 2 schedules failed and Claude is full": why the Menu tab shows its dot. */
-export function menuTabSays(connections: number, scheduleFails: number, usage: string | null, lessons = 0, quickReply = false): string | undefined {
+export function menuTabSays(connections: number, scheduleFails: number, usage: string | null, lessons = 0, quickReply = false, huddles?: string): string | undefined {
   const parts = [
+    ...(huddles ? [huddles] : []),
     ...(connections ? [connections === 1 ? "1 connection needs attention" : `${connections} connections need attention`] : []),
     ...(scheduleFails ? [`${scheduleFails} ${scheduleFails === 1 ? "schedule" : "schedules"} failed`] : []),
     ...(usage ? [usage] : []),
@@ -35,11 +36,8 @@ export function menuTabSays(connections: number, scheduleFails: number, usage: s
   return parts.length > 1 ? `${parts.slice(0, -1).join(", ")} and ${parts[parts.length - 1]}` : parts[0];
 }
 
-/**
- * The phone's bottom bar: four labelled places (Board, Inbox, Team, Menu), and Chat after Board while the Chat page is on. Search and New ticket sit in
- * the top bar; Quick chats opens the teammate picker in Menu.
- */
-export function PhoneNav({ tab, onTab, urgent, inbox, onMenu, menuNews, teamNews, chat }: {
+/** Board, Inbox and Menu, with Chat after Board while the Chat page is on. */
+export function PhoneNav({ tab, onTab, urgent, inbox, onMenu, menuNews, chat }: {
   /** The tab showing; null while a message's page covers them (none is marked current). */
   tab: PhoneTab | null;
   onTab: (t: PhoneTab) => void;
@@ -50,7 +48,6 @@ export function PhoneNav({ tab, onTab, urgent, inbox, onMenu, menuNews, teamNews
   onMenu: () => void;
   /** What in the Menu needs attention, in words (menuTabSays): shows the dot and joins the tab's name. */
   menuNews?: string;
-  teamNews?: string;
   /** The Chat page's new lines; undefined while the page is off (no tab). */
   chat?: number;
 }) {
@@ -82,7 +79,6 @@ export function PhoneNav({ tab, onTab, urgent, inbox, onMenu, menuNews, teamNews
       {item("Inbox", <InboxIcon size={20} />, tab === "inbox", () => onTab("inbox"),
         inbox > 0 && <span className={`pn-badge${urgent > 0 ? " urgent" : ""}`}>{inbox > 99 ? "99+" : inbox}</span>,
         inboxSays(inbox, urgent))}
-      {item("Team", <TeamIcon size={20} />, tab === "team", () => onTab("team"), teamNews && <span className="pn-dot" />, teamNews)}
       {item("Menu", <MenuIcon size={20} />, false, onMenu, menuNews && <span className="pn-dot" />, menuNews)}
     </nav>
   );
@@ -136,18 +132,18 @@ export function MoreSheet({ items, footer, onClose, label, children }: SheetProp
 }
 
 /** Menu's items in order: the tiles, then the rows under Settings (the theme picker sits before the last one). */
-export const PHONE_MENU_TILES = ["Terminal", "Files", "Schedules", "Memory", "Dreaming", "Connections", "Sent messages", "Browser"];
+export const PHONE_MENU_TILES = ["Team", "Terminal", "Files", "Schedules", "Memory", "Dreaming", "Connections", "Sent messages", "Browser"];
 export const PHONE_MENU_ROWS = ["Board settings", "Notifications", "Report a bug"];
 
 /** The bottom bar's Menu: plan usage on top, then tiles, settings and the version. An item missing from `items` (no board open) is left out. */
 export function PhoneMenu({ items, footer, onClose, usage }: SheetProps & { usage: ReactNode }) {
-  const button = (label: string, tile: boolean) => {
+  const button = (label: string, tile = false) => {
     const item = items.find((it) => it.label === label);
     return item && (
-      <button key={label} className="sheet-item" title={item.title} onClick={() => { onClose(); item.onSelect(); }}>
+      <button key={label} className={label === "Team" ? "sheet-item menu-team" : "sheet-item"} title={item.title} onClick={() => { onClose(); item.onSelect(); }}>
         <span className="sheet-icon" aria-hidden>{item.icon}</span>
         <span className="sheet-label">{label}</span>{item.badge}
-        {!tile && <ChevronRightIcon aria-hidden />}
+        {(!tile || label === "Team") && <ChevronRightIcon aria-hidden />}
       </button>
     );
   };
@@ -156,12 +152,12 @@ export function PhoneMenu({ items, footer, onClose, usage }: SheetProps & { usag
       <div className="menu-content">
         {usage}
         <div className="menu-tiles">{PHONE_MENU_TILES.map((l) => button(l, true))}</div>
-        {button("Quick chats", false)}
+        {button("Quick chats")}
         <h4>Settings</h4>
         <div className="menu-rows">
-          {PHONE_MENU_ROWS.slice(0, -1).map((l) => button(l, false))}
+          {PHONE_MENU_ROWS.slice(0, -1).map((l) => button(l))}
           <ThemePicker />
-          {PHONE_MENU_ROWS.slice(-1).map((l) => button(l, false))}
+          {PHONE_MENU_ROWS.slice(-1).map((l) => button(l))}
         </div>
         {footer && <div className="sheet-foot muted small">{footer}</div>}
       </div>

@@ -1,6 +1,6 @@
 # quickchat
 
-Quick chats with any teammate outside a ticket use floating faces and one pop-up window on computers. On phones, Menu → Quick chats opens the Chat with list. New replies mark both buttons and the corresponding teammate. Taps open full-screen chats with Back and a plus menu for photos and files.
+Quick chats with any teammate outside a ticket use floating faces and one pop-up window on computers. On phones, board search → All boards lists Chat with each teammate. With the Chat page on, this line says “new reply” until opened. With it off, Menu → Quick chats opens the Chat with list and replies mark Menu, Quick chats and the teammate. Taps open full-screen chats with Back and a plus menu for photos and files.
 
 - `QuickChat.tsx`: `QuickChatPane`, one teammate's chats (the conversation, Past chats, a new chat, the board's words when it rests). Used by the window and full-screen phone chat. Under the newest answer stand the replies to tap (`chat/QuickReplies.tsx`, as in a ticket); a tap goes to the teammate who wrote that answer, and asks first when that isn't this chat's teammate. A refused message says why in the banner above the box.
 - A side question (`chat.side`, asked from a ticket's chat) is one of these chats, with a line on what it knows and "Add to ticket chat" under each answer. In its ticket `QuickChatPane` shows only that chat (`side`), with a small header of its own; from Past chats it opens like any other, headed "Side question" with the ticket's title.

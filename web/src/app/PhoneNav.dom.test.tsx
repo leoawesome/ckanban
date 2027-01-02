@@ -13,9 +13,9 @@ let root: ReturnType<typeof createRoot>;
 afterEach(() => act(() => root.unmount()));
 const click = (selector: string) => act(() => host.querySelector<HTMLButtonElement>(selector)!.click());
 const labels = (selector: string) => Array.from(host.querySelectorAll(selector), (el) => el.textContent);
-const tiles = ["Terminal", "Files", "Schedules", "Connections", "Sent messages"];
+const tiles = ["Team", "Terminal", "Files", "Schedules", "Connections", "Sent messages"];
 const boardOnly = ["Terminal", "Files", "Schedules", "Board settings", "Snippets"];
-const every = [...boardOnly, "Connections", "Sent messages", "Phone access", "Notifications", "Keyboard shortcuts", "Report a bug"];
+const every = ["Team", ...boardOnly, "Connections", "Sent messages", "Phone access", "Notifications", "Keyboard shortcuts", "Report a bug"];
 
 test("Menu: plan usage on top, then its items in order and the version, nothing else", () => {
   root = createRoot(host);
@@ -30,16 +30,17 @@ test("Menu: plan usage on top, then its items in order and the version, nothing 
   const text = host.querySelector(".menu-content")!.textContent!;
   expect(text.startsWith("Usage details")).toBe(true);
   expect(text.endsWith("ckanban v1")).toBe(true);
-  expect(labels(".menu-tiles .sheet-item")[2]).toBe("Schedules2 failed");
+  expect(labels(".menu-tiles .sheet-item")[3]).toBe("Schedules2 failed");
+  expect(host.querySelector(".menu-tiles button:first-child > svg")).toBeTruthy();
   click(".menu-tiles button");
-  expect(calls).toEqual(["close", "Terminal"]);
+  expect(calls).toEqual(["close", "Team"]);
 });
 
 test("Menu without a board leaves out what needs one", () => {
   root = createRoot(host);
   const items = every.filter((l) => !boardOnly.includes(l)).map((label) => ({ label, onSelect() {} }));
   act(() => root.render(createElement(PhoneMenu, { items, usage: null, onClose() {} })));
-  expect(labels(".sheet-label")).toEqual(["Connections", "Sent messages", "Notifications", "Report a bug"]);
+  expect(labels(".sheet-label")).toEqual(["Team", "Connections", "Sent messages", "Notifications", "Report a bug"]);
 });
 
 test("the bar has the Chat tab, with its count, only while the Chat page is on", () => {
@@ -48,7 +49,7 @@ test("the bar has the Chat tab, with its count, only while the Chat page is on",
   show();
   expect(labels(".phone-nav button")).not.toContain("Chat");
   show(0);
-  expect(labels(".phone-nav button")).toEqual(["Board", "Chat", "Inbox", "Team", "Menu"]);
+  expect(labels(".phone-nav button")).toEqual(["Board", "Chat", "Inbox", "Menu"]);
   show(3);
   expect(host.querySelector(".phone-nav [aria-current]")!.getAttribute("aria-label")).toBe("Chat, 3 new");
 });
@@ -71,18 +72,19 @@ for (const label of ["Chat actions", "Add"]) {
 
 test("the Menu tab says why it shows its dot", () => {
   expect(menuTabSays(0, 0, null)).toBeUndefined();
+  expect(menuTabSays(0, 1, null, 0, false, "2 huddles live")).toBe("2 huddles live and 1 schedule failed");
   expect(menuTabSays(1, 0, null)).toBe("1 connection needs attention");
   expect(menuTabSays(2, 1, null)).toBe("2 connections need attention and 1 schedule failed");
   expect(menuTabSays(1, 2, "Codex, Grok are full")).toBe("1 connection needs attention, 2 schedules failed and Codex, Grok are full");
 });
 
-test("the bottom bar: Board, Inbox with its count spelled out, Team, Menu", () => {
+test("the bottom bar: Board, Inbox with its count spelled out, Menu", () => {
   root = createRoot(host);
   const tabs: string[] = [];
   act(() => root.render(createElement(PhoneNav, {
     tab: "inbox", urgent: 2, inbox: 5, onTab: (t: string) => tabs.push(t), onMenu: () => tabs.push("menu"), menuNews: "Claude is full",
   })));
-  expect(Array.from(host.querySelectorAll(".pn-label"), (l) => l.textContent)).toEqual(["Board", "Inbox", "Team", "Menu"]);
+  expect(Array.from(host.querySelectorAll(".pn-label"), (l) => l.textContent)).toEqual(["Board", "Inbox", "Menu"]);
   const inbox = host.querySelector<HTMLButtonElement>(".pn-item:nth-child(2)")!;
   expect(inbox.getAttribute("aria-label")).toBe("Inbox, 5 waiting, 2 urgent");
   expect(inbox.getAttribute("aria-current")).toBe("page");

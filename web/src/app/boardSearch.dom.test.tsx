@@ -372,6 +372,87 @@ test("phone chat Back keeps the current routine and list position", async () => 
   }
 });
 
+for (const on of [false, true]) test(`phone: Chat page ${on ? "on" : "off"} routes quick reply news`, async () => {
+  history.replaceState(null, "", "#/west");
+  const original = globalThis.fetch;
+  const state = Promise.withResolvers<Response>();
+  globalThis.fetch = (async (path: string) => {
+    const p = new URL(path, location.href).pathname;
+    if (p === "/api/chat-page") return state.promise;
+    if (p === "/api/tickets") return Response.json([]);
+    if (p.endsWith("/teammates")) return Response.json({ teammates: [{ name: "sam", runsOn: { ai: "claude" } }] });
+    if (p === "/api/profiles") return Response.json([{ slug: "west", name: "West", path: "/west" }]);
+    if (p.endsWith("/tickets")) return Response.json({ tickets: [], doneTotal: 0 });
+    if (p === "/api/floating-ais") return Response.json({ ais: [{ id: "teammate:sam", teammate: "sam", name: "Sam", kind: "claude", floating: true }] });
+    return background(path);
+  }) as unknown as typeof fetch;
+  const root = createRoot(document.body.appendChild(document.createElement("div")));
+  try {
+    window.happyDOM.setInnerWidth(390);
+    root.render(createElement(App));
+    const menu = await find(".pn-item:last-child");
+    menu.click();
+    await find(".phone-menu");
+    expect(names(".phone-menu .sheet-label")).not.toContain("Quick chats");
+    state.resolve(Response.json({ on, home: "west", chats: [], fresh: 0 }));
+    if (!on) {
+      await until(() => names(".phone-menu .sheet-label").includes("Quick chats"));
+      return;
+    }
+    await until(() => names(".pn-label").includes("Chat"));
+    expect(names(".phone-menu .sheet-label")).not.toContain("Quick chats");
+    (await find(".sheet-close")).click();
+    for (const running of [true, false]) events.onmessage!({ data: JSON.stringify({
+      type: "chat.updated", profile: "west", id: "q1", chat: { id: "q1", face: "teammate:sam", running },
+    }) });
+    const search = async () => {
+      (await find(".board-search-btn")).click();
+      (await until(() => [...document.querySelectorAll<HTMLButtonElement>(".silver-header button")].find(b => b.textContent === "All boards"))).click();
+      return until(() => [...document.querySelectorAll<HTMLElement>(".cmdbar [role=option]")].find(b => b.textContent?.startsWith("Chat with Sam")));
+    };
+    const row = await search();
+    expect(row.textContent).toContain("new reply");
+    expect(document.querySelector(".pn-item:last-child .pn-dot")).toBeNull();
+    row.click();
+    await find(".app.ask-route");
+    history.back();
+    await find(".board-search-btn");
+    expect((await search()).textContent).not.toContain("new reply");
+  } finally {
+    root.unmount();
+    window.happyDOM.setInnerWidth(1280);
+    globalThis.fetch = original;
+  }
+});
+
+test("phone: Team is available from Menu with Chat alone", async () => {
+  history.replaceState(null, "", "#/~chat");
+  const original = globalThis.fetch;
+  globalThis.fetch = (async (path: string) => {
+    const p = new URL(path, location.href).pathname;
+    if (p === "/api/profiles") return Response.json([]);
+    if (p === "/api/chat-page") return Response.json({ on: true, home: "west", chats: [], fresh: 0 });
+    return background(path);
+  }) as unknown as typeof fetch;
+  const root = createRoot(document.body.appendChild(document.createElement("div")));
+  try {
+    window.happyDOM.setInnerWidth(390);
+    root.render(createElement(App));
+    await find(".chat-page");
+    (await find(".pn-item:last-child")).click();
+    const tile = await find(".menu-tiles button");
+    expect(tile.textContent).toBe("Team");
+    tile.click();
+    await find('.team-page[aria-label="Team"]');
+    history.back();
+    await find(".chat-page");
+  } finally {
+    root.unmount();
+    window.happyDOM.setInnerWidth(1280);
+    globalThis.fetch = original;
+  }
+});
+
 test("phone: Quick chats marks a reply in Menu, opens without floating faces and returns to Inbox", async () => {
   history.replaceState(null, "", "#/west");
   const original = globalThis.fetch;
@@ -379,6 +460,7 @@ test("phone: Quick chats marks a reply in Menu, opens without floating faces and
     const p = new URL(path, location.href).pathname;
     if (p === "/api/profiles") return Response.json([{ slug: "west", name: "West", path: "/west" }]);
     if (p.endsWith("/tickets")) return Response.json({ tickets: [], doneTotal: 0 });
+    if (p === "/api/chat-page") return Response.json({ on: false, chats: [], fresh: 0 });
     if (p.endsWith("/teammates")) return Response.json({ teammates: [{ name: "sam", runsOn: { ai: "claude" } }] });
     if (p === "/api/floating-ais") return Response.json({ ais: [{ id: "teammate:sam", name: "Sam", kind: "claude", floating: true }] });
     return background(path);
@@ -391,7 +473,7 @@ test("phone: Quick chats marks a reply in Menu, opens without floating faces and
     window.happyDOM.setInnerWidth(390);
     root.render(createElement(App));
     await find(".phone-nav");
-    expect([...document.querySelectorAll(".phone-nav .pn-label")].map((l) => l.textContent)).toEqual(["Board", "Inbox", "Team", "Menu"]);
+    expect([...document.querySelectorAll(".phone-nav .pn-label")].map((l) => l.textContent)).toEqual(["Board", "Inbox", "Menu"]);
     expect(document.querySelector('.silver-header [aria-label^="Inbox"]')).toBeNull();
     expect(document.querySelector(".ai-stack")).toBeNull();
     (await find(".board-search-btn")).click();
@@ -450,8 +532,9 @@ test("the icon column names activity and failures, the ⋯ menu flags Connection
     expect([...document.querySelectorAll(".header-menu-list :is(.menu-label, .theme-picker-label)")].map((l) => l.textContent))
       .toEqual(["Snippets", "Sent messages", "Connections", "Phone access", "Notifications", "Keyboard shortcuts", "Report a bug", "Theme"]);
     window.happyDOM.setInnerWidth(390);
-    const team = await find(".pn-item:nth-child(3)");
-    expect([team.textContent, team.getAttribute("aria-label")]).toEqual(["Team", null]);
+    (await find(".pn-item:last-child")).click();
+    await find(".menu-tiles");
+    expect(names(".menu-tiles .sheet-label")[0]).toBe("Team");
     expect(document.querySelector(".pn-item:last-child")?.getAttribute("aria-label")).toBe("Menu, 1 connection needs attention, 1 schedule failed and 3 new lessons");
   } finally {
     root.unmount();

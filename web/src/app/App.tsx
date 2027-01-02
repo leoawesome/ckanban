@@ -1480,9 +1480,16 @@ export function App() {
   });
 
   // One entry per menu item; the phone Menu (PhoneNav.tsx) and the desktop ⋯ each pick theirs. Everything else is in ⌘K.
-  const quickReply = phone && !!profile && replyDots.fresh.size > 0;
+  const showQuickChats = phone && !!profile && chatPage.state?.on === false;
+  const quickReply = showQuickChats && replyDots.fresh.size > 0;
+  const teamNews = huddlesLive(liveHuddles);
   const menuItems: MenuItem[] = [
-    ...(phone && profile ? [{
+    {
+      label: "Team", icon: <TeamIcon />,
+      onSelect: () => openTeam(liveHuddles && phoneTab !== "team" ? { action: "huddles" } : undefined),
+      badge: teamNews && <span className="need-chip">{teamNews}</span>,
+    },
+    ...(showQuickChats ? [{
       label: "Quick chats", icon: <ChatIcon />, onSelect: () => setChooseChat(true),
       badge: quickReply && <span className="pn-dot" role="img" aria-label="New reply" />,
     }] : []),
@@ -1521,7 +1528,7 @@ export function App() {
   ];
   const browsersTitle = "Add board browsers, sign in, and pick which browsers each board uses";
   // The desktop top bar's ⋯: what has no button of its own there or in the icon column.
-  const desktopMore = menuItems.filter((it) => !["Terminal", "Files", "Schedules", "Memory", "Dreaming", "Board settings"].includes(it.label));
+  const desktopMore = menuItems.filter((it) => !["Team", "Terminal", "Files", "Schedules", "Memory", "Dreaming", "Board settings"].includes(it.label));
   // The Chat page has no Browsers button, so it is in its ⋯.
   const chatMore = desktopMore.flatMap((it) => (it.label === "Connections"
     ? [it, { label: "Browsers", icon: <GlobeIcon />, onSelect: () => setBrowsersOpen(true), title: browsersTitle }] : [it]));
@@ -1577,8 +1584,7 @@ export function App() {
     onSnoozeAll: (l: InboxItem[]) => void inboxSnoozeAll(l),
     onTrack: (i: InboxItem) => { inboxRows.settle(i); void inboxTrack(i); },
   };
-  // A navigation tab. A message's page covering the tabs is left by Back first, so no step of it stays behind. The
-  // phone's Team page opens on the meetings while one is live, and on its cards when it is tapped again.
+  // A navigation tab. A message's page covering the tabs is left by Back first, so no step of it stays behind.
   const showPhoneTab = (t: PhoneTab) => framed && t !== "board" && t !== "ask" ? frameGo({ page: t }) : !phone && (t === "inbox" || t === "settings" || t === "connections") ? openPage(t, () => {}) : leavePage.current(() => {
     if (!msgRoute) return toTab.current(t);
     tabNext.current = t;
@@ -1595,12 +1601,10 @@ export function App() {
   }, [msgRoute]);
   const toTab = useRef((_t: PhoneTab) => {});
   toTab.current = (t) => offTicket.current(() => {
-    const again = t === phoneTab && !routine;
     cameFrom.current = null;
     setRoutine(null);
     // The Chat page only hides the panel: it is back on the board.
     if (!phone && panels.state.open && !(barless && t === "board")) panels.close();
-    if (t === "team") setTeamRequest(again ? { action: "show", view: "teammates", n: Date.now() } : liveHuddles ? { action: "huddles", n: Date.now() } : null);
     setPhoneTab(t);
   });
   /**
@@ -1812,7 +1816,8 @@ export function App() {
       { id: "files", label: "Open files", keys: ["F"], icon: <FolderIcon size={14} />, hint: "in the board folder", run: () => openPanel("files") }]),
       // A chat with any teammate, floating or not, and the chooser.
       ...(floatingAis.ais ?? []).map((a) => ({
-        id: `chat-${a.id}`, label: `Chat with ${aiName(a, savedAvatars)}`, icon: <ChatIcon size={14} />, hint: cantLine(a) ?? (phone ? "full screen" : a.floating ? "floating" : "not floating"),
+        id: `chat-${a.id}`, label: `Chat with ${aiName(a, savedAvatars)}`, icon: <ChatIcon size={14} />,
+        hint: phone && chatPage.state?.on && replyDots.fresh.has(a.id) ? "new reply" : cantLine(a) ?? (phone ? "full screen" : a.floating ? "floating" : "not floating"),
         ...(askAi === a.id && !phone ? { keys: ["C"] } : {}), run: () => (chatShown && a.id.startsWith("teammate:") ? void openMateChat(a.id.slice("teammate:".length)) : openAiChat(a.id)),
       })),
       { id: "ai-chooser", label: "Choose floating chats…", icon: <ChatIcon size={14} />, hint: "which teammates float, their order", run: () => setAiChooser(true) },
@@ -1961,7 +1966,7 @@ export function App() {
           { id: "inbox", label: "Inbox", keys: ["I"], on: !routine && inboxOpen && !active, onSelect: () => showPhoneTab("inbox"), badge: total, calm: !urgentRows, says: inboxSays(total, urgentRows) },
           { id: "schedules", label: "Schedules", keys: goKeys("schedules"), on: !!routine && !msgRoute, onSelect: () => openSchedules(),
             badge: scheduleFails || undefined, says: scheduleFails ? `${scheduleFails} ${scheduleFails === 1 ? "schedule" : "schedules"} had an error on the last run` : undefined },
-          { id: "team", label: "Team", keys: ["T"], on: phoneTab === "team" && !routine && !msgRoute, onSelect: () => openTeam(), says: huddlesLive(liveHuddles) },
+          { id: "team", label: "Team", keys: ["T"], on: phoneTab === "team" && !routine && !msgRoute, onSelect: () => openTeam(), says: teamNews },
           { id: "memory", label: "Memory", keys: goKeys("memory"), on: phoneTab === "memory" && !routine && !msgRoute, onSelect: () => openMemory(),
             calm: true, badge: learnedNew || undefined, says: learnedNew ? lessonsText(learnedNew) : undefined },
           { id: "dreaming", label: "Dreaming", keys: goKeys("dreaming"), on: phoneTab === "dreaming" && !routine && !msgRoute, onSelect: () => openDreaming() },
@@ -2215,8 +2220,8 @@ export function App() {
       )}
       {phone && (profile || chatAlone) && !framed && (
         <PhoneNav tab={msgRoute || routine ? null : phoneTab} urgent={urgentRows} inbox={total} onTab={showPhoneTab}
-          onMenu={() => setMenuOpen(true)} menuNews={menuTabSays(mcpAttention, scheduleFails, usageAlert, learnedNew, quickReply)}
-          teamNews={huddlesLive(liveHuddles)} chat={chatPage.state?.on ? chatPage.state.fresh : undefined} />
+          onMenu={() => setMenuOpen(true)} menuNews={menuTabSays(mcpAttention, scheduleFails, usageAlert, learnedNew, quickReply, teamNews)}
+          chat={chatPage.state?.on ? chatPage.state.fresh : undefined} />
       )}
       {phone && menuOpen && <PhoneMenu items={menuItems} footer={menuFooter} onClose={() => setMenuOpen(false)}
         usage={<UsageBox state={usage} onOpenUse={(to) => { setMenuOpen(false); openUse(to); }} board={!profile ? undefined : !ticketsLoaded ? null : { ...running, queued, awake }} />} />}

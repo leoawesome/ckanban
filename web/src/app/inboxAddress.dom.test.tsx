@@ -161,7 +161,10 @@ for (const width of [390, 1280]) {
 
   test(`${width}: a tapped notification over Team returns to Team`, async () => {
     await start("#/east", width);
-    width === 390 ? button("Team", ".phone-nav button")!.click() : button("Team", ".rail button")!.click();
+    if (width === 390) {
+      button("Menu", ".phone-nav button")!.click();
+      (await wait(() => button("Team", ".menu-tiles button"))).click();
+    } else button("Team", ".rail button")!.click();
     await at("Team");
     openAlert(MESSAGE);
     await at("Message");

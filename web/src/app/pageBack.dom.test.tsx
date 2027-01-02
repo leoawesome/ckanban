@@ -68,6 +68,29 @@ afterEach(() => {
   globalThis.fetch = original;
 });
 
+test("phone: live meetings open first, Team again shows teammates and Back returns to Schedules", async () => {
+  const fetchBoard = globalThis.fetch;
+  globalThis.fetch = (async (path: string) => new URL(path, location.href).pathname.endsWith("/huddles")
+    ? Response.json([{ id: "h_one", hostTicket: "t_one", status: "live", participants: [], createdAt: new Date().toISOString() }])
+    : fetchBoard(path)) as typeof fetch;
+  await start(390);
+  await go("s", "Schedules");
+  const menu = get(".phone-nav button:last-child")!;
+  expect(menu.getAttribute("aria-label")).toBe("Menu, 1 huddle live");
+  expect(menu.querySelector(".pn-dot")).toBeTruthy();
+  menu.click();
+  const team = await wait(() => button("Team", ".menu-tiles button"));
+  expect(team.textContent).toContain("1 huddle live");
+  team.click();
+  await at("Team");
+  const selected = () => get(".tp-tabs [aria-selected=true]")?.textContent;
+  await wait(() => selected()?.startsWith("Squads"));
+  await go("t", "Team");
+  await wait(() => selected() === "Teammates");
+  await back();
+  expect(page()).toBe("Schedules");
+});
+
 for (const width of [390, 1280]) {
   test(`${width}: Back leaves Schedules, Automations, Board settings and Inbox for the board`, async () => {
     await start(width);
@@ -125,7 +148,8 @@ for (const width of [390, 1280]) {
     await back();
     expect(page()).toBe("Board");
     // Opened any other way, Defaults shows all boards.
-    width === 390 ? button("Team", ".phone-nav button")!.click() : press("t");
+    if (width === 390) await go("t", "Team");
+    else press("t");
     await at("Team");
     button("Defaults", ".tp-tabs button")!.click();
     await wait(() => get(".bset-scope .select-value")?.textContent === "All boards");
@@ -261,7 +285,8 @@ for (const width of [390, 1280]) {
 const teamTab = async (name: string) => (await wait(() => button(name, ".tp-tabs button"))).click();
 const openSquads = async (width: number) => {
   await start(width);
-  width === 390 ? button("Team", ".phone-nav button")!.click() : press("t");
+  if (width === 390) await go("t", "Team");
+  else press("t");
   await teamTab("Squads");
   await wait(() => get(".tp-squads"));
 };
