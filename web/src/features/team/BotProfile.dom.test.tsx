@@ -8,6 +8,8 @@ const { createRoot } = await import("react-dom/client");
 const { flushSync } = await import("react-dom");
 const { BotEditor, BotProfile } = await import("./BotProfile");
 let accounts = 0;
+const layout = ({ chat, status, setup, knowledge, routines, more }: import("./TeammatePage").ProfileParts) =>
+  <>{chat}{status}{setup}{knowledge}{routines}{more}</>;
 const { ScheduleRoutines } = await import("./BotRoutines");
 const { BotNavigation } = await import("./botHome");
 const { Toaster } = await import("../../components/toast");
@@ -77,7 +79,7 @@ test("Team and Schedules share the routine revision and open only an editable dr
           connections() {},
         }}
       >
-        <BotProfile slug="red" id="bot1" ais={[]} refreshTeam={() => {}} onMemory={() => {}} onAccounts={() => { accounts++; }} head={(chat) => chat} now={null}>{null}</BotProfile>
+        <BotProfile slug="red" id="bot1" ais={[]} refreshTeam={() => {}} onAccounts={() => { accounts++; }} layout={layout} />
         <ScheduleRoutines slug="red" boardName="Red" bots={[{ value: "bot1", label: "Pip", name: "bot1", handle: "pip" }]} initial="bot1" />
       </BotNavigation.Provider>,
     );
@@ -85,9 +87,16 @@ test("Team and Schedules share the routine revision and open only an editable dr
     expect(document.body.innerText).not.toContain("Private");
     expect(document.body.innerText).toContain("Fix filters");
     // Its instructions are on the page; what it knows is the memory every teammate shares.
-    expect(document.body.innerText).toContain("Instructions only @pip gets");
+    expect(document.body.innerText).toContain("Its own instructions");
     expect(document.body.innerText).toContain("Try the phone first.");
-    expect(document.body.innerText).toContain("Shared with every teammate. Opens the Memory page.");
+    for (const name of ["Runs on", "Home board", "Its own instructions", "Schedules", "Access and activity", "Claude accounts"]) {
+      expect([...document.querySelectorAll("button.tp-ln")].some(b => b.textContent!.startsWith(name))).toBe(true);
+    }
+    const access = [...document.querySelectorAll<HTMLButtonElement>("button.tp-ln")].find(b => b.textContent === "Access and activity")!;
+    access.click();
+    const close = await until(() => document.querySelector<HTMLButtonElement>(".modal .icon-btn"));
+    expect(document.querySelector(".modal")!.textContent).toContain("Connections");
+    close.click();
     expect(document.querySelectorAll('[role="switch"]')).toHaveLength(2);
     toggles()[1].click();
     await until(() => toggles().every((b) => b.getAttribute("aria-checked") === "false"));
@@ -141,7 +150,7 @@ test("home retry sends only the saved token and replaces the incomplete status",
   }) as any;
   const button = (label: string) => [...document.querySelectorAll("button")].find((b) => b.textContent === label);
   try {
-    root.render(<BotProfile slug="red" id="bot1" ais={[]} refreshTeam={() => {}} onMemory={() => {}} onAccounts={() => { accounts++; }} head={(chat) => chat} now={null}>{null}</BotProfile>);
+    root.render(<BotProfile slug="red" id="bot1" ais={[]} refreshTeam={() => {}} onAccounts={() => { accounts++; }} layout={layout} />);
     // Chat is there but off until the profile is read: a click before that does nothing.
     const usable = (label: string) => until(() => [button(label)].find((b) => b && !b.disabled), undefined, `the button ${label}, switched on`);
     (await usable("Chat")).click();
@@ -178,8 +187,8 @@ test("saving a teammate's own instructions says Saved beside that Save, also aft
   const buttons = (label: string) => [...document.querySelectorAll<HTMLButtonElement>("button")].filter((b) => b.textContent!.trim() === label);
   const notes = () => [...document.querySelectorAll(".bot-actions .saved-note")].map((n) => n.textContent);
   try {
-    root.render(<BotProfile slug="red" id="bot1" ais={[]} refreshTeam={() => {}} onMemory={() => {}} onAccounts={() => { accounts++; }} head={(chat) => chat} now={null}>{null}</BotProfile>);
-    (await until(() => buttons("Edit")[0])).click();
+    root.render(<BotProfile slug="red" id="bot1" ais={[]} refreshTeam={() => {}} onAccounts={() => { accounts++; }} layout={layout} />);
+    (await until(() => [...document.querySelectorAll<HTMLButtonElement>("button.tp-ln")].find(b => b.textContent!.startsWith("Its own instructions")))).click();
     const area = await until(() => document.querySelector<HTMLTextAreaElement>(".modal textarea"));
     expect(notes()).toEqual(["", ""]);
     Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(area, "New");
@@ -226,10 +235,10 @@ test("Home board: None at first, picked with the keyboard, saved with an Undo; a
   }) as any;
   const all = <T extends HTMLElement>(q: string) => [...document.querySelectorAll<T>(q)];
   const button = (label: string) => all<HTMLButtonElement>("button").find((b) => b.textContent!.trim() === label)!;
-  const row = () => all("[aria-label='How it works'] button").find((b) => b.textContent!.startsWith("Home board"))!;
+  const row = () => all("button.tp-ln").find((b) => b.textContent!.startsWith("Home board"))!;
   const radios = () => all("[role=radiogroup] [role=radio]");
   try {
-    root.render(<><BotProfile slug="red" id="bot1" ais={[]} refreshTeam={() => { team++; }} onMemory={() => {}} onAccounts={() => {}} head={(chat) => chat} now={null}>{null}</BotProfile><Toaster /></>);
+    root.render(<><BotProfile slug="red" id="bot1" ais={[]} refreshTeam={() => { team++; }} onAccounts={() => {}} layout={layout} /><Toaster /></>);
     (await until(row)).click();
     await until(() => radios().length === 4);
     expect(document.querySelector(".modal h3")!.textContent).toBe("Pip’s home board");
@@ -296,18 +305,19 @@ test("Chat settings open this teammate's rules and make it main only on Chat", a
   }) as any;
   const render = (next: any) => root.render(
     <BotNavigation.Provider value={{ draft() {}, connections() {}, schedules() {}, chatPage: { state: next, put: render, reload() {} } }}>
-      <BotProfile slug="red" id="bot1" ais={[]} refreshTeam={() => {}} onMemory={() => {}} onAccounts={() => {}} head={(chat) => chat} now={null}>{null}</BotProfile>
+      <BotProfile slug="red" id="bot1" ais={[]} refreshTeam={() => {}} onAccounts={() => {}} layout={layout} />
       <Toaster />
     </BotNavigation.Provider>
   );
   const row = (title: string) => [...document.querySelectorAll<HTMLElement>(".tp-ln")].find((el) => el.textContent!.startsWith(title));
   try {
     render(state);
-    (await until(() => row("Main teammate on Chat"))).click();
+    (await until(() => row("Main teammate on Chat")?.querySelector("button"))).click();
     await until(() => saves.length);
     expect(saves).toEqual([{ main: "bot1" }]);
     await until(() => document.querySelector(".toast-action"));
     expect(row("Main teammate on Chat")?.tagName).toBe("DIV");
+    expect(row("Main teammate on Chat")?.querySelector("button")).toBeNull();
     row("What it keeps in mind")!.click();
     await until(() => document.querySelector('[data-saved="Ask first"]'));
     expect(document.body.innerText).toContain("What Pip keeps in mind");

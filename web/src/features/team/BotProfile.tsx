@@ -16,7 +16,8 @@ import { AI_NAMES } from "../../lib/models";
 import { RunsOnPicker, type RunsOn } from "./RunsOnSheet";
 import { ChatRulesDialog } from "../chatpage/ChatRulesDialog";
 import { makeMain } from "../chatpage/makeMain";
-import { Line, AccountsLine, MemoryLine, Section } from "./TeammatePage";
+import { BoltIcon, BoardIcon, ChatIcon, FileTextIcon, LockIcon, StarIcon, ThoughtIcon } from "../../components/icons";
+import { Line, AccountsLine, type ProfileParts } from "./TeammatePage";
 import {
   BotNavigation,
   post,
@@ -431,20 +432,16 @@ function Chat({ slug, id, home, onClose, reload }: Target & { home: Home; onClos
   );
 }
 
-/**
- * A shared teammate's profile inside its page (TeammatePage.tsx): the head with Chat, How it works (what it runs on, its home board, its instructions, Memory),
- * Routines, and Access and activity. `now` and `children` are the page's own parts between them; they show while the
- * profile loads, and when it can't be read.
- */
-export function BotProfile({ slug, id, ais, refreshTeam, onMemory, onAccounts, head, now, children }: Target & {
+/** Shared teammates add these rows and dialogs to the same layout as local teammates. */
+export function BotProfile({ slug, id, ais, refreshTeam, onAccounts, layout, jobs, hidden }: Target & {
   ais: TeamAi[] | null;
   refreshTeam: () => void;
-  onMemory: () => void;
   onAccounts: () => void;
-  head: (chat: ReactNode) => ReactNode;
-  now: ReactNode;
-  children: ReactNode;
+  layout: (parts: ProfileParts) => ReactNode;
+  jobs?: ReactNode;
+  hidden?: boolean;
 }) {
+  const [alerts, setAlerts] = useState<HTMLDivElement | null>(null);
   const path = homePath(slug, id);
   const nav = useContext(BotNavigation);
   const page = nav?.chatPage;
@@ -452,7 +449,7 @@ export function BotProfile({ slug, id, ais, refreshTeam, onMemory, onAccounts, h
   const [home, setHome] = useState<Home>(),
     [error, setError] = useState(""),
     [tick, setTick] = useState(0);
-  const [panel, setPanel] = useState<"agent" | "chat" | "soul" | "home" | "rules">(),
+  const [panel, setPanel] = useState<"agent" | "chat" | "soul" | "home" | "rules" | "access">(),
     [notice, setNotice] = useState("");
   const flashes = { soul: useSavedFlash(), boardSoul: useSavedFlash() };
   const reload = useCallback(() => setTick((t) => t + 1), []);
@@ -484,60 +481,46 @@ export function BotProfile({ slug, id, ais, refreshTeam, onMemory, onAccounts, h
   };
   return (
     <>
-      {head(<button type="button" className="btn primary" disabled={!home} onClick={() => (nav?.chat ? nav.chat(id) : setPanel("chat"))}>Chat</button>)}
-      {error && (
-        <p role="alert" className="tp-alert">
-          {error}{" "}
-          <button className="btn" onClick={reload}>
-            Retry
-          </button>
-        </p>
-      )}
+      {layout({
+        chat: <button type="button" className="btn primary" disabled={!home} onClick={() => (nav?.chat ? nav.chat(id) : setPanel("chat"))}>
+          <ChatIcon size={16} />Chat
+        </button>,
+        status: <>
+          {error && <p role="alert" className="tp-alert">{error} <button className="btn" onClick={reload}>Retry</button></p>}
+          {!home && !error && <p className="tp-quiet" role="status">Opening profile…</p>}
+          {notice && <p role="status" className="tp-note">{notice}</p>}
+          <div ref={setAlerts} />
+        </>,
+        setup: home && <>
+          <Line lead={<BoltIcon size={16} />} title="Runs on"
+            value={[AI_NAMES[home.profile.agent.provider], home.profile.agent.model, home.profile.agent.effort].filter(Boolean).join(" · ")}
+            onClick={open("agent")} />
+          <Line lead={<BoardIcon size={16} />} title="Home board" value={home.homeBoard?.name ?? "None"} onClick={open("home")} />
+          {page && mate && <Line lead={<StarIcon size={16} />} title="Main teammate on Chat"
+            sub={mate.main ? "Your main teammate on Chat" : "Your first chat, on all boards"}
+            right={!mate.main && <button className="btn" onClick={() => void makeMain(page, mate)}>Make main</button>} />}
+        </>,
+        knowledge: home && <>
+          <Line lead={<FileTextIcon size={16} />} title="Its own instructions"
+            sub={<span className="tp-preview">{(home.snapshot.soul.text.trim() || home.snapshot.boardSoul.text.trim()).split("\n", 1)[0] || "None yet."}</span>}
+            onClick={open("soul")} />
+          {mate && <Line lead={<ThoughtIcon size={16} />} title="What it keeps in mind" sub="From your chat, for every board" onClick={() => setPanel("rules")} />}
+        </>,
+        routines: home && <BotRoutines slug={slug} id={id} handle={home.profile.name} own stamp={tick + "/" + home.activity.cursor}
+          alerts={hidden ? alerts : null}>{jobs}</BotRoutines>,
+        more: home && <>
+          {home.profile.agent.provider === "claude" && <AccountsLine onClick={onAccounts} />}
+          <Line lead={<LockIcon size={16} />} title="Access and activity" value={home.activity.idle ? undefined : "Replying"} onClick={() => setPanel("access")} />
+        </>,
+      })}
       {panel === "rules" && mate && <ChatRulesDialog chat={mate} onClose={close} />}
-      {notice && <p role="status" className="tp-note">{notice}</p>}
-      {now}
-      {home ? (
-        <>
-          <Section title="How it works">
-            <Line
-              title="Runs on"
-              sub={[AI_NAMES[home.profile.agent.provider], home.profile.agent.model, home.profile.agent.effort].filter(Boolean).join(" · ")}
-              onClick={open("agent")}
-            />
-            <Line title="Home board" sub={home.homeBoard?.name ?? "None"} onClick={open("home")} />
-            {page && mate && <>
-              <Line title="What it keeps in mind" sub="From your chat, for every board" onClick={() => setPanel("rules")} />
-              <Line title="Main teammate on Chat" sub={mate.main ? "Your main teammate on Chat" : "Not the main one. Tap to make it main."}
-                onClick={mate.main ? undefined : () => void makeMain(page, mate)} />
-            </>}
-            {home.profile.agent.provider === "claude" && <AccountsLine onClick={onAccounts} />}
-            <div className="bot-own">
-              <b>Instructions only @{home.profile.name} gets</b>
-              <p className="tp-muted tp-clamp6">{[home.snapshot.soul.text, home.snapshot.boardSoul.text].map((t) => t.trim()).filter(Boolean).join("\n\n") || "None yet."}</p>
-              <button type="button" className="btn" onClick={open("soul")}>Edit</button>
-            </div>
-            <MemoryLine onClick={onMemory} />
-          </Section>
-          <div className="tp-sec">
-            <BotRoutines slug={slug} id={id} handle={home.profile.name} own stamp={tick + "/" + home.activity.cursor} />
-          </div>
-        </>
-      ) : !error && <p className="tp-quiet" role="status">Opening profile…</p>}
-      {children}
-      {home && (
-        <details className="tp-sec bot-stack">
-          <summary>Access and activity</summary>
+      {home && panel === "access" && <Modal title="Access and activity" onClose={close}>
+        <div className="bot-stack">
           <AccessList value={home.access} />
-          <p>
-            {home.activity.cursor} completed home turns · {home.activity.idle ? "Home chat idle" : "Replying"}
-          </p>
-          {nav && (
-            <button className="btn" onClick={nav.connections}>
-              Connections
-            </button>
-          )}
-        </details>
-      )}
+          <p>{home.activity.cursor} completed home turns · {home.activity.idle ? "Home chat idle" : "Replying"}</p>
+          {nav && <button className="btn" onClick={() => { close(); nav.connections(); }}>Connections</button>}
+        </div>
+      </Modal>}
       {home && panel === "agent" && (
         <BotEditor
           slug={slug}

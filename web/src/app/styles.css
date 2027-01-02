@@ -9785,7 +9785,37 @@ textarea.tp-field { resize: vertical; line-height: 1.45; }
 .tp-back { display: inline-flex; align-items: center; gap: var(--sp-2); min-height: var(--tap); margin: 0 0 var(--sp-2) calc(-1 * var(--sp-2)); padding: 0 var(--sp-3) 0 var(--sp-2); border: 0; border-radius: var(--r-sm); background: none; color: var(--accent-text); font: inherit; font-weight: 500; cursor: pointer; touch-action: manipulation; }
 .tp-back:hover { background: var(--surface-2); }
 /* A page's head: face, name, and its buttons on the right; on a phone they go under the name at full width. */
-.tp-hd { display: flex; align-items: center; gap: var(--sp-4) var(--sp-5); }
+/* Keep both columns centred and usable along the entire stack of quick chats. */
+.app:has(.rail):has(.ai-fab) .tp-side:has(.tp-hd) {
+  padding-inline: calc(var(--ai-face) + var(--sp-5));
+  --faces-end: 0px;
+}
+.tp-in:has(.tp-hd) { max-width: 1040px; padding-inline: var(--page-gutter); }
+.tp-switch { display: flex; margin-top: var(--sp-5); border: 1px solid var(--border); }
+.tp-switch button { flex: 1; min-height: var(--tap); white-space: normal; }
+.tp-columns { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: var(--sp-6); }
+@media (max-width: 959px) { .tp-columns { grid-template-columns: minmax(0, 1fr); } }
+.tp-columns .tp-sec { margin-top: var(--sp-5); }
+.tp-columns .tp-sec-h { padding-left: var(--sp-2); }
+.tp-columns .tp-sec-h h3 { font-size: var(--fs-sm); color: var(--muted); }
+.tp-columns .tp-box { border-radius: var(--r-bubble); overflow-wrap: anywhere; }
+.tp-columns .tp-ln-t { font-weight: 600; }
+.tp-columns .danger-text, .tp-columns .danger-text > svg { color: var(--err); }
+.tp-columns button.tp-ln:active, .tp-face:active, .tp-switch button:active { opacity: .75; }
+.tp-value { max-width: 50%; text-align: right; color: var(--muted); font-size: var(--fs-sm); overflow-wrap: anywhere; }
+.tp-preview { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tp-look { display: flex; align-items: center; gap: var(--sp-3); border-bottom: 1px solid var(--border); }
+.tp-look .tp-ln { flex: 1; min-width: 0; border: none; }
+.tp-look .btn { flex: none; }
+.tp-dot { flex: none; width: 10px; height: 10px; border-radius: 50%; background: var(--muted); }
+.tp-dot.needs { background: var(--warn); }
+.tp-dot.working { background: var(--info); }
+.tp-dot.done { background: var(--ok); }
+.tp-columns .btn, .tp-acts .btn { border-radius: var(--r-pill); min-height: var(--tap-desk); }
+@media (pointer: coarse) {
+  .tp-acts .btn, .tp-columns .btn { min-height: var(--tap); }
+}
+.tp-hd { padding: var(--sp-5); background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-bubble); display: flex; align-items: center; gap: var(--sp-4) var(--sp-5); }
 .tp-grow { flex: 1; min-width: 0; }
 .tp-face { flex: none; padding: 0; border: 0; border-radius: 50%; background: none; cursor: pointer; }
 .tp-face:hover { box-shadow: 0 0 0 3px var(--accent-soft); }
@@ -9793,7 +9823,7 @@ textarea.tp-field { resize: vertical; line-height: 1.45; }
 .tp-acts .btn { display: inline-flex; align-items: center; justify-content: center; gap: var(--sp-2h); }
 .tp-title { margin: 0; font-size: var(--fs-xl); font-weight: 600; overflow-wrap: anywhere; text-wrap: balance; }
 .tp-title:focus { outline: none; }
-.tp-hd .tp-muted { margin-top: var(--sp-1); overflow-wrap: anywhere; }
+.tp-hd .tp-muted { font-size: var(--fs-sm); margin-top: var(--sp-1); overflow-wrap: anywhere; }
 .tp-alert { margin: var(--sp-3) 0 0; color: var(--err); overflow-wrap: anywhere; }
 .tp-alert.tp-pad-s { margin: 0; }
 .tp-sec { margin-top: var(--sp-6); }
@@ -9814,7 +9844,6 @@ button.tp-ln:focus-visible { outline-offset: -2px; }
 .tp-ln-n small.warn { color: var(--warn); font-weight: 500; }
 .tp-ln .btn { flex: none; }
 .tp-ico { display: inline-flex; flex: none; color: var(--muted); }
-.tp-step { display: inline-flex; flex: none; align-items: center; gap: var(--sp-3); color: var(--muted); font-size: var(--fs-sm); font-variant-numeric: tabular-nums; }
 .tp-note { margin: var(--sp-2) 0 0; color: var(--muted); font-size: var(--fs-sm); }
 .tp-act { padding-top: var(--sp-3); }
 .tp-act .btn { display: inline-flex; align-items: center; gap: var(--sp-2h); max-width: 100%; white-space: normal; overflow-wrap: anywhere; text-align: left; }
@@ -9824,7 +9853,6 @@ button.tp-ln:focus-visible { outline-offset: -2px; }
 .tp-link { position: relative; padding: var(--sp-3) 0; border: 0; background: none; color: var(--accent-text); font: inherit; font-weight: 500; cursor: pointer; touch-action: manipulation; }
 .tp-link:hover { text-decoration: underline; }
 .tp-link.del { color: var(--err); }
-.tp-tail { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-3); padding-top: var(--sp-6); }
 
 /* Sheets (Modal.tsx): its title bar has its own padding, the rest gets the dialog's. */
 .modal.tp-sheet { padding-bottom: var(--sp-5); }
@@ -9925,9 +9953,6 @@ button.tp-ln:focus-visible { outline-offset: -2px; }
 .mem-pick input { flex: none; width: 20px; height: 20px; margin: 0; accent-color: var(--accent); }
 .mem-pick small { display: block; color: var(--muted); font-size: var(--fs-sm); }
 /* A teammate's own instructions on its page. */
-.bot-own { padding: var(--sp-3h) 0; border-bottom: 1px solid var(--border); }
-.bot-own b { font-weight: 600; overflow-wrap: anywhere; }
-.bot-own p { max-width: 68ch; margin: var(--sp-1) 0 var(--sp-3); white-space: pre-wrap; overflow-wrap: anywhere; }
 .tp-clamp6 { display: -webkit-box; -webkit-line-clamp: 6; -webkit-box-orient: vertical; overflow: hidden; }
 .mem-line + .mem-line { border-top: 1px solid var(--border); }
 .mem-line-b { display: block; width: calc(100% + 2 * var(--sp-4)); min-height: var(--tap); margin: 0 calc(-1 * var(--sp-4)); padding: var(--sp-3h) var(--sp-4); border: 0; border-radius: var(--r-md); background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; touch-action: manipulation; }
@@ -9945,16 +9970,14 @@ button.tp-ln:focus-visible { outline-offset: -2px; }
   .tp-add { min-width: var(--tap); min-height: var(--tap); justify-content: center; padding: 0; }
   .tp-hd { flex-wrap: wrap; }
   .tp-acts { flex: 1 0 100%; }
-  .tp-acts .btn { flex: 1; min-height: var(--tap); }
-  .tp-tail .btn, .mem-acts .btn, .mem-view .btn, .tp-ln .btn, .tp-alert .btn { min-height: var(--tap); }
-  .tp-tail .btn { flex: 1 0 100%; }
+  .tp-acts .btn { flex: 1 0 auto; padding-inline: var(--sp-3); min-height: var(--tap); }
+  .tp-look .btn, .mem-acts .btn, .mem-view .btn, .tp-ln .btn, .tp-alert .btn { min-height: var(--tap); }
   .mem-cols { grid-template-columns: minmax(0, 1fr); }
   .mem-sides { gap: var(--sp-3); }
   .mem-side { min-height: 52px; padding: var(--sp-3h) var(--sp-4); }
   .mem-side-ic, .mem-side-say { display: none; }
   .mem-side-n { white-space: normal; }
   .mem-old summary { min-height: var(--tap); }
-  .bot-own .btn { min-height: var(--tap); }
   .tp-field { font-size: var(--fs-lg); }
   .tp-field.tp-find { flex-basis: 100%; max-width: none; }
   .modal-overlay:not(.kb-open) > .modal.tp-sheet:not(.auto-modal) { padding-bottom: calc(var(--sp-5) + env(safe-area-inset-bottom)); }
@@ -11043,6 +11066,7 @@ button.tk-go:active { opacity: 0.75; }
   /* The head's words stand over the messages, which scroll over the whole column: their bar is at its edge. */
   .chatp > .chatp-chat { --chatp-side: max(var(--sp-7), calc((100% - var(--chat-max)) / 2)); }
   .chatp-chat > .chatp-head { padding-inline: var(--chatp-side); }
+  .chatp-other[data-compact] .chatp-side-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
   /* A narrow ticket column can leave just 345px for Chat. Keep the switch's name for readers. */
   .chatp.narrow > .chatp-chat { container: conversation / inline-size; }
   @container conversation (max-width: 520px) {
@@ -11683,5 +11707,4 @@ button.tk-go:active { opacity: 0.75; }
   .appearance-picks .ave-animals { grid-template-columns: repeat(4, minmax(0, 1fr)); }
   .appearance .tp-foot .btn { flex: 1; }
   .appearance-picks .ave-sw { width: 48px; height: 48px; }
-  .tp-acts:has(.btn:nth-child(3)) .btn:last-child { flex: 2; }
 }

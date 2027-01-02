@@ -2,7 +2,7 @@
 import { createPortal } from "react-dom";
 import { PhoneChatHeader } from "./ChatTools";
 import { ChatName } from "../ticket/DeskName";
-import { useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { EditAppearance } from "../team/EditAppearance";
 import { PenIcon, GearIcon, RefreshIcon, SearchIcon } from "../../components/icons";
 import type { ChatEntry, ChatSearchHit, PageChat, PageTicket } from "../../lib/api";
@@ -82,6 +82,26 @@ export function ChatPane(props: ChatPaneProps) {
 
 function MateChat({ page, chat, home, phone, top, side, ticket, covered, onOpenTicket, asks, onAsked, onAsks, askedAt, onAskedAt, onOpenTeammate }: ChatPaneProps & { chat: PageChat; home: string }) {
   const data = usePageChat(chat.bot, home);
+  const header = useRef<HTMLElement>(null);
+  useLayoutEffect(() => {
+    const head = header.current;
+    const button = head?.querySelector(".chatp-other");
+    const name = head?.querySelector(".chatp-edit-label > span");
+    if (!head || !button || !name) return;
+    // Measure with the word in place, even when widening a previously compact column.
+    const fit = () => {
+      button.removeAttribute("data-compact");
+      if (name.scrollWidth > name.clientWidth) button.setAttribute("data-compact", "");
+    };
+    fit();
+    const observer = new ResizeObserver(fit);
+    observer.observe(head);
+    window.addEventListener("resize", fit);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener("resize", fit);
+    };
+  }, [phone, chat.label, side]);
   // Kept here, so the "New" line is still there after a look at a found message.
   const newFrom = useNewFrom(chat);
   const [dialog, setDialog] = useState<"edit" | "search" | "rules" | null>(null);
@@ -123,7 +143,7 @@ function MateChat({ page, chat, home, phone, top, side, ticket, covered, onOpenT
         {phone ? (
           <PhoneTop>{top}{actions}</PhoneTop>
         ) : (
-          <header className="chatp-head chatp-who">
+          <header ref={header} className="chatp-head chatp-who">
             <div className="chatp-who-text">
               <h2><button type="button" className="chatp-edit" onClick={edit} title="Edit name and face" aria-label={`Edit name and face for ${chat.label}`}>
                 <MateFace who={chat.bot} size={32} />

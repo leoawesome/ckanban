@@ -3,7 +3,9 @@ import { afterBackSteps } from "../../app/backEntry";
 import { Select } from "../../components/Select";
 import { api } from "../../lib/api";
 import { useConnectionNames, BotNavigation, homePath, post, useAction, type Access, type Draft } from "./botHome";
-import { Line } from "./TeammatePage";
+import { createPortal } from "react-dom";
+import { ClockIcon, EyeIcon } from "../../components/icons";
+import { Line, Section } from "./TeammatePage";
 import { TeammateAvatar } from "./Team";
 import { LookWindow } from "./LookWindow";
 import { lookLine, type Look, type LookRow, type LookSettings } from "./lookText";
@@ -137,19 +139,20 @@ function Ideas({ slug, id, rows, routines: { path, busy, run, change } }: {
 }
 
 /** The suggestions waiting on another board the teammate looks at. */
-function OtherBoard({ slug, id, name }: { slug: string; id: string; name: string }) {
+function OtherBoard({ slug, id, name, alerts }: { alerts?: HTMLElement | null; slug: string; id: string; name: string }) {
   const { view, ...routines } = useRoutines(slug, id);
-  if (!view) return routines.errors || null;
+  const error = alerts && routines.errors ? createPortal(routines.errors, alerts) : routines.errors;
+  if (!view || !view.suggestions.length) return error || null;
   return view.suggestions.length > 0 && (
     <>
       <h3>Suggestions · {name}</h3>
-      {routines.errors}
+      {error}
       <Ideas slug={slug} id={id} rows={view.suggestions} routines={routines} />
     </>
   );
 }
 
-export function BotRoutines({ slug, id, handle, own, stamp, boardName }: { slug: string; id: string; handle: string;
+export function BotRoutines({ slug, id, handle, own, stamp, boardName, children, alerts }: { children?: ReactNode; alerts?: HTMLElement | null; slug: string; id: string; handle: string;
   /** On the teammate's own page: a title with a way to the Schedules page. */
   own?: boolean;
   /** Changes when the page was read again: so is this. */
@@ -169,51 +172,42 @@ export function BotRoutines({ slug, id, handle, own, stamp, boardName }: { slug:
     api.profiles().then((all) => { if (live) setBoards(new Map(all.map((b) => [b.slug, b.name]))); }, () => {});
     return () => { live = false; };
   }, [others.join()]);
-  if (!v) return errors || <small>Loading routines…</small>;
+  const alert = alerts && errors ? createPortal(errors, alerts) : errors;
+  const group = (row: ReactNode) => (
+    <Section title="What it does by itself">
+      {row}
+      {nav && <Line lead={<ClockIcon size={16} />} title="Schedules" onClick={() => nav.schedules(id)} />}
+      {children}
+    </Section>
+  );
+  if (!v) {
+    const loading = alert || <small>Loading routines…</small>;
+    return own ? group(loading) : loading;
+  }
   const look = v.look;
   const set = (settings: Partial<LookSettings> & { enabled?: boolean }) => change({ action: "set", revision: v.revision, job: "look", settings });
   const ideas = v.suggestions.filter((s) => s.board === slug);
+  const row = (
+    <div className={own ? "tp-look" : "tp-ln"}>
+      <Line lead={own ? <EyeIcon size={16} /> : undefined} title={TITLE}
+        sub={own && !look.enabled ? null : lookLine(look)}
+        warn={!!look.enabled && !!look.problem}
+        onClick={() => { setOpen(true); void change({ action: "check" }); }} />
+      <button className="btn" role="switch" aria-label={TITLE} aria-checked={!!look.enabled} disabled={busy}
+        onClick={() => void set({ enabled: !look.enabled })}>
+        {look.enabled ? "On" : "Off"}
+      </button>
+    </div>
+  );
   return (
     <div className="bot-stack">
-      {own && (
-        <div className="bot-actions">
-          <h3>Routines</h3>
-          {nav && (
-            <button className="btn ghost" onClick={() => nav.schedules(id)}>
-              Schedules
-            </button>
-          )}
-        </div>
-      )}
-      <div className="bot-card">
-        <div className="tp-ln">
-          <Line
-            title={TITLE}
-            sub={lookLine(look)}
-            warn={!!look.enabled && !!look.problem}
-            onClick={() => {
-              setOpen(true);
-              void change({ action: "check" });
-            }}
-          />
-          <button
-            className="btn"
-            role="switch"
-            aria-label={TITLE}
-            aria-checked={!!look.enabled}
-            disabled={busy}
-            onClick={() => void set({ enabled: !look.enabled })}
-          >
-            {look.enabled ? "On" : "Off"}
-          </button>
-        </div>
-      </div>
+      {own ? group(row) : <div className="bot-card">{row}</div>}
       <small className="muted">Uses your AI plan. One setting for all boards.</small>
-      {!open && errors}
+      {!open && alert}
       {ideas.length ? <h3>Suggestions{boardName && ` · ${boardName}`}</h3>
         : !others.length && look.enabled && look.mode !== "act" && <small>No suggestions waiting{boardName && ` on ${boardName}`}.</small>}
       <Ideas slug={slug} id={id} rows={ideas} routines={routines} />
-      {others.map((b) => <OtherBoard key={b} slug={b} id={id} name={boards.get(b) ?? b} />)}
+      {others.map((b) => <OtherBoard alerts={alerts} key={b} slug={b} id={id} name={boards.get(b) ?? b} />)}
       {open && (
         <LookWindow path={path} handle={handle} look={look} home={v.home ?? null} recent={v.recent ?? []} more={!!v.more} busy={busy} error={errors}
           save={set} runNow={() => void change({ action: "run", job: "look" })} onClose={() => setOpen(false)}

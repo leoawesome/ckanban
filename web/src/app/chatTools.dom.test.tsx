@@ -227,11 +227,15 @@ test("Settings shows that teammate's own page: Team knows teammates by their per
     { name: PIP, handle: "pip", label: "Pip", does: "Bakes", isDefault: true, canWork: true, runsOn: { ai: "claude", aiName: "Claude" } },
   ] });
   const settings = ".chatp-who [aria-label=\"Pip's settings\"]";
-  await start(settings);
+  await start(settings, 800);
   get(settings)!.click();
   await wait(() => get(".tp-title") ?? [...document.querySelectorAll("main p")].find((p) => p.textContent!.includes("isn’t on this board")));
   await settled(30);
-  expect(get(".tp-title")?.textContent).toStartWith("@pip");
+  expect(get(".tp-title")?.textContent).toStartWith("Pip");
+  expect(get(".tp-hd")?.textContent).toContain("@pip");
+  expect(get('.tp-side [aria-selected="true"]')?.textContent).toBe("Settings");
+  expect(get(".tp-side")?.textContent).toContain("only teammate");
+  expect(get(".tp-side .danger-text")).toBeNull();
 });
 
 test("phone Chat keeps its top row above restart and folder notices", async () => {

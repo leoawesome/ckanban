@@ -316,11 +316,26 @@ test("phone: a ticket opened from the chat returns to the chat, also after one f
 
 test("phone: Back from settings returns to the chat opened by a direct link over #/", async () => {
   window.happyDOM.setInnerWidth(390);
+  const read = globalThis.fetch;
+  globalThis.fetch = (async (path: string) => {
+    if (path.endsWith("/teammates")) return Response.json({ teammates: [
+      { name: MOSS, handle: "moss", label: "Moss", does: "", canWork: true, runsOn: { ai: "claude", aiName: "Claude" } },
+    ] });
+    if (path.endsWith("/now")) return Response.json({ places: [{ kind: "desk", state: "working", ticketId: ticket.id, title: ticket.title }] });
+    return read(path);
+  }) as unknown as typeof fetch;
   await start(`#/~chat/${MOSS}`);
   await shows("Moss");
   get(".chatp-open")!.click();
   (await wait(() => get(".chatp-mates-list .tp-ln"))).click();
   await address("#/east");
+  expect((await wait(() => get(".tp-switch .on"))).textContent).toBe("Settings");
+  get(".tp-switch button")!.click();
+  (await wait(() => get(".tp-columns button.tp-ln:has(.tp-dot)"))).click();
+  await address("#/east/t_one");
+  history.back();
+  await address("#/east");
+  expect(get(".tp-switch .on")?.textContent).toBe("Right now · 1");
   history.back();
   await address(`#/~chat/${MOSS}`);
   await shows("Moss");

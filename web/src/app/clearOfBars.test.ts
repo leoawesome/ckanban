@@ -130,3 +130,8 @@ test("the room for the sharing bar stays inside the page, so the window never sc
 test("the Chat page's lists hold their hidden words, so nothing can slide the whole page up", () => {
   for (const s of [".chatp-mates-list", ".chatp-scroll"]) expect(rule(css, s).some(r => /position: relative/.test(r) && /overflow-y: auto/.test(r))).toBe(true);
 });
+
+test("a teammate's Answer and Settings rows stay beside the floating faces, even halfway down", () => {
+  const side = rule(css, ".app:has(.rail):has(.ai-fab) .tp-side:has(.tp-hd)").join();
+  expect(side).toContain("padding-inline: calc(var(--ai-face) + var(--sp-5))");
+});

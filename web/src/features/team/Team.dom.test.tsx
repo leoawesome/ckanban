@@ -294,9 +294,10 @@ test("a link straight to a teammate adds no Back step of its own; one opened fro
   const { keptLayers } = await import("../../app/backEntry");
   const original = globalThis.fetch, source = globalThis.EventSource;
   globalThis.EventSource = class extends EventTarget { close() {} } as unknown as typeof EventSource;
+  window.happyDOM.setInnerWidth(390);
   const mates = ["amber", "birch"].map(name => ({ name, label: name, does: "Checks", prompt: "Check it", isDefault: false, canWork: true, runsOn: { ai: "codex", aiName: "Codex" } }));
   globalThis.fetch = (async (url: string) => Response.json(url.endsWith("teammates") ? { teammates: mates }
-    : { places: [], teammates: {}, templates: {} })) as unknown as typeof fetch;
+    : { places: Array.from({ length: 9 }, (_, i) => ({ title: "Order " + i, ticketId: String(i), kind: "desk", state: "working", step: 2, steps: 3 })), teammates: {}, templates: {} })) as unknown as typeof fetch;
   const host = document.body.appendChild(document.createElement("div"));
   const root = createRoot(host);
   const layers = () => keptLayers(history.state).length;
@@ -306,7 +307,7 @@ test("a link straight to a teammate adds no Back step of its own; one opened fro
     const before = layers();
     flushSync(() => root.render(<TeamPage slug="sample" boardName="Sample" request={{ action: "open", name: "birch", n: 1 }} onPlace={onPlace} onStartHuddle={() => {}} onOpenMemory={() => {}} />));
     await settled(25);
-    expect(host.querySelector(".tp-title")?.textContent).toBe("@birch");
+    expect(host.querySelector(".tp-title")?.textContent).toBe("birch");
     expect(layers()).toBe(before);
     expect(places.at(-1)).toEqual({ action: "open", name: "birch", cards: false });
     host.querySelector<HTMLButtonElement>(".tp-back")!.click();
@@ -315,6 +316,20 @@ test("a link straight to a teammate adds no Back step of its own; one opened fro
     await settled(25);
     expect(layers()).toBe(before + 1);
     expect(places.at(-1)).toEqual({ action: "open", name: "amber", cards: true });
+    const tabs = host.querySelectorAll<HTMLButtonElement>(".tp-switch button");
+    expect(tabs[0].getAttribute("aria-selected")).toBe("true");
+    expect(tabs[0].textContent).toBe("Right now · 9");
+    expect(host.querySelectorAll(".tp-dot.working")).toHaveLength(9);
+    expect(host.querySelector(".tp-columns")?.textContent).toContain("step 2 of 3");
+    tabs[0].dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
+    await settled(20);
+    expect(document.activeElement === tabs[1]).toBe(true);
+    expect(tabs[1].getAttribute("aria-selected")).toBe("true");
+    expect(layers()).toBe(before + 1);
+    expect(places.at(-1)).toEqual({ action: "open", name: "amber", cards: true, settings: true });
+    const panel = host.querySelector('[role=tabpanel]:not([hidden])')!;
+    expect(panel.textContent).toContain("Check it");
+    expect([...panel.querySelectorAll("button .tp-ln-t")].map(b => b.textContent)).toEqual(["Runs on", "Make default", "Shared memory", "Delete @amber"]);
   } finally {
     root.unmount();
     host.remove();
@@ -345,15 +360,17 @@ test("a Claude teammate's Accounts row opens Defaults at the accounts, and Back 
   try {
     view(1, "birch");
     await settled(25);
-    expect(line("Memory")).toBeDefined();
-    expect(line("Accounts")).toBeUndefined();
+    expect(line("Shared memory")).toBeDefined();
+    expect(line("Claude accounts")).toBeUndefined();
     const before = layers();
     view(2, "amber", true);
     await settled(25);
     expect(layers()).toBe(before + 1);
-    expect([...host.querySelectorAll(".tp-ln-t")].map((e) => e.textContent).join()).toMatch(/Accounts,Memory/);
+    expect([...host.querySelectorAll(".tp-ln-t")].map((e) => e.textContent).join()).toMatch(/Shared memory,Claude accounts/);
+    host.querySelector<HTMLButtonElement>(".tp-switch button:last-child")!.click();
+    await settled(20);
     for (const how of ["button", "gesture"]) {
-      line("Accounts")!.click();
+      line("Claude accounts")!.click();
       await settled(50);
       expect(head()?.getAttribute("aria-expanded")).toBe("true");
       expect(host.querySelector('[role="radio"]')?.textContent).toContain("Main account");
@@ -362,7 +379,8 @@ test("a Claude teammate's Accounts row opens Defaults at the accounts, and Back 
       if (how === "button") host.querySelector<HTMLButtonElement>(".tp-back")!.click();
       else history.back();
       await settled(50);
-      expect(host.querySelector(".tp-title")?.textContent).toBe("@amber");
+      expect(host.querySelector(".tp-title")?.textContent).toBe("amber");
+      expect(host.querySelector(".tp-switch .on")?.textContent).toBe("Settings");
       expect(layers()).toBe(before + 1);
     }
   } finally {

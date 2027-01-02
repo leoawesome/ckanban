@@ -1900,7 +1900,7 @@ export function App() {
   const chatShownPage = () => (
     <PhoneChatHeader.Provider value={chatHeader}>
       <ChatPage page={chatPage} phone={phone} tools={chatTools} onMates={setMatesShown} web={webOpen} onWeb={setWebOpen} onDirty={setSettingsDirty} covered={!!openId} place={chatPlace} onPlace={setChatPlace} onOpenTicket={(board, id, asked) => { openTicket(id, board, true, true); if (asked) setWriteIn(id); }}
-        onOpenTeammate={(name) => openTeam(name ? { action: "open", name } : undefined)}
+        onOpenTeammate={(name) => openTeam(name ? { action: "open", name, settings: true } : undefined)}
         onOpenPage={(board, to) => {
           // The card can be for another board than the one the app is on.
           if (board !== slugRef.current && !switchBoard(board)) return;

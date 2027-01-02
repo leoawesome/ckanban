@@ -55,7 +55,7 @@ export type UsageMap = Record<string, TeamUsage>;
  * What the Team page is asked to show: one of its tabs (`board`: Defaults on this board's own choices, not all boards'; `accounts`: Defaults at the Claude accounts, opened from this teammate's page, where Back returns), Who joins next?, the editor filled in (a proposal's Edit first), a
  * teammate (`cards`: it was opened from its card, so Back goes to the cards first), the past meetings, the squads, or the squad editor filled in (a squad card's Edit first, "Save as squad…").
  */
-export type TeamRequest = { action: "show"; view: TeamView; board?: boolean; accounts?: string } | { action: "new" } | ({ action: "edit" } & TeammateEditRequest) | { action: "open"; name: string; cards?: boolean } | { action: "huddles" }
+export type TeamRequest = { action: "show"; view: TeamView; board?: boolean; accounts?: string } | { action: "new" } | ({ action: "edit" } & TeammateEditRequest) | { action: "open"; name: string; cards?: boolean; settings?: boolean } | { action: "huddles" }
   | { action: "squads" } | { action: "squad"; draft: SquadDraft; card?: SquadCardRef };
 
 /** One teammate's saved or default face. */
@@ -148,18 +148,19 @@ export function TeamPage({ onDirty, slug, boardName, request, onPlace, onStartHu
     return () => clearInterval(t);
   }, [slug]);
 
-  const openMate = (name: string, link = false) => { setAccountsOf(null); setDirect(link); setView("teammates"); setProposal(null); setSelected(name); setOpened(true); };
+  const [settings, setSettings] = useState(false);
+  const openMate = (name: string, link = false, setup = false) => { setSettings(setup); setAccountsOf(null); setDirect(link); setView("teammates"); setProposal(null); setSelected(name); setOpened(true); };
   const addTeammate = () => ask.leave(() => { setErr(null); setAdding(true); });
   const back = () => ask.leave(() => { setSheet(s => s?.kind === "delete" || s?.kind === "runs" ? null : s); setProposal(null); setProposalDirty(false); setOpened(false); });
   const showPage = view === "teammates" && opened;
   const fromMate = view === "defaults" ? accountsOf : null;
   const openAccounts = (name: string) => { setErr(null); setAccountsOf(name); setScope(""); setView("defaults"); };
-  const backToMate = () => ask.leave(() => { setErr(null); openMate(accountsOf!, direct); });
+  const backToMate = () => ask.leave(() => { setErr(null); openMate(accountsOf!, direct, true); });
   // `keep`: a ticket opened from the teammate carries it, so a dialog closing over that ticket doesn't close the teammate.
   useBackEntry((showPage || !!fromMate) && !direct, back, { keep: true });
   useBackEntry(!!fromMate, backToMate, { keep: true });
   const place = showPage && !proposal ? selected : null;
-  useEffect(() => { onPlace?.(place ? { action: "open", name: place, cards: !direct } : { action: "show", view, board: view === "defaults" && scope === slug, ...(fromMate ? { accounts: fromMate } : {}) }); }, [onPlace, place, view, direct, scope, slug, fromMate]);
+  useEffect(() => { onPlace?.(place ? { action: "open", name: place, cards: !direct, ...(settings && { settings }) } : { action: "show", view, board: view === "defaults" && scope === slug, ...(fromMate ? { accounts: fromMate } : {}) }); }, [onPlace, place, view, direct, settings, scope, slug, fromMate]);
   const tabFade = useEdgeFade<HTMLDivElement>();
 
   const answer = (r: NonNullable<typeof request>) => {
@@ -167,7 +168,7 @@ export function TeamPage({ onDirty, slug, boardName, request, onPlace, onStartHu
     setProposal(null);
     setProposalDirty(false);
     if (r.action === "open") {
-      openMate(r.name, !r.cards);
+      openMate(r.name, !r.cards, r.settings);
       void reload();
     } else if (r.action === "edit") {
       setDirect(true);
@@ -237,7 +238,7 @@ export function TeamPage({ onDirty, slug, boardName, request, onPlace, onStartHu
       ?? el.querySelector<HTMLElement>(".tp-top button");
     next?.focus({ preventScroll: true });
   }, [recovering, sheet]);
-  const pick = (name: string) => ask.leave(() => { setDirect(false); setSelected(name); setProposal(null); setProposalDirty(false); setErr(null); setOpened(true); });
+  const pick = (name: string) => ask.leave(() => { setDirect(false); setSettings(false); setSelected(name); setProposal(null); setProposalDirty(false); setErr(null); setOpened(true); });
   const liveCount = liveHuddleCount(huddles);
   useAllHuddles(view === "squads", meetingHistory?.load);
   const startHint = "A new ticket is made in Planning.";
@@ -350,7 +351,7 @@ export function TeamPage({ onDirty, slug, boardName, request, onPlace, onStartHu
                     <div className="tme-cancel"><button type="button" className="btn ghost small" onClick={() => ask.leave(() => { setProposal(null); setProposalDirty(false); })}>Cancel</button></div>
                   </TeammateEditor>
                 ) : cur ? (
-                  <TeammatePage key={cur.name} slug={slug} mate={cur} only={mates.length === 1} boardJobs={team.jobs ?? []}
+                  <TeammatePage key={cur.name} settings={settings} onSettings={setSettings} slug={slug} mate={cur} only={mates.length === 1} boardJobs={team.jobs ?? []}
                     usage={usage?.teammates[cur.name]} refresh={refresh} ais={gallery?.ais ?? null} refreshTeam={() => void reloadMates()}
                     actions={{
                       onEdit: () => setSheet({ kind: "edit", slug, mate: cur }),

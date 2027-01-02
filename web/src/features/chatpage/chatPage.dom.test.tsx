@@ -1404,6 +1404,16 @@ test("in a narrow window the Teammates button counts the others' news, else has 
     await until(() => other().getAttribute("aria-label") === label);
     return [other().textContent!.trim(), !!other().querySelector(".chatp-newreply")];
   };
+  // A long name needs the space the Teammates label takes. Happy DOM has no layout.
+  const name = document.querySelector<HTMLElement>(".chatp-edit-label > span")!;
+  let width = 110;
+  Object.defineProperties(name, { scrollWidth: { value: 124 }, clientWidth: { get: () => width } });
+  window.dispatchEvent(new Event("resize"));
+  expect(other().hasAttribute("data-compact")).toBe(true);
+  expect(other().title).toBe("Teammates");
+  width = 124;
+  window.dispatchEvent(new Event("resize"));
+  expect(other().hasAttribute("data-compact")).toBe(false);
   // Only the open chat has something new.
   expect([other().textContent!.trim(), other().getAttribute("aria-label"), other().querySelector(".chatp-newreply, .chatp-fresh")]).toEqual(["Teammates", null, null]);
   expect(await now([chats[0], mate(MOSS, "Moss", replied)], "Teammates. New reply from Moss")).toEqual(["Teammates", true]);

@@ -51,7 +51,10 @@ for (const part of Object.keys(parts) as (keyof typeof parts)[]) test(parts[part
     // Every step ends with the page at rest, so a button that is there can be pressed at once.
     (find() ?? await until(find)).click(); await settle();
   };
-  const pick = (name:string) => click(".tp-cards button",name);
+  const pick = async (name:string) => {
+    await click(".tp-cards button",name);
+    if (host.querySelector(".tp-switch")) await click(".tp-switch button","Settings");
+  };
   const back = () => click(".tp-back");
   const close = () => click(".tp-foot .ghost");
   const h = (name:string) => Response.json({ name, scope:"board", reset:false, canDelete:true, default:name==="amber" ? { takers:["birch","cedar"], suggested:"birch", versions:{birch:["board",false,null], cedar:["board",false,null]}, effective:{}, boards:[{ board: "sample" }] } : null,
@@ -75,7 +78,7 @@ for (const part of Object.keys(parts) as (keyof typeof parts)[]) test(parts[part
     expect(document.querySelector(".ro-sheet")).toBeNull();
     expect(requests).toEqual(Array(4).fill("/api/profiles/sample/huddle-presets/birch"));
     expect(writes).toEqual(Array(4).fill(expect.objectContaining({scope:"checked-board", provider:"codex", expectedVersion:null})));
-    await click(".tp-tail .danger-text"); await close(); await back(); await pick("cedar"); await click(".tp-tail .danger-text");
+    await click(".tp-columns .danger-text"); await close(); await back(); await pick("cedar"); await click(".tp-columns .danger-text");
     await resolve(Response.json({error:"late"}, {status:409}));
     expect(document.querySelector(".tp-foot .danger")).toBeNull();
     await resolve(h("cedar"));
@@ -88,7 +91,7 @@ for (const part of Object.keys(parts) as (keyof typeof parts)[]) test(parts[part
     window.happyDOM.setInnerWidth(1280);
     await settle();
     await pick("birch");
-    await click(".tp-tail .danger-text");
+    await click(".tp-columns .danger-text");
     await refresh(rows.filter(m => m.name !== "birch"));
     await resolve(h("birch"));
     expect(document.querySelector(".tp-sheet")?.textContent).toContain("Delete @birch?");
@@ -98,13 +101,13 @@ for (const part of Object.keys(parts) as (keyof typeof parts)[]) test(parts[part
     await close();
     await refresh(rows);
     await pick("amber");
-    await click(".tp-tail .danger-text");
+    await click(".tp-columns .danger-text");
     await resolve(h("amber"));
     await refresh(rows.map(m => ({ ...m, isDefault: m.name === "cedar" })));
     expect(document.querySelectorAll(".tp-opts button")).toHaveLength(2);
     await close();
     await pick("birch");
-    await click(".tp-side button","Change");
+    await click(".tp-side button","Runs on");
     await click(".ro-model","Codex");
     await refresh(rows.filter(m => m.name !== "birch"));
     expect(document.querySelector(".ro-sheet h3")?.textContent).toContain("@birch");
@@ -118,7 +121,7 @@ for (const part of Object.keys(parts) as (keyof typeof parts)[]) test(parts[part
     if (part === "wide") return await besideTheList();
     await render();
     await pick("birch");
-    await click(".tp-tail .danger-text");
+    await click(".tp-columns .danger-text");
     await resolve(h("birch"));
     expect(document.querySelector(".tp-foot .danger")).toBeTruthy();
     if (part === "undo") {
@@ -136,8 +139,8 @@ for (const part of Object.keys(parts) as (keyof typeof parts)[]) test(parts[part
     expect(document.querySelector(".tp-foot .danger")).toBeTruthy();
     await close(); if (host.querySelector(".tp-back")) await back(); await pick("cedar");
     expect(document.querySelector(".tp-sheet")).toBeNull();
-    await refresh(rows); await back(); await pick("amber"); await click(".tp-tail .danger-text");
-    await render("other"); await render(); await pick("amber"); await click(".tp-tail .danger-text");
+    await refresh(rows); await back(); await pick("amber"); await click(".tp-columns .danger-text");
+    await render("other"); await render(); await pick("amber"); await click(".tp-columns .danger-text");
     await resolve(h("amber"));
     expect(document.querySelector(".tp-opts")).toBeNull();
     await resolve(h("amber"));
@@ -146,7 +149,7 @@ for (const part of Object.keys(parts) as (keyof typeof parts)[]) test(parts[part
     expect(document.querySelector(".tp-foot .danger")).toBeTruthy();
     await refresh(rows);
     await click(".tp-foot .danger");
-    await render("other"); await pick("birch"); await click(".tp-tail .danger-text");
+    await render("other"); await pick("birch"); await click(".tp-columns .danger-text");
     await resolve(Response.json({deleted:{id:"old"}}));
     expect(undoLatest()).toBe(true);
     await settle();
