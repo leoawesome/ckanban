@@ -33,6 +33,7 @@ fn constant(name: &str) -> String {
         "TICKET_FORMAT" => p::TICKET_FORMAT.clone(),
         "SPLIT_RULE" => p::SPLIT_RULE.clone(),
         "REVIEW_HUDDLE_FORMAT" => p::REVIEW_HUDDLE_FORMAT.clone(),
+        "CREATE_TEAMMATE" => p::CREATE_TEAMMATE.into(),
         "TEAMMATE_FORMAT" => p::TEAMMATE_FORMAT.clone(),
         "SQUAD_FORMAT" => p::SQUAD_FORMAT.clone(),
         "BRANCH_FORMAT" => p::BRANCH_FORMAT.clone(),

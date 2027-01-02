@@ -120,6 +120,7 @@ impl QuickChats {
         slug: &str,
         parts: &[String],
         body: Value,
+        actor: Option<&crate::quickchat::routes::RoutineActor>,
     ) -> io::Result<Value> {
         let store = Store::new(&self.dir.root);
         let global = store.list(None)?;
@@ -201,7 +202,7 @@ impl QuickChats {
                 let people: Vec<_> = global.bots.iter().map(|b| json!({"id":b.id,"label":b.profile.label})).collect();
                 Ok(json!({"revision":revision,"profile":current,"faces":faces,"people":people,"nameError":name_error,"faceError":face_error}))
             }
-            "routines" => self.routine_request(slug, id, body),
+            "routines" => self.routine_request(slug, id, body, &bot.profile.name, actor),
             "profile" => {
                 // A reply can finish while access and notes load. Capture the file,
                 // retry visibility and idle flag together with respect to send/finish.
@@ -608,7 +609,7 @@ async fn home_profile_limit_finishing_during_read() -> io::Result<()> {
             writer.finished(&run);
         })));
     });
-    let profile = || c.bot_request(SLUG, std::slice::from_ref(&id), Value::Null);
+    let profile = || c.bot_request(SLUG, std::slice::from_ref(&id), Value::Null, None);
     let during = profile()?;
     assert_eq!(during["activity"]["idle"], false, "{during}");
     assert_eq!(during["chat"]["running"], true);
@@ -698,7 +699,7 @@ async fn appearance_retries_each_half_and_checks_only_this_teammate() -> io::Res
     let c = chats(d.path());
     let s = Store::new(d.path());
     let id = test_bot(&s)?;
-    let edit = |b| c.bot_request(SLUG, &[id.clone(), "appearance".into()], b);
+    let edit = |b| c.bot_request(SLUG, &[id.clone(), "appearance".into()], b, None);
     let expected = |r: &Value| json!({"profile":r["profile"],"face":r["faces"][&id]});
     let first = edit(json!({}))?;
     let mut neighbour = first["profile"].clone();

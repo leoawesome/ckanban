@@ -5,6 +5,7 @@
 {"name":"const TICKET_FORMAT","fn":"const","args":["TICKET_FORMAT"],"sha1":"12d7df46b46f1f929c56787ee7146c0510ef4ca0","len":1536},
 {"name":"const SPLIT_RULE","fn":"const","args":["SPLIT_RULE"],"sha1":"b010b00ad8a10dd15b2774c0e58cc14e86e1a290","len":865},
 {"name":"const REVIEW_HUDDLE_FORMAT","fn":"const","args":["REVIEW_HUDDLE_FORMAT"],"sha1":"1ca9cf21de74c1c1e521b2c566845a8492f00152","len":440},
+{"name":"const CREATE_TEAMMATE","fn":"const","args":["CREATE_TEAMMATE"],"sha1":"8790973752dbebab9e06b2ed05007642aa32892c","len":1502},
 {"name":"const TEAMMATE_FORMAT","fn":"const","args":["TEAMMATE_FORMAT"],"sha1":"84a46984e782a62407d053deb4a3b01fc7b40557","len":876},
 {"name":"const SQUAD_FORMAT","fn":"const","args":["SQUAD_FORMAT"],"sha1":"1b14bc6a4cf1ff2dcb850688483f5061a16d48ce","len":790},
 {"name":"const BRANCH_FORMAT","fn":"const","args":["BRANCH_FORMAT"],"sha1":"f56d4e9c659f51c5e35a5cd8a1da2fd086eb98cb","len":504},

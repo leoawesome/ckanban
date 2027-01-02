@@ -175,7 +175,7 @@ impl QuickChats {
 
     /// The user's message to a teammate on the page, as `POST .../bot-homes/:bot/message`: its answer, or `{accountBlock}`.
     pub fn page_send(&self, slug: &str, bot: &str, body: Value) -> io::Result<Value> {
-        self.bot_request(slug, &[bot.to_string(), "message".to_string()], body)
+        self.bot_request(slug, &[bot.to_string(), "message".to_string()], body, None)
     }
 }
 

@@ -267,7 +267,7 @@ stdout: `VERSION` alone, e.g. `0.18.1`. From source it prints `dev` (the build d
                        Open work (not Done) newest first, 100 at a time; --status done pages
                        through Done, --query finds tickets by words in any column (at most 100)
   ckanban ticket show <id> [--comments-before <n>]
-  ckanban ticket routines ID [JSON]   View, run or pause teammate routines
+  ckanban ticket routines ID [JSON]   View or manage a teammate’s Look around
   ckanban ticket bots   List saved teammate IDs and availability
   ckanban ticket create --title <t> [--kind <kind>] [--body <md> | --body-file <f>] [--status <s>] [--mode interview|auto] [--needs <r1,r2>] [--tags <t1,t2>] [--teammate <teammate-id>] [--provider claude|codex|gemini|grok]
   ckanban ticket update <id> [--title <t>] [--body <md> | --body-file <f>] [--status <s>] [--mode <m>] [--needs <r1,r2>] [--tags <t1,t2>] [--show-on-board true|false] [--tracking true|false] [--provider claude|codex|gemini|grok|default]
@@ -850,7 +850,7 @@ Automation check scripts get a clean env: only `HOME, USER, LOGNAME, LANG, LC_AL
 | `huddle_hand_in` | POST `{h}/hand-ins` | hand in changes made in your own copy |
 | `huddle_review_changes` | POST `{h}/hand-ins/{id}/accept` or `/reject` | accept or reject a hand-in |
 | `huddle_allow_changes` | POST `{h}/participants/{handle}/allow-changes` | let a teammate change files in its own copy; a teammate may name itself, also in Planning |
-| `bot_routines` | POST `{p}/bot-homes/{id}/routines` | View or pause Look around; the user's session outside the board also runs it |
+| `bot_routines` | POST `{p}/bot-homes/{id}/routines` | View and manage Look around with a live board pass. Outside programs may view, run and pause. Send just the changed fields (enabled, mode, cadence, when, where, instructions up to 4,000 characters) with the current revision. |
 | `list_bots` | GET `{p}/teammates` | Saved bot IDs for tickets, tasks and schedules, with current Agent and availability |
 | `list_huddle_presets` | GET `{p}/huddle-presets`, GET `{p}/huddle-templates`, GET `{p}/teammate-gallery` | list the teammates (with AI, model, effort and gallery link), the gallery (the AI new ones get and why, who fills each entry), every AI with its models and efforts, and the squads |
 | `create_teammate` | POST `{p}/teammates/create` | create a shared teammate, with its instructions if given |
@@ -951,7 +951,7 @@ Each tool's `inputSchema` is `{"type": "object", "properties": {...}, "required"
 | `huddle_allow_changes` | `handle`* string, `huddle` string, `profile` string |  |
 | `propose_huddle` | `roster` object[], `squad` string, `template` string, `topic` string, `reason` string, `maxCostUsd` number, `ticket` string, `profile` string | yes |
 | `start_huddle` | `trigger` string (user), `reason`* string, `squad` string, `template` string, `topic` string, `roster` object[], `maxCostUsd` number, `profile` string, `ticket` string |  |
-| `bot_routines` | `profile` string, `id`* string, `action` string (view\|check\|activity\|set\|run\|dismiss\|draft), `job` string (look), `before` integer, `key` string, `revision` integer, `settings` object |  |
+| `bot_routines` | `profile` string, `id`* string, `action` string (view\|check\|activity\|changes\|set\|run\|dismiss\|draft), `job` string (look), `before` integer, `key` string, `revision` integer, `settings` object |  |
 | `list_bots` | `profile` string |  |
 | `list_huddle_presets` | `profile` string | yes |
 | `create_teammate` | `name`* string, `provider`* string (claude\|codex\|gemini\|grok), `model` string, `effort` string, `profile` string, `does` string, `instructions` string, `label` string, `scope`* string (global), `homeBoard` string |  |

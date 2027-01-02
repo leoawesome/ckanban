@@ -19,6 +19,12 @@ use crate::sessions::service::Sessions;
 use crate::sessions::settle::{self, AGENT_STEP_TAIL};
 use crate::tickets::sent_ids::{self, Sent};
 
+/// Supplied by the daemon. Only a proven pass grants access to all settings.
+pub enum RoutineActor {
+    Board { live: crate::runloop::live_pass::Live, tickets: Arc<crate::tickets::writer::Tickets> },
+    Outside,
+}
+
 /// What the routes read from a request. The server checked the Host, the Origin of a change and the JSON type.
 #[derive(Debug, Clone)]
 pub struct ChatReq {
@@ -130,7 +136,7 @@ impl QuickChats {
     }
 
     /// The answer to a quick chat route (`parts` from `parts_of`).
-    pub async fn answer(self: &Arc<Self>, sessions: &Arc<Sessions>, req: ChatReq, user: UserCheck) -> Reply {
+    pub async fn answer(self: &Arc<Self>, sessions: &Arc<Sessions>, req: ChatReq, user: UserCheck, actor: Option<RoutineActor>) -> Reply {
         let Some(parts) = parts_of(&req.path) else { return err(400, "bad path") };
         let m = req.method.as_str();
         let slug = parts[1].clone();
@@ -140,9 +146,9 @@ impl QuickChats {
             return blocking(move || {
                 let body=match req.body {Ok(Some(b))=>b,_=>return err(400,"Expected JSON")};
                 if req.method!="POST" || !slug.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b,b'-'|b'_')) || slug.is_empty() || me.profile(&slug).is_none(){return err(404,"Unknown board or method")}
-                match me.bot_request(&slug,&parts[3..],body){
+                match me.bot_request(&slug,&parts[3..],body,actor.as_ref()){
                     Ok(v)=>reply(200,v),
-                    Err(e)=>err(if e.to_string().contains("changed"){409}else{400},e.to_string())
+                    Err(e)=>err(if e.kind() == std::io::ErrorKind::AlreadyExists || e.to_string().contains("changed"){409}else{400},e.to_string())
                 }
             }).await.unwrap_or_else(||err(500,"Teammate request failed"));
         }

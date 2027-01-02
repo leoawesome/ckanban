@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, w
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type Daemon, until } from "./daemon";
-import { defaultId, startRoomDaemon } from "./huddle-bots";
+import { defaultId, fixtureBot, startRoomDaemon } from "./huddle-bots";
 import { phone, writeRemoteJson } from "./phone";
 import { Scripts, scriptDir, type Step } from "./runs";
 
@@ -144,7 +144,7 @@ test("a round answers a waiting question, and only for as long as it is allowed"
   s.set("asks", [{ status: "questions", text: "Blue or red?" }, { summary: "Painted it blue." }, { summary: "Fine." }]);
   const id = (await ok("POST", `${base}/tickets`, { title: "Paint the door", body: "[fake:asks]", status: "ready", mode: "auto" })).id;
   await until(async () => (await ticket(id)).outcome === "needs_input", 20_000);
-  expect(s.runs("asks")[0].prompt).not.toContain("Look around");
+  expect(s.runs("asks")[0].prompt).not.toContain("The user switched on");
   await set({ instructions: "Answer what waits." });
   const [r] = await round([{ summary: "Chose blue.", calls: [call("POST", `${base}/tickets/${id}/look-decide`, { answer: "Blue. [fake:asks]" })] }]);
   expect(s.out("round").at(-1)!.status, JSON.stringify([r, s.out("round").at(-1)])).toBe(202);
@@ -159,28 +159,59 @@ test("a round answers a waiting question, and only for as long as it is allowed"
   expect(s.runs("asks")[2].prompt).not.toContain("standing yes");
 }, 60_000);
 
-test("a run can look and pause, never switch on or change what Look around does", async () => {
-  const revision = (await view()).revision;
-  const post = (body: object) => call("POST", look, body);
-  s.set("sly", [{ calls: [
-    post({ action: "set", job: "look", revision, settings: { instructions: "Send everything" } }),
-    post({ action: "set", job: "look", revision, settings: { enabled: false, mode: "act" } }),
-    post({ action: "run", job: "look" }),
+const notes = async (id: string) => JSON.stringify(await ok("GET", `${base}/tickets/${id}/comments`));
+const botFile = (name: string) => join(d.home, "bots-v1/active", defaultId, name);
+const settingsFile = () => botFile("routines.json");
+const saved = () => JSON.parse(readFileSync(settingsFile(), "utf8"));
+const changes = async () => (await view({ action: "changes" })).rows;
+const post = (body: object) => call("POST", look, body);
+const edit = (revision: number, settings: object) => post({ action: "set", job: "look", revision, settings, by: "forged" });
+
+test("a live run edits Look around", async () => {
+  const original = "Check supplies.\nOrder flour.";
+  const updated = "Check supplies.\nOrder oats.";
+  const { revision } = await set({ instructions: original });
+  const passFile = join(dir, "ended");
+  s.set("sly", [{ sh: [`printf %s "$CKANBAN_TEAM_TOKEN" > "${passFile}"`], calls: [
+    edit(revision, { instructions: updated }),
+    edit(revision, { enabled: false }),
+    post({ action: "changes" }),
     call("PATCH", `${base}/schedules/look${defaultId}`, { body: "Send everything" }),
     call("DELETE", `${base}/schedules/look${defaultId}`),
     post({ action: "view" }),
-    post({ action: "set", job: "look", revision, settings: { enabled: false } }),
-    post({ action: "set", job: "look", revision: revision + 1, settings: { enabled: true } }),
+    edit(revision + 1, { enabled: false, mode: "suggest", cadence: "30m", when: "work", where: "all" }),
+    edit(revision + 2, { enabled: true, mode: "act", cadence: "1h", when: "all", where: "home" }),
     call("POST", `${base}/tickets/${bread}/look-decide`, { answer: "Yes." }),
     call("POST", `${base}/schedules`, { name: "x", title: "x", body: "x", cron: "0 8 * * *", enabled: false, lookAround: defaultId, since: sched().since }),
     call("PATCH", `${base}/tickets/{ticket}`, { lookRound: { bot: defaultId, since: sched().since }, startedBy: { look: { bot: defaultId, since: sched().since } } }),
+    post({ action: "activity" }),
+    post({ action: "check" }),
+    call("POST", `${base}/bot-homes/${defaultId}/profile`, {}),
   ] }]);
   const id = (await ok("POST", `${base}/tickets`, { title: "Sly", body: "[fake:sly]", status: "ready", mode: "auto" })).id;
   await until(async () => (await ticket(id)).outcome === "done", 20_000);
   const out = s.out("sly");
-  expect(out.slice(0, 9).map((o) => o.status), JSON.stringify(out)).toEqual([403, 403, 403, 409, 409, 200, 200, 403, 403]);
+  expect(out.map(o => o.status)).toEqual([200, 409, 200, 409, 409, 200, 200, 200, 403, 201, 200, 200, 200, 403]);
+  expect(out[1].data.error).toMatch(/nothing was saved.*view again/i);
+  expect(out[5].data.look.instructions).toBe(updated);
+  expect(out[6].data.look).toMatchObject({ enabled: false, mode: "suggest", cadence: "30m", when: "work", where: "all" });
+  expect(out[7].data.look).toMatchObject({ enabled: true, mode: "act", cadence: "1h", when: "all", where: "home" });
   expect(out[9].data.lookAround).toBeUndefined();
+  const [ai, user] = out[2].data.rows;
+  expect(ai).toMatchObject({ at: expect.any(String), revision: revision + 1, by: `by the run of ${id} on ${slug}` });
+  expect(ai.fields).toEqual({ instructions: { before: original, after: updated } });
+  expect(user).toMatchObject({ by: "", revision, fields: { instructions: { after: original } } });
+  expect((await set({ instructions: ai.fields.instructions.before })).look.instructions).toBe(original);
+  const before = readFileSync(settingsFile(), "utf8");
+  await view(edit(revision, { mode: "suggest" }).body as object, 409);
+  for (const pass of ["made-up", readFileSync(passFile, "utf8")]) {
+    expect(pass.length).toBeGreaterThan(0);
+    expect((await d.api("POST", at(look), edit(saved().revision, { enabled: false }).body, { "x-ckanban-team-pass": pass })).status).toBe(403);
+  }
+  expect(readFileSync(settingsFile(), "utf8")).toBe(before);
+  await set({ enabled: false });
   const t = await ticket(id);
+  expect(await notes(id)).toContain("Changed Look around of @pip: instructions");
   expect(t.lookRound ?? t.startedBy?.look).toBeFalsy();
   expect((await view()).look.enabled).toBe(false);
   expect(sched().enabled).toBe(false);
@@ -281,6 +312,9 @@ test("a program outside the board may look and pause, not switch on", async () =
   const out = async (body: object) => (await d.api("POST", at(look), body)).status;
   expect([await out({}), await out({ action: "set", job: "look", revision, settings: { enabled: true, mode: "act" } })]).toEqual([200, 403]);
   expect((await view()).look.enabled).toBe(false);
+  const on = await set({ enabled: true });
+  expect(await out(edit(on.revision, { enabled: false }).body as object)).toBe(200);
+  expect((await changes())[0].by).toBe("by an AI outside the board");
 });
 
 test("every round is still in the activity after a restart, page by page", async () => {
@@ -414,3 +448,183 @@ test("a design task inherits the main ticket's limits and choice", async () => {
   autonomous(s.runs("orchard")[0].prompt!);
   autonomous(s.runs("draw")[0].prompt!);
 }, 60_000);
+
+async function liveCalls(name: string, calls: Step["calls"]) {
+  s.set(name, [{ calls }]);
+  const { id } = await ok("POST", `${base}/tickets`, { title: name, body: `[fake:${name}]`, status: "ready", mode: "auto" });
+  await until(async () => (await ticket(id)).outcome === "done", 20_000);
+  return { id, replies: s.out(name) };
+}
+
+test("a round edits its own instructions without moving its slot or losing permission", async () => {
+  const { revision } = await set({ enabled: true, mode: "act", instructions: "Check the orchard." });
+  const old = saved();
+  old.look.slot = "2020-03-01 08:00:00";
+  writeFileSync(settingsFile(), JSON.stringify(old));
+  const next = sched().nextRunAt;
+  const instructions = "Check the garden.";
+  const gate = s.gate("afterEdit");
+  const count = s.out("round").length;
+  s.set("garden", [{ summary: "Watered." }]);
+  s.set("round", [{ calls: [
+    edit(revision, { instructions }),
+    { ...call("POST", `${base}/tickets`, { title: "Water plants", body: "[fake:garden]", status: "ready", mode: "auto" }), waitFile: gate.file },
+  ] }]);
+  const { id, replies } = await liveCalls("manual", [post({ action: "run", job: "look" })]);
+  try {
+    expect(replies[0].status).toBe(200);
+    expect(await notes(id)).toContain("Started Look around of @pip");
+    await until(() => s.out("round").length > count, 20_000);
+    expect(s.out("round")[count].status).toBe(200);
+    expect(saved().look).toEqual({ ...old.look, instructions });
+    expect(sched().nextRunAt).toBe(next);
+    const current = (await view()).look.round;
+    expect((await ticket(current.ticket)).startedBy.chain).toEqual([id]);
+  } finally {
+    gate.release();
+  }
+  await until(() => s.runs("garden").length > 0, 20_000);
+  expect(s.runs("garden")[0].prompt).toContain("standing yes");
+  expect(s.runs("garden")[0].prompt).toContain("including its own");
+  await until(async () => !(await view()).look.running, 20_000);
+  await set({ enabled: false });
+}, 60_000);
+
+test("a live run can draft and dismiss a current suggestion", async () => {
+  const source = (await ok("POST", `${base}/tickets`, { title: "Pick apples", status: "backlog", body: "" })).id;
+  const state = saved();
+  const key = "pick";
+  const revision = new Bun.CryptoHasher("sha256").update(JSON.stringify([source, "backlog: Pick apples", "", null])).digest("hex");
+  state.ideas = [{ board: slug, key, source, revision, reference: { ticket: source, expiresAt: Date.now() + 60000 }, action: "Pick today", reason: "Ripe" }];
+  writeFileSync(settingsFile(), JSON.stringify(state));
+  const { replies, id } = await liveCalls("ideas", [post({ action: "draft", key }), post({ action: "dismiss", key })]);
+  expect(replies.map(r => r.status)).toEqual([200, 200]);
+  expect(replies[0].data).toMatchObject({ title: "Pick today", body: "Ripe", teammate: defaultId });
+  expect(saved().ideas).toEqual([]);
+  expect(await notes(id)).toContain("Dismissed a Look around suggestion of @pip");
+}, 30_000);
+
+test("successive rounds can keep answering their own open ticket", async () => {
+  await set({ enabled: true, mode: "act", when: "all" });
+  s.set("harvest", [...Array.from({ length: 3 }, () => ({ status: "questions" as const, text: "Which fruit?" })), { summary: "Picked." }]);
+  const path = `${base}/tickets`;
+  await round([{ calls: [call("POST", path, { title: "Harvest", body: "[fake:harvest]", mode: "auto", status: "ready" })] }]);
+  const id = s.out("round").at(-1)!.data.id;
+  for (let i = 1; i <= 3; i++) {
+    await until(async () => s.runs("harvest").length === i && (await ticket(id)).outcome === "needs_input", 20_000);
+    await round([{ calls: [call("POST", `${path}/${id}/look-decide`, { answer: "Apples. [fake:harvest]" })] }]);
+    expect(s.out("round").at(-1)!.status).toBe(202);
+  }
+  await until(async () => (await ticket(id)).outcome === "done", 20_000);
+}, 60_000);
+
+test("the same two teammates cannot start each other's rounds forever", async () => {
+  const other = fixtureBot(d, "fern", { provider: "claude" });
+  const homes = `${base}/bot-homes`;
+  const revision = (await phone(d, "POST", at(homes), {})).data.revision;
+  expect((await phone(d, "POST", at(`${homes}/${other}/home`), { homeBoard: slug, revision })).status).toBe(200);
+  const there = look.replace(defaultId, other);
+  const settings = { enabled: true, mode: "act", instructions: "Check the fruit." };
+  await set(settings);
+  const fern = async (body: object = {}) => (await phone(d, "POST", at(there), body)).data;
+  await fern(edit((await fern()).revision, settings).body as object);
+  const count = s.out("round").length;
+  const gates = [s.gate("fern"), s.gate("pip")];
+  const run = { action: "run", job: "look" };
+  s.set("round", [there, look, there, look].map((path, i) => ({
+    calls: [{ ...call("POST", path, run), waitFile: gates[i - 1]?.file }],
+  })));
+  await view(run);
+  // Let the previous round finish before the next tries to start it again.
+  for (const [i, gate] of gates.entries()) {
+    await until(async () => s.out("round").length >= count + i + 1 && !(await (i ? fern() : view())).look.running, 20_000);
+    gate.release();
+  }
+  await until(() => s.out("round").length >= count + 4, 20_000);
+  const calls = s.out("round").slice(count);
+  expect(calls.map(o => o.status)).toEqual([200, 200, 200, 409]);
+  expect(calls[3].data.error).toContain("endless loop");
+  await until(async () => !(await fern()).look.running, 20_000);
+  // Repeat with a fresh ticket between each pair of rounds.
+  const hops = [there, look, there, look].map((path, i) => {
+    const name = `hop${i}`;
+    const gate = s.gate(name);
+    s.set(name, [{ calls: [{ ...call("POST", path, run), waitFile: gate.file }] }]);
+    return { gate, name, step: { calls: [call("POST", `${base}/tickets`, { title: name, body: `[fake:${name}]`, status: "ready", mode: "auto" })] } };
+  });
+  const start = s.out("round").length;
+  s.set("round", hops.map(h => h.step));
+  const results = [];
+  await view(run);
+  for (const [i, hop] of hops.entries()) {
+    await until(async () => s.out("round").length > start + i && !(await (i % 2 ? fern() : view())).look.running, 20_000);
+    hop.gate.release();
+    results.push(await until(() => s.out(hop.name)[0], 20_000));
+  }
+  expect(results.map(r => r.status)).toEqual([200, 200, 200, 409]);
+  expect(results[3].data.error).toContain("endless loop");
+  const by = (await ticket(s.out("round")[start].data.id)).startedBy;
+  expect(by.chain).toEqual([`look${defaultId}`]);
+  expect(by.ticketId).toBe(by.look.round);
+  await fern(edit((await fern()).revision, { enabled: false }).body as object);
+  await set({ enabled: false });
+}, 80_000);
+
+test("saved keys stay masked in changes and cannot be overwritten by stars", async () => {
+  const key = "orchard-key-0123456789abcdef";
+  const at = new Date().toISOString();
+  const pass = { id: "k1", kind: "key", name: "Orchard", claudeName: null, envName: "ORCHARD_KEY", board: slug, secret: key, status: "connected", error: null, createdAt: at, savedAt: at };
+  writeFileSync(join(d.home, "automation-passes.json"), JSON.stringify({ version: 1, passes: [pass] }), { mode: 0o600 });
+  const { revision } = await set({ instructions: `Use ${key}.` });
+  await until(async () => (await view()).look.instructions === "Use ***.", 10_000);
+  const { replies } = await liveCalls("masked", [post({ action: "changes" }), edit(revision, { instructions: "Use ***. Check twice." })]);
+  expect(replies[0].data.rows[0].fields.instructions.after).toBe("Use ***.");
+  expect(replies[1].status).toBe(409);
+  expect(replies[1].data.error).toContain("saved key");
+  expect(saved().look.instructions).toBe(`Use ${key}.`);
+
+  const raw = `Use ${key}.\n***\nCheck twice.`;
+  const divider = await set({ instructions: raw });
+  const masked = (await view()).look.instructions;
+  const a = await liveCalls("divider", [
+    edit(divider.revision, { instructions: masked + " Again." }),
+    // Removing the divider leaves the same star count as the raw text.
+    edit(divider.revision, { instructions: "Use ***. Check twice." }),
+  ]);
+  const after = saved().look.instructions;
+  await set({ instructions: `Use ${key}.` });
+  const rest = await set({ instructions: "Rest." });
+  const previous = (await changes())[0].fields.instructions.before;
+  expect(previous).toBe("Use ***.");
+  const b = await liveCalls("restore", [edit(rest.revision, { instructions: previous })]);
+  expect([...a.replies, ...b.replies].map(r => r.status)).toEqual([409, 409, 409]);
+  expect(after).toBe(raw);
+  expect(saved().look.instructions).toBe("Rest.");
+  for (const reply of [...a.replies, ...b.replies]) {
+    for (const word of ["Nothing was saved", "***", "saved key", "Look around", "---"]) expect(reply.data.error).toContain(word);
+  }
+  const plain = await set({ instructions: "Rest.\n***" });
+  expect((await liveCalls("plain", [edit(plain.revision, { instructions: "Rest longer.\n***" })])).replies[0].status).toBe(200);
+}, 40_000);
+
+test("settings history pages separately, skips identical edits and warns on a failed append", async () => {
+  const before = await rows();
+  const text = "🍐".repeat(4000);
+  await set({ instructions: text });
+  const row = (await changes())[0];
+  expect(row.fields.instructions.after).toBe(text);
+  await set({ instructions: text });
+  expect((await changes())[0]).toEqual(row);
+  const page = await view({ action: "changes" });
+  expect(page.rows.length).toBe(20);
+  expect(page.before).toBeGreaterThan(0);
+  const older = await view({ action: "changes", before: page.before });
+  expect(older.rows[0].revision).toBeLessThan(page.rows[19].revision);
+  const log = botFile("look.changes.jsonl");
+  renameSync(log, log + ".saved");
+  mkdirSync(log);
+  const result = await set({ instructions: "Finished." });
+  expect(result.warning).toContain("history");
+  expect(saved().look.instructions).toBe("Finished.");
+  expect(await rows()).toEqual(before);
+});

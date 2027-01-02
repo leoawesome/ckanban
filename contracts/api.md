@@ -3677,7 +3677,7 @@ Outputs, else the board's folder. A full path and `~/…` need neither. No folde
 
 ### Personal bot homes
 
-Owner browser or phone only. POST JSON under `/api/profiles/:slug/bot-homes`. Send {} for reads.
+Owner browser or phone only except for routines (see Personal bot routines). POST JSON under `/api/profiles/:slug/bot-homes`. Send {} for reads.
 * `create` takes an optional `face:{animal,tile}` to override the automatic pick. If the face file is full, damaged or unwritable, creation still succeeds without a saved face. A failed manual pick adds `faceError` to the success response.
 * `:id/appearance` reads the global profile, revision, people (id and label) and faces. To change the label or face, send `{expected:{profile,face},label?,face?}` with the saved face or null. A stale target returns 409. Independent write failures return `nameError` or `faceError` beside the updated state so a retry can save the rest.
 The URL supplies the board. Use the permanent id, never the handle or Agent.
@@ -3731,7 +3731,7 @@ These rules take precedence over the older teammate rules while the personal reg
 ### Personal bot routines
 
 Use the same permanent id in Team and Schedules. POST JSON to
-`/api/profiles/:slug/bot-homes/:id/routines`. Owner browser, phone or standalone local owner process only.
+`/api/profiles/:slug/bot-homes/:id/routines`. Caller permissions are below.
 On POST `bot-homes/create`, optional `routines:{look:{...}}` (the settings of `set` below) beside profile sets it
 before publication. A new teammate starts Off. Settings saved before January 2027 read as Off once (`v` in
 `routines.json`); `morning` reads as `day`. `memory` (Memory upkeep, until Dec 2026) is accepted from an older page and ignored.
@@ -3741,7 +3741,7 @@ Look around is one setting per teammate for all boards:
 * `mode`: `suggest` (default; at most five ideas, changes nothing) or `act` (Decide and do: the user's standing yes to
   act without asking first, also before it sends, pays, deletes or publishes, subject to the user’s instructions).
 * `cadence`: `30m`, `1h` (default), `2h`, `4h` or `day` (8:00). `when`: `work` (default; weekdays 8:00 to 20:00, with
-  `day` weekdays) or `all` (day and night, every day). Sleep coalesces missed rounds into one; changing settings skips catch-up.
+  `day` weekdays) or `all` (day and night, every day). Sleep coalesces missed rounds into one; changing enabled, mode, cadence or when resets the suggestion slot.
 * `where`: `home` (refused without a home board) or `all`. Never set: the home board when there is one.
 * `instructions`: at most 4,000 characters. When set, a round always runs. Empty: a round of `act` is skipped before any
   AI starts while no ticket and no file of the project changed. Work a round starts or continues and its tasks read
@@ -3753,8 +3753,12 @@ continues (with their tasks) have the permission while `act` stays on and only o
 ends it at once and tells work that runs. A round can't start work twice: one that is open, was put back to Backlog or
 was turned down is 409. The permission also ends for good when the round is over, when a
 ticket without it writes there, and for work outside a narrowed `where`; a task put under such a ticket later never has it.
-Only the board's page or the phone sets any of this; a program outside the board may view, run and pause. A board run may send {}, `check`, `activity` and exactly
-`{action:"set",job:"look",revision,settings:{enabled:false}}`; anything else is 403.
+The page, phone and proven board runs, chats and huddle seats can use every action for any teammate, including themselves.
+An outside program can view, run and pause. Its only settings edit is `{enabled:false}`. Forged or expired passes get 403.
+AI starts of Decide and do count toward the existing run chain using the teammate's schedule id across rounds.
+
+* `{action:"changes",before?}` pages through settings changes like activity, separately. Each row has `at,by,revision,fields`.
+  Each changed field has `before` and `after`. Restore earlier values with set and the current revision.
 
 * `{action:"activity",before?}` returns `{rows,before}`: every round ever, newest first, 20 a page; `before` is the cursor
   of the next older page or null. A row is `{at,mode,kind,title,text?,acted?,costUsd?,board?,ticket?}` with `kind`
@@ -3776,7 +3780,7 @@ Only the board's page or the phone sets any of this; a program outside the board
   usage is absent. Interrupted slots do not automatically repeat.
 * Send `{action:"check"}` for the view plus `modes:{look,outside}`. Each value is null on
   success or a reason. This probes the selected program without sending content. Actual runs recheck isolation.
-* Send `{action:"set",revision,job:"look",settings:{enabled?,mode?,cadence?,when?,where?,instructions?}}`. Use this endpoint's revision.
+* Send `{action:"set",revision,job:"look",settings:{enabled?,mode?,cadence?,when?,where?,instructions?}}`. Use this endpoint's revision. A stale revision saves nothing (409). View again. Only supplied fields change. A masked key cannot be saved back as stars by an AI. A history write failure adds a warning to the saved view.
   Send `{action:"run",job}` to start a round now, also when nothing changed (of `suggest`: the current board first).
   Poll view while running. Set, run and dismiss return the view. Errors use {error}, 400 invalid, paused or busy, 403 access, 409 changed. Check last.error after execution. No automatic Agent substitution.
 * `sources:{look:string[],connections:string[],details}`. Look lists usable local IDs
@@ -3804,7 +3808,7 @@ Only the board's page or the phone sets any of this; a program outside the board
   Neither action creates or starts work.
 
 Standalone `ckanban ticket routines ID '[JSON object]'` (omit the final argument to view) and MCP
-`bot_routines` (same body plus id and optional profile) use this endpoint. A board run may only view and pause it.
+`bot_routines` (same body plus id and optional profile) use this endpoint.
 
 ### Team defaults
 

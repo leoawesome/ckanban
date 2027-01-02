@@ -6,6 +6,8 @@
 //! covers short read/change/publish operations, including pause and dismissal.
 mod sources;
 use super::*;
+use crate::quickchat::routes::RoutineActor;
+use crate::tickets::rights::Who;
 use crate::provider::routines::{Agent, Kind, Source, Worker};
 use crate::team::bots::Store;
 use crate::team::look::{self, Look};
@@ -89,7 +91,7 @@ pub trait LookRounds: Send + Sync {
     /// The settings changed: its schedule follows, and when the permission ended, work that runs on it is told.
     fn changed(&self, bot: &str);
     /// Starts a round now, also when nothing changed.
-    fn run_now(&self, bot: &str) -> std::result::Result<(), String>;
+    fn run_now(&self, bot: &str, chain: Option<Value>) -> std::result::Result<(), String>;
     /// The round going on now: its board and ticket.
     fn running(&self, bot: &str) -> Option<(String, String)>;
 }
@@ -252,17 +254,26 @@ impl QuickChats {
             });
         })
     }
-    pub(super) fn routine_request(&self, slug: &str, id: &str, body: Value) -> Result<Value> {
+    pub(super) fn routine_request(&self, slug: &str, id: &str, body: Value, name: &str, actor: Option<&RoutineActor>) -> Result<Value> {
         let dir = self.routine_dir(id);
         let job = body["job"].as_str().unwrap_or("");
         let action = body["action"].as_str().unwrap_or("view");
         if matches!(action, "run" | "set") && !JOBS.contains(&job) {
             return Err(bad("Choose look"));
         }
+        if action == "changes" {
+            let (rows, before) = look::changes(&self.dir.root, id, body["before"].as_u64())?;
+            return Ok(json!({"rows":rows,"before":before}));
+        }
         if action == "activity" {
             let (rows, before) = look::activity(&self.dir.root, id, body["before"].as_u64(), look::PAGE)?;
             return Ok(json!({"rows":rows,"before":before}));
         }
+        let note = |what: String| {
+            if let Some(RoutineActor::Board { live, tickets }) = actor {
+                tickets.log_change(Some(live), &what);
+            }
+        };
         if action == "run" {
             let l = look::of(&self.dir.root, id).filter(|l| l.on).ok_or_else(|| bad("Routine paused"))?;
             if let Some(why) = l.stuck() {
@@ -270,10 +281,17 @@ impl QuickChats {
             }
             if l.act {
                 let rounds = self.look_rounds.get().ok_or_else(|| bad("The board is still starting. Try again in a moment."))?;
-                rounds.run_now(id).map_err(|e| bad(&e))?;
+                let chain = if let Some(RoutineActor::Board { live, tickets }) = actor {
+                    let who = Who { tickets, hooks: tickets.hooks() };
+                    Some(who.round_start(live, id).map_err(|(_, why)| Error::new(std::io::ErrorKind::AlreadyExists, why))?)
+                } else {
+                    None
+                };
+                rounds.run_now(id, chain).map_err(|e| bad(&e))?;
             } else {
                 self.launch(id, Some((slug, job)))?;
             }
+            note(format!("Started Look around of @{name}"));
         }
         let config = self.resolve(id, slug)?;
         let mut state = State::open(&dir)?;
@@ -286,21 +304,62 @@ impl QuickChats {
         drop(lease);
         let v = &mut state.v;
         let mut changed = false;
+        let mut change_note = None;
+        let mut warning = None;
         match action {
             "view" | "run" | "check" => (),
             "set" => {
                 let rev = number(&v["revision"]);
                 if body["revision"].as_f64() != Some(rev as f64) {
-                    return Err(bad("Routine settings changed"));
+                    return Err(bad("Routine settings changed. Nothing was saved. View again before editing."));
                 }
                 if body["settings"]["where"] == "home" && self.home_board(id).is_none() {
                     return Err(bad("It has no home board. Choose All boards"));
                 }
+                let mut before = v[job].clone();
+                let old = before["instructions"].as_str().unwrap_or("");
+                // A masked key may sit next to a real divider, or come back from history.
+                if actor.is_some()
+                    && let Some(text) = body["settings"]["instructions"].as_str()
+                    && text.contains("***")
+                    && (self.look_masked(old) != old || text.matches("***").count() > old.matches("***").count())
+                {
+                    return Err(Error::new(std::io::ErrorKind::AlreadyExists,
+                        "Nothing was saved. *** can stand for a saved key. The user can edit or put back this text in the Look around window. Use --- for a divider."));
+                }
+                // Older files omit defaults. Record values that can be put back with set.
+                let l = self.look_of(id, &before);
+                before["where"] = json!(if l.all_boards { "all" } else { "home" });
+                before["mode"] = json!(if l.act { "act" } else { "suggest" });
+                before["when"] = json!(if l.all_week { "all" } else { "work" });
+                if before["instructions"].is_null() {
+                    before["instructions"] = json!("");
+                }
                 configure(&mut v[job], &body["settings"])?;
-                v[job]["slot"] = json!(slot(&self.look_of(id, &v[job]), clock()).0);
+                let mut fields = Map::new();
+                for (key, after) in body["settings"].as_object().unwrap() {
+                    if before[key] != *after {
+                        fields.insert(key.clone(), json!({"before":before[key],"after":after}));
+                    }
+                }
+                if ["enabled", "mode", "cadence", "when"].iter().any(|k| fields.contains_key(*k)) {
+                    v[job]["slot"] = json!(slot(&self.look_of(id, &v[job]), clock()).0);
+                }
                 v["revision"] = json!(rev + 1);
                 state.save()?;
                 changed = true;
+                if !fields.is_empty() {
+                    let by = match actor {
+                        Some(RoutineActor::Board { live, .. }) => format!("{} on {}", live.by(), live.board),
+                        Some(RoutineActor::Outside) => "by an AI outside the board".to_string(),
+                        None => String::new(),
+                    };
+                    let row = json!({"at":iso(now_ms()),"by":by,"revision":rev+1,"fields":fields});
+                    if let Err(e) = ckanban_core::jsonl::append(&dir.join(look::CHANGES), &row) {
+                        warning = Some(format!("Settings saved, but the change history could not be written: {e}"));
+                    }
+                    change_note = Some(format!("Changed Look around of @{name}: {}", fields.keys().cloned().collect::<Vec<_>>().join(", ")));
+                }
             }
             "draft" | "dismiss" => {
                 let ideas = v["ideas"]
@@ -326,6 +385,7 @@ impl QuickChats {
                 )?;
                 ideas.remove(i);
                 state.save()?;
+                change_note = Some(format!("Dismissed a Look around suggestion of @{name}"));
             }
             _ => return Err(bad("Unknown routine action")),
         }
@@ -385,6 +445,12 @@ impl QuickChats {
             out[k] = j;
         }
         drop(state);
+        if let Some(what) = change_note {
+            note(what);
+        }
+        if let Some(message) = warning {
+            out["warning"] = json!(message);
+        }
         if changed && let Some(rounds) = self.look_rounds.get() {
             rounds.changed(id);
         }

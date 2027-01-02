@@ -1222,8 +1222,7 @@ async fn read_body(body: Body) -> Result<Bytes, String> {
     Limited::new(body, MAX_BODY).collect().await.map(|c| c.to_bytes()).map_err(|e| format!("can't read the request body: {e}"))
 }
 
-/// The text Bun's gate sends: 403, plain text.
-/// A Look around request a run may make for itself: looking, and pausing. Everything else there is the user's.
+/// A program outside the board may pause Look around without the user's browser.
 fn pauses_only(b: Option<&Value>) -> bool {
     let b = b.unwrap_or(&Value::Null);
     match b["action"].as_str() {
@@ -1358,8 +1357,17 @@ impl BoardMode {
             return Ok(self.error(StatusCode::FORBIDDEN, &guard::refusal("Private home chat")));
         }
         let routine = chat_routes::parts_of(&path).is_some_and(|p| p.len()==5 && p[2]=="bot-homes" && p[4]=="routines");
-        // Look around: a run may look at it and pause it. Switching it on or changing it stays the user's.
-        let pauser = proven_of(&req).is_some_and(|_| routine);
+        // On this port a caller without browser headers can pass from_user only
+        // through outside_board. Keep that distinction for the change history.
+        let actor = if !routine {
+            None
+        } else if let Some(live) = proven_of(&req) {
+            Some(chat_routes::RoutineActor::Board { live, tickets: self.core.tickets.clone() })
+        } else if matches!(via, Listener::Local) && !guard::headers_allow(h) {
+            Some(chat_routes::RoutineActor::Outside)
+        } else {
+            None
+        };
         // A live run or chat may do what the user does with quick chats, but for what stays the user's: key and connect
         // boxes, and the private home chats.
         let live = proven_of(&req).filter(|_| {
@@ -1392,10 +1400,10 @@ impl BoardMode {
         } else {
             Ok(None)
         };
-        let user: UserCheck = if pauser && body.as_ref().is_ok_and(|b| pauses_only(b.as_ref())) {
+        let user: UserCheck = if matches!(actor, Some(chat_routes::RoutineActor::Board { .. })) {
             Box::new(|| Box::pin(async { true }))
         } else if routine && matches!(via, Listener::Local) && body.as_ref().is_ok_and(|b| b.as_ref().is_some_and(|b| b["action"] == "set") && !pauses_only(b.as_ref())) {
-            // A program outside the board may look, run and pause; what Look around may do is set on the page only.
+            // A local program without a pass still needs the user's browser for other settings.
             Box::new(move || Box::pin(async move { guard::user_only(&page, peer_port).await }))
         } else {
             user
@@ -1445,7 +1453,7 @@ impl BoardMode {
             (_, b) => b,
         };
         let what = live.as_ref().filter(|_| mutation).map(|_| format!("Changed a quick chat ({method} {path})"));
-        let reply = self.chats.answer(&self.sessions, ChatReq { method, path, query, body, page: !indirect && live.is_none() }, user).await;
+        let reply = self.chats.answer(&self.sessions, ChatReq { method, path, query, body, page: !indirect && live.is_none() }, user, actor).await;
         if reply.status < 400 {
             self.log_ai(live.as_ref(), what).await;
         }

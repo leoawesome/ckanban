@@ -239,6 +239,7 @@ bots-v1/active/<id>/routines.json
 bots-v1/active/<id>/look.json
 bots-v1/active/<id>/look.lock
 bots-v1/active/<id>/look.activity.jsonl
+bots-v1/active/<id>/look.changes.jsonl
 bots-v1/active/<id>/boards/<slug>/soul.json
 bots-v1/active/<id>/boards/<slug>/memory.json
 teammates-kept.json
@@ -1021,7 +1022,10 @@ These files are local to one OS user. There is no new login, connection or exter
 instructions,since,slot}`. `since` is when Decide and do was last switched on. `look.json` holds `started` (the last 300 tickets
 its rounds started or continued) and `seen` (when it last looked, with a print of the project's files). `look.activity.jsonl` gets one
 line for each round and is read a page at a time from its end; it goes only with the teammate's folder. `look.lock` guards
-both. The round's schedule in the board's folder is `look<id>` with `lookAround` (the teammate) and `since`. A round's ticket has `lookRound:
+both. Under `routines.lock`, each set that changes settings appends to `look.changes.jsonl` in the teammate's folder.
+Rows have ISO `at`, `by` (empty for the user), new `revision` and `fields` mapping each changed setting to
+`{before,after}` with instructions in full. History stays with the teammate and is read newest first, 20 rows per page.
+The round's schedule in the board's folder is `look<id>` with `lookAround` (the teammate) and `since`. A round's ticket has `lookRound:
 {bot,since}`; a ticket it started or continued has `startedBy.look: {bot,since,round,how}`. These marks give nothing by themselves:
 each use is checked against the settings. `over: true` in a mark: ended for good. `lookOut: true` on a task: it was put
 under its main ticket later, so it has nothing from it. Only the server writes them.

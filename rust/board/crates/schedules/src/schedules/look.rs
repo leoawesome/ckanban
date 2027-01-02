@@ -1,7 +1,7 @@
 //! Look around in "Decide and do" (`team::look`): each teammate that has it on gets one quiet schedule, `look<bot>`, kept in
 //! step with its settings at every tick. The rounds are that schedule's runs, so history, the one catch-up after sleep and
 //! the skip while one still runs are the schedules' own. These schedules stand in no list (`Files::list_schedules` leaves
-//! them out): the user changes them only in the Look around window.
+//! them out): change Look around in its window or through bot_routines.
 //!
 //! Before a round with an empty instruction box starts, `changed` looks whether any ticket or the folder changed since the
 //! last one; if not, no AI starts.
@@ -163,20 +163,20 @@ impl Schedules {
             return;
         }
         let trigger = if now - due > super::scheduler::MISSED_AFTER_MS { "missed" } else { "schedule" };
-        let _ = self.look_fire(bot, &slug, trigger, due, &print);
+        let _ = self.look_fire(bot, &slug, trigger, due, &print, None);
     }
 
     fn look_skipped(&self, bot: &str, why: &str) {
         look::log(&self.d.root, bot, &json!({ "at": now_iso(), "mode": "act", "kind": "skipped", "title": "Skipped", "text": why }));
     }
 
-    fn look_fire(&self, bot: &str, slug: &str, trigger: &str, due: f64, print: &str) -> Result<(), String> {
+    fn look_fire(&self, bot: &str, slug: &str, trigger: &str, due: f64, print: &str, chain: Option<Value>) -> Result<(), String> {
         let at = now_iso();
         let fired = {
             let _naming = self.d.tickets.team().map(|t| t.naming());
             let _g = self.fire_lock.lock();
             let s = self.files.get_schedule(slug, &look::schedule_id(bot)).ok_or("Look around is off")?;
-            self.fire(slug, &s, trigger, due, None)
+            self.fire(slug, &s, trigger, due, None, chain)
         };
         if st(&obj(fired.clone()), "kind") == "fired" {
             if let Err(e) = look::set_seen(&self.d.root, bot, &format!("{at} {print}")) {
@@ -270,7 +270,7 @@ impl LookRounds for Schedules {
         self.look_sync(bot, look::of(&self.d.root, bot).as_ref());
     }
 
-    fn run_now(&self, bot: &str) -> Result<(), String> {
+    fn run_now(&self, bot: &str, chain: Option<Value>) -> Result<(), String> {
         let l = look::of(&self.d.root, bot).filter(|l| l.on && l.act).ok_or("Look around is off")?;
         self.look_sync(bot, Some(&l));
         if self.look_going(bot).is_some() || look::suggesting(&self.d.root, bot) {
@@ -278,7 +278,7 @@ impl LookRounds for Schedules {
         }
         let slug = self.look_board(&l).ok_or("No board to look at")?;
         let print = self.look_print(&l);
-        self.look_fire(bot, &slug, "manual", self.now(), &print)
+        self.look_fire(bot, &slug, "manual", self.now(), &print, chain)
     }
 
     fn running(&self, bot: &str) -> Option<(String, String)> {

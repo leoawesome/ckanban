@@ -28,10 +28,10 @@ const EDITABLE: [&str; 15] = ["name", "title", "body", "mode", "cron", "enabled"
 static MODEL_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[A-Za-z0-9][A-Za-z0-9._\-\[\]]{0,79}$").unwrap());
 pub(crate) static ID_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[A-Za-z0-9_-]{1,80}$").unwrap());
 
-/// Look around's schedule follows its window: a change here would be lost, and a run must not widen what it may do.
+/// The hidden schedule follows Look around settings. Direct schedule edits would be lost.
 fn not_look(s: &Obj) -> Result<(), Fail> {
     if super::look::is_look(s) {
-        return Err(fail(409, "This is Look around of a teammate. The user changes it in the teammate's Look around window; to pause it, use bot_routines with settings {\"enabled\": false}"));
+        return Err(fail(409, "This is Look around of a teammate. Use bot_routines or the teammate's Look around window to change it."));
     }
     Ok(())
 }
@@ -534,10 +534,10 @@ impl Schedules {
         let _g = self.fire_lock.lock();
         let s = self.get_schedule(slug, id)?;
         not_look(&s)?;
-        Ok(self.fire(slug, &s, "manual", self.now(), by))
+        Ok(self.fire(slug, &s, "manual", self.now(), by, None))
     }
 
-    pub(super) fn fire(&self, slug: &str, s: &Obj, trigger: &str, due: f64, by: Option<&str>) -> Value {
+    pub(super) fn fire(&self, slug: &str, s: &Obj, trigger: &str, due: f64, by: Option<&str>, round_start: Option<Value>) -> Value {
         let now = self.now();
         let at = ckanban_core::time::iso(now);
         let sid = st(s, "id").to_string();
@@ -546,7 +546,7 @@ impl Schedules {
         let mut fired = false;
         let mut entry = match prev {
             Some(p) => obj(json!({ "at": at, "kind": "skipped", "trigger": trigger, "ticketId": p })),
-            None => match self.fire_ticket(slug, s, now, due) {
+            None => match self.fire_ticket(slug, s, now, due, round_start) {
                 Ok((tid, note)) => {
                     last_error = Value::Null;
                     fired = true;
@@ -584,7 +584,7 @@ impl Schedules {
 
     /// `due`: when it should have fired (its first start may wait for the online copy until 4 hours after).
     /// The schedule's ticket (a task of its feature when it has one), and the note when it got its own card instead.
-    fn fire_ticket(&self, slug: &str, s: &Obj, now: f64, due: f64) -> Result<(String, Option<String>), String> {
+    fn fire_ticket(&self, slug: &str, s: &Obj, now: f64, due: f64, round_start: Option<Value>) -> Result<(String, Option<String>), String> {
         match self.board_folder(slug) {
             Err((false, _)) => return Err(format!("board {slug} no longer exists")),
             Err((true, p)) => return Err(format!("board folder {p} does not exist")),
@@ -624,6 +624,9 @@ impl Schedules {
         };
         if let Some(mark) = self.look_mark(s)? {
             extra.insert(crate::team::look::ROUND.into(), mark);
+            if let Some(chain) = round_start {
+                extra.insert("startedBy".into(), chain);
+            }
         }
         extra.insert(desk::SCHEDULE_DUE.into(), ckanban_core::time::iso(due).into());
         let wait = provider.as_deref().and_then(|p| self.d.runs.wait_for_ai(p));
@@ -693,7 +696,7 @@ impl Schedules {
                     eprintln!("[schedules] can't save {slug}/{}: {e}", st(&s, "id"));
                     continue;
                 }
-                self.fire(&slug, &moved, trigger, due, None);
+                self.fire(&slug, &moved, trigger, due, None, None);
             }
         }
     }

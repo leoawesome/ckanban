@@ -224,9 +224,7 @@ pub fn suggesting(root: &Path, bot: &str) -> bool {
     File::options().create(true).append(true).open(dir(root, bot).join("routine.lease")).is_ok_and(|f| f.try_lock().is_err())
 }
 
-fn activity_file(root: &Path, bot: &str) -> PathBuf {
-    dir(root, bot).join(ACTIVITY)
-}
+pub const CHANGES: &str = "look.changes.jsonl";
 
 /// One round's row, added for good: `{at, kind, mode, title, text?, costUsd?, board?, ticket?, acted?}`. `kind`: did,
 /// finished, nothing, skipped, stuck, error or suggested. The caller has masked saved keys in its texts.
@@ -247,7 +245,14 @@ pub fn log_in(dir: &Path, row: &Value) {
 
 /// One page of it, newest first, and where the next older page ends (None at the first round).
 pub fn activity(root: &Path, bot: &str, before: Option<u64>, count: usize) -> io::Result<(Vec<Value>, Option<u64>)> {
-    let file = activity_file(root, bot);
+    page(dir(root, bot).join(ACTIVITY), before, count)
+}
+
+pub fn changes(root: &Path, bot: &str, before: Option<u64>) -> io::Result<(Vec<Value>, Option<u64>)> {
+    page(dir(root, bot).join(CHANGES), before, PAGE)
+}
+
+fn page(file: PathBuf, before: Option<u64>, count: usize) -> io::Result<(Vec<Value>, Option<u64>)> {
     let (mut rows, mut end) = (Vec::new(), before);
     // Rows are short, so one small read nearly always has enough; the cursor moves by whole lines.
     while rows.len() < count {

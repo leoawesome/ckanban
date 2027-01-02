@@ -223,14 +223,34 @@ impl Who<'_> {
         out
     }
 
+    // A round gets a fresh ticket each time. Use the schedule in the chain even
+    // when the next link is ordinary work, keeping the real ticket for attribution.
+    fn round_id(ticket: &Tk) -> Option<String> {
+        ticket.get(crate::team::look::ROUND).and_then(|m| m["bot"].as_str()).map(crate::team::look::schedule_id)
+    }
+
     /// `runStart`: a run of ticket `runner` starts another ticket's run (`target`; None for a ticket it creates). Only a
     /// loop is refused. `slug` is the runner's board, `on` the target's.
     fn run_start(&self, slug: &str, runner: &str, on: &str, target: Option<&str>) -> Result<Value, Refusal> {
         let me = self.tickets.get(slug, runner);
         let family = || slug == on && target.is_some_and(|t| self.same_family(slug, runner, t));
-        let mut v = Self::next_link(me.as_ref().and_then(|t| t.get("startedBy")), runner, target, family)?;
+        let round = me.as_deref().and_then(Self::round_id);
+        let mut v = Self::next_link(me.as_ref().and_then(|t| t.get("startedBy")), round.as_deref().unwrap_or(runner), target, family)?;
         v["ticketId"] = Value::from(runner);
         Ok(v)
+    }
+
+    /// Run now creates a fresh ticket each time. Count a round by its stable schedule id
+    /// and carry only the chain, never the caller's Look around permission.
+    pub fn round_start(&self, live: &Live, bot: &str) -> Result<Value, Refusal> {
+        let target = crate::team::look::schedule_id(bot);
+        if live.seat == Seat::Quick {
+            let before = CHAT_CHAINS.lock().get(&live.owner()).cloned();
+            return Self::next_link(before.as_ref(), &live.id, Some(&target), || false);
+        }
+        let ticket = self.tickets.get(&live.board, &live.id).ok_or_else(|| not_live(None))?;
+        let round = Self::round_id(&ticket);
+        Self::next_link(ticket.get("startedBy"), round.as_deref().unwrap_or(&live.id), Some(&target), || false)
     }
 
     /// The chain of a task that the plan of main ticket `main` starts.

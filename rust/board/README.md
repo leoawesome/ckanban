@@ -276,7 +276,8 @@ Every AI is an ordinary teammate: a row with `aiOf` (`presets.rs` `ai_of`, `own_
   and never outside that folder; `learned/opened.json` counts how often a teammate opened a fact.
 - `look.rs`: Look around. Its settings, the user's standing permission for "Decide and do" (`permits`: a ticket only carries
   a mark, `lookRound` or `startedBy.look`, held against the settings of this moment), what its rounds started, and every
-  round's row. The rest stands by topic in a `look.rs` of its crate: texts (`prompts`), marks and the guard against starting
+  round's row. The page and proven board callers edit any teammate's rounds through `routines`. Settings edits go in
+  `look.changes.jsonl` under the settings lock, separate from activity. The rest stands by topic in a `look.rs` of its crate: texts (`prompts`), marks and the guard against starting
   twice (`data`), how a round ends and `look-decide` (`runloop`), its timer and hidden schedule (`schedules`). "Only
   suggest" is `quickchat/service/routines.rs`.
 - The built-in teammates and squads and the long texts are `src/team/builtins.json`.
