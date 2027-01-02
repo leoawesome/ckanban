@@ -18,6 +18,7 @@
 //! Bun's; change them there. `tests/fixtures/team.json` is the fixture table of every pure helper.
 
 pub use ckanban_board_base::team::jsv;
+mod activity;
 pub mod ai;
 pub mod ai_rows;
 pub mod asks;

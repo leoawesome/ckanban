@@ -266,8 +266,8 @@ impl QuickChats {
             return Ok(json!({"rows":rows,"before":before}));
         }
         if action == "activity" {
-            let (rows, before) = look::activity(&self.dir.root, id, body["before"].as_u64(), look::PAGE)?;
-            return Ok(json!({"rows":rows,"before":before}));
+            let page = look::activity(&self.dir.root, id, body["before"].as_u64(), body["top"].as_u64(), look::PAGE)?;
+            return Ok(json!({"rows":page.rows,"before":page.before,"top":page.top}));
         }
         let note = |what: String| {
             if let Some(RoutineActor::Board { live, tickets }) = actor {
@@ -458,7 +458,7 @@ impl QuickChats {
             out["look"]["running"] = json!(true);
             out["look"]["round"] = json!({"board":board,"ticket":ticket});
         }
-        let (recent, more) = look::activity(&self.dir.root, id, None, 3)?;
+        let look::Page { rows: recent, before: more, .. } = look::activity(&self.dir.root, id, None, None, 3)?;
         out["recent"] = json!(recent);
         out["more"] = json!(more.is_some());
         out["home"] = json!(self.home_board(id).map(|(slug, p)| json!({"slug":slug,"name":home::name_of(&slug, &p)})));
@@ -956,7 +956,7 @@ mod tests {
         state.recover()?;
         state.recover()?;
         assert_eq!(state.v["boards"]["red"]["look"]["history"].as_array().unwrap().len(), 1);
-        let (rows, _) = look::activity(tmp.path(), id, None, look::PAGE)?;
+        let rows = look::activity(tmp.path(), id, None, None, look::PAGE)?.rows;
         assert_eq!(rows.iter().map(|r| r["kind"].as_str().unwrap()).collect::<Vec<_>>(), ["error"], "in the activity once too");
         assert!(state.v["boards"]["blue"].is_null() && state.v["running"].is_null());
         state.v["running"] = json!({"job":"memory","board":"red","applying":3,"before":0});

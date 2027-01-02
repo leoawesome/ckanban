@@ -850,7 +850,7 @@ Automation check scripts get a clean env: only `HOME, USER, LOGNAME, LANG, LC_AL
 | `huddle_hand_in` | POST `{h}/hand-ins` | hand in changes made in your own copy |
 | `huddle_review_changes` | POST `{h}/hand-ins/{id}/accept` or `/reject` | accept or reject a hand-in |
 | `huddle_allow_changes` | POST `{h}/participants/{handle}/allow-changes` | let a teammate change files in its own copy; a teammate may name itself, also in Planning |
-| `bot_routines` | POST `{p}/bot-homes/{id}/routines` | View and manage Look around with a live board pass. Outside programs may view, run and pause. Send just the changed fields (enabled, mode, cadence, when, where, instructions up to 4,000 characters) with the current revision. |
+| `bot_routines` | POST `{p}/bot-homes/{id}/routines` | View and manage Look around with a live board pass. Outside programs may view, run and pause. Activity shows each board and ticket pair once with total cost, plus separate rounds without a ticket. Pass `before` for older pages and optionally `top` to hold activity steady. Changes uses only `before`. Send just the changed fields (enabled, mode, cadence, when, where, instructions up to 4,000 characters) with the current revision. |
 | `list_bots` | GET `{p}/teammates` | Saved bot IDs for tickets, tasks and schedules, with current Agent and availability |
 | `list_huddle_presets` | GET `{p}/huddle-presets`, GET `{p}/huddle-templates`, GET `{p}/teammate-gallery` | list the teammates (with AI, model, effort and gallery link), the gallery (the AI new ones get and why, who fills each entry), every AI with its models and efforts, and the squads |
 | `create_teammate` | POST `{p}/teammates/create` | create a shared teammate, with its instructions if given |
@@ -951,7 +951,7 @@ Each tool's `inputSchema` is `{"type": "object", "properties": {...}, "required"
 | `huddle_allow_changes` | `handle`* string, `huddle` string, `profile` string |  |
 | `propose_huddle` | `roster` object[], `squad` string, `template` string, `topic` string, `reason` string, `maxCostUsd` number, `ticket` string, `profile` string | yes |
 | `start_huddle` | `trigger` string (user), `reason`* string, `squad` string, `template` string, `topic` string, `roster` object[], `maxCostUsd` number, `profile` string, `ticket` string |  |
-| `bot_routines` | `profile` string, `id`* string, `action` string (view\|check\|activity\|changes\|set\|run\|dismiss\|draft), `job` string (look), `before` integer, `key` string, `revision` integer, `settings` object |  |
+| `bot_routines` | `profile` string, `id`* string, `action` string (view\|check\|activity\|changes\|set\|run\|dismiss\|draft), `job` string (look), `before` integer, `top` integer, `key` string, `revision` integer, `settings` object |  |
 | `list_bots` | `profile` string |  |
 | `list_huddle_presets` | `profile` string | yes |
 | `create_teammate` | `name`* string, `provider`* string (claude\|codex\|gemini\|grok), `model` string, `effort` string, `profile` string, `does` string, `instructions` string, `label` string, `scope`* string (global), `homeBoard` string |  |

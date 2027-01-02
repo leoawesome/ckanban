@@ -22,8 +22,8 @@ test("Look around: changes go out together on Save, closing asks first, and the 
     const body = JSON.parse(String(init.body));
     sent.push(body);
     if (body.action === "activity") return Response.json(body.before
-      ? { rows: [{ at: at(60), kind: "skipped", title: "Skipped", text: "Nothing changed." }], before: null }
-      : { rows: [row], before: 120 });
+      ? { rows: [{ at: at(60), kind: "skipped", title: "Skipped", text: "Nothing changed." }], before: null, top: 240 }
+      : { rows: [row], before: 120, top: 240 });
     if (body.action === "set") { view.revision++; Object.assign(view.look, body.settings); }
     return Response.json(structuredClone(view));
   }) as any;
@@ -70,6 +70,10 @@ test("Look around: changes go out together on Save, closing asks first, and the 
     await until(() => document.querySelectorAll(".look-acts .look-row").length === 2);
     expect(document.querySelector<HTMLElement>(".look-acts")!.innerText).toContain("No AI used.");
     expect(button("Load older")).toBeUndefined();
+    expect(sent.filter((b) => b.action === "activity")).toEqual([
+      { action: "activity" },
+      { action: "activity", before: 120, top: 240 },
+    ]);
     document.querySelector<HTMLButtonElement>('[aria-label="Back to Look around"]')!.click();
     await until(() => !document.querySelector(".look-acts"));
     expect(document.querySelector(".look-win")).not.toBeNull();

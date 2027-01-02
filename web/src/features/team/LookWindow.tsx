@@ -1,5 +1,5 @@
 // The Look around window of one teammate: what it should look at, what it may do, how often, when and where, and its
-// last rounds; "Show all activity" opens every round it ever did, by day. BotRoutines.tsx has the row that opens it.
+// recent activity. "Show all activity" groups tickets by the day of their latest update. BotRoutines.tsx has the row that opens it.
 import { useEffect, useState, type ReactNode } from "react";
 import { ChevronLeftIcon, ChevronRightIcon } from "../../components/icons";
 import { FormError, LoadState, useSavedFlash } from "../../components/formParts";
@@ -19,7 +19,7 @@ export function LookWindow({ path, handle, look, home, recent, more, busy, error
   /** Its home board; null: none. */
   home: { slug: string; name: string } | null;
   recent: LookRow[];
-  /** There are rounds older than `recent`. */
+  /** There are entries older than `recent`. */
   more: boolean;
   busy: boolean;
   error: ReactNode;
@@ -112,15 +112,15 @@ function Row({ r, open, day }: { r: LookRow; open?: (r: LookRow) => void; day?: 
     : <div className="look-row">{inner}</div>;
 }
 
-/** Every round the teammate did, a page at a time. */
+/** Keep the first page’s file end while loading older activity. */
 function Activity({ path, handle, open, onClose }: { path: string; handle: string; open?: (r: LookRow) => void; onClose: () => void }) {
   const [rows, setRows] = useState<LookRow[]>();
-  const [before, setBefore] = useState<number | null>(null);
+  const [cursor, setCursor] = useState<{ before: number | null; top: number }>();
   const { run, busy, error } = useAction();
-  const load = (from?: number | null) => void run(async () => {
-    const page = await post<{ rows: LookRow[]; before: number | null }>(path, { action: "activity", ...(from ? { before: from } : {}) });
+  const load = (from?: typeof cursor) => void run(async () => {
+    const page = await post<{ rows: LookRow[]; before: number | null; top: number }>(path, { action: "activity", ...from });
     setRows((have) => (from ? [...(have ?? []), ...page.rows] : page.rows));
-    setBefore(page.before);
+    setCursor({ before: page.before, top: page.top });
   });
   useEffect(() => load(), [path]);
   return (
@@ -137,7 +137,7 @@ function Activity({ path, handle, open, onClose }: { path: string; handle: strin
               </section>
             ))}
             <FormError>{error}</FormError>
-            {before !== null && <button type="button" className="btn look-all" disabled={busy} onClick={() => load(before)}>{busy ? "Loading…" : "Load older"}</button>}
+            {cursor && cursor.before !== null && <button type="button" className="btn look-all" disabled={busy} onClick={() => load(cursor)}>{busy ? "Loading…" : "Load older"}</button>}
           </>
         )}
       </div>

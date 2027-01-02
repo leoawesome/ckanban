@@ -3757,17 +3757,20 @@ The page, phone and proven board runs, chats and huddle seats can use every acti
 An outside program can view, run and pause. Its only settings edit is `{enabled:false}`. Forged or expired passes get 403.
 AI starts of Decide and do count toward the existing run chain using the teammate's schedule id across rounds.
 
-* `{action:"changes",before?}` pages through settings changes like activity, separately. Each row has `at,by,revision,fields`.
+* `{action:"changes",before?}` returns `{rows,before}` for settings changes, newest first, 20 per page. Each row has `at,by,revision,fields`.
   Each changed field has `before` and `after`. Restore earlier values with set and the current revision.
 
-* `{action:"activity",before?}` returns `{rows,before}`: every round ever, newest first, 20 a page; `before` is the cursor
-  of the next older page or null. A row is `{at,mode,kind,title,text?,acted?,costUsd?,board?,ticket?}` with `kind`
+* `{action:"activity",before?,top?}` returns `{rows,before,top}`, newest first, 20 per page. Each board and ticket pair
+  appears once at its latest update with that update’s time and text, total cost rounded to four decimals (omitted
+  when zero), and distinct actions in first-seen order. Rows missing either identifier stand alone.
+  `before` is null exactly when no older visible row remains. Pass it with the first page’s `top` (the byte offset
+  after the last complete line) to keep the list and totals stable. Omitting `top` uses the current end. A row is `{at,mode,kind,title,text?,acted?,costUsd?,board?,ticket?}` with `kind`
   `did`, `finished`, `nothing`, `skipped`, `stuck`, `error` or `suggested`; `acted` lists what it sent, paid, deleted or
   published; `board` and `ticket` name what it opens. Rows stay as long as the teammate.
 * `POST /api/profiles/:slug/tickets/:id/look-decide` with `{answer}`, from a round or its work only (`decide_ticket`): answers
   the ticket's open question for the user, 202 `{ticketId,title}`. A key or a sign-in stays the user's.
 * Send {} to view. Response `{revision,access,sources,look,suggestions,recent,more,home,ideaBoards}`. Settings and running
-  state are shared. `recent` is the last three activity rows and `more` whether there are older ones; `home` is
+  state are shared. `recent` is the newest three grouped activity rows and `more` whether there are older visible rows; `home` is
   `{slug,name}` or null; `ideaBoards` other boards with suggestions waiting (ask each for its own). Access (as in the profile), history and suggestions belong to this board.
   Each job returns `{enabled,mode,cadence,when,where,instructions,problem,next,slot?,running,round?,last,history}`. `problem`
   says why it can't run although it is on; `round` is `{board,ticket}` while one of `act` runs. Next is ISO with offset or null when

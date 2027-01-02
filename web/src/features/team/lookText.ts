@@ -17,7 +17,7 @@ export interface Look extends LookSettings {
   /** Why it can't run although it is on. */
   problem?: string | null;
 }
-/** One round of the teammate, as the board keeps it. */
+/** A ticket’s latest update with its total cost and actions, or a round without a ticket. */
 export interface LookRow {
   at: string;
   kind: "did" | "finished" | "nothing" | "skipped" | "stuck" | "error" | "suggested";

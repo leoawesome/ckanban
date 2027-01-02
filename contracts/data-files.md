@@ -1021,7 +1021,10 @@ These files are local to one OS user. There is no new login, connection or exter
 `routines.json` has `v` (2 since January 2027; a file without it reads as Off once) and `look`: `{enabled,mode,cadence,when,where,
 instructions,since,slot}`. `since` is when Decide and do was last switched on. `look.json` holds `started` (the last 300 tickets
 its rounds started or continued) and `seen` (when it last looked, with a print of the project's files). `look.activity.jsonl` gets one
-line for each round and is read a page at a time from its end; it goes only with the teammate's folder. `look.lock` guards
+line per update or standalone round. It stays with the teammate’s folder. A per-file memory index reads complete
+lines once, then only appended bytes. Activity and recent show each board and ticket pair once with the latest
+update, total cost and distinct actions in first-seen order. Other lines stand alone. Paging with `top` fixes the
+end at the first page’s last complete line. Grouping never rewrites the file. `look.lock` guards
 both. Under `routines.lock`, each set that changes settings appends to `look.changes.jsonl` in the teammate's folder.
 Rows have ISO `at`, `by` (empty for the user), new `revision` and `fields` mapping each changed setting to
 `{before,after}` with instructions in full. History stays with the teammate and is read newest first, 20 rows per page.

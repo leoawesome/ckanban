@@ -243,9 +243,11 @@ pub fn log_in(dir: &Path, row: &Value) {
     }
 }
 
-/// One page of it, newest first, and where the next older page ends (None at the first round).
-pub fn activity(root: &Path, bot: &str, before: Option<u64>, count: usize) -> io::Result<(Vec<Value>, Option<u64>)> {
-    page(dir(root, bot).join(ACTIVITY), before, count)
+pub use super::activity::Page;
+
+/// One row per ticket plus standalone rounds. Pass the first page's top with before to keep its snapshot.
+pub fn activity(root: &Path, bot: &str, before: Option<u64>, top: Option<u64>, count: usize) -> io::Result<Page> {
+    super::activity::read(dir(root, bot).join(ACTIVITY), before, top, count)
 }
 
 pub fn changes(root: &Path, bot: &str, before: Option<u64>) -> io::Result<(Vec<Value>, Option<u64>)> {
@@ -349,6 +351,24 @@ mod tests {
     }
 
     #[test]
+    fn activity_shows_latest_update_and_total_once() {
+        let d = tempfile::tempdir().unwrap();
+        fs::create_dir_all(dir(d.path(), "b1")).unwrap();
+        for n in 1..=3 {
+            log(d.path(), "b1", &json!({"n": n}));
+        }
+        log(d.path(), "b1", &json!({"board":"red","ticket":"a","at":1,"text":"started","costUsd":0.12345,"acted":["sent","deleted"]}));
+        let mut latest = json!({"board":"red","ticket":"a","at":2,"text":"finished","costUsd":0.23456,"acted":["deleted","posted"]});
+        log(d.path(), "b1", &latest);
+        let Page { rows, before: more, .. } = activity(d.path(), "b1", None, None, 3).unwrap();
+        assert_eq!(rows[1], json!({"n":3}));
+        latest["costUsd"] = json!(0.358);
+        latest["acted"] = json!(["sent","deleted","posted"]);
+        assert_eq!(rows, vec![latest, json!({"n":3}), json!({"n":2})]);
+        assert!(more.is_some());
+    }
+
+    #[test]
     fn activity_pages_back_to_the_first_round() {
         let d = tempfile::tempdir().unwrap();
         fs::create_dir_all(dir(d.path(), "b1")).unwrap();
@@ -357,7 +377,7 @@ mod tests {
         }
         let (mut all, mut before) = (vec![], None);
         loop {
-            let (rows, next) = activity(d.path(), "b1", before, 20).unwrap();
+            let Page { rows, before: next, .. } = activity(d.path(), "b1", before, None, 20).unwrap();
             assert!(rows.len() == 20 || next.is_none());
             all.extend(rows.iter().map(|r| r["n"].as_u64().unwrap()));
             before = next;
@@ -366,7 +386,8 @@ mod tests {
             }
         }
         assert_eq!(all, (0..250).rev().collect::<Vec<u64>>());
-        assert_eq!(activity(d.path(), "none", None, 3).unwrap(), (vec![], None));
+        let empty = activity(d.path(), "none", None, None, 3).unwrap();
+        assert!(empty.rows.is_empty() && empty.before.is_none() && empty.top == 0);
         log(d.path(), "gone", &json!({}));
         assert!(!dir(d.path(), "gone").exists());
     }

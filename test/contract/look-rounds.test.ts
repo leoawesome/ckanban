@@ -1,11 +1,12 @@
 // Look around in "Decide and do": rounds that run as a hidden quiet schedule of the teammate, the permission they and the
 // work they start have, and the activity kept for good (contracts/api.md, "Look around").
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type Daemon, until } from "./daemon";
 import { defaultId, fixtureBot, startRoomDaemon } from "./huddle-bots";
+import { startMcp } from "./mcp";
 import { phone, writeRemoteJson } from "./phone";
 import { Scripts, scriptDir, type Step } from "./runs";
 
@@ -627,4 +628,34 @@ test("settings history pages separately, skips identical edits and warns on a fa
   expect(result.warning).toContain("history");
   expect(saved().look.instructions).toBe("Finished.");
   expect(await rows()).toEqual(before);
+});
+
+test("activity and bot_routines keep one snapshot while tickets on both pages get updates", async () => {
+  const log = join(d.home, "bots-v1/active", defaultId, "look.activity.jsonl");
+  const add = (ticket: string, costUsd: number, title: string) =>
+    appendFileSync(log, JSON.stringify({ board: slug, ticket, title, costUsd, acted: [title], at: new Date().toISOString(), kind: "did", mode: "act" }) + "\n");
+  add("sample-top", 1, "Started");
+  add("sample-older", 2, "Drafted");
+  for (let n = 0; n < 19; n++) add(`sample-${n}`, 1, "Checked");
+  add("sample-top", 3, "Finished");
+  const first = await view({ action: "activity" });
+  expect(first.top).toBe(statSync(log).size);
+  expect(first.rows).toHaveLength(20);
+  expect(first.rows[0]).toMatchObject({ title: "Finished", costUsd: 4, acted: ["Started", "Finished"] });
+  expect((await view()).recent).toEqual(first.rows.slice(0, 3));
+  add("sample-older", 4, "Sent");
+  add("sample-top", 5, "Reopened");
+  const m = await startMcp(d);
+  try {
+    const body = { profile: slug, id: defaultId, action: "activity", before: first.before };
+    const next = JSON.parse((await m.call("bot_routines", { ...body, top: first.top })).text);
+    expect(next.top).toBe(first.top);
+    expect(next.rows[0]).toMatchObject({ ticket: "sample-older", title: "Drafted", costUsd: 2, acted: ["Drafted"] });
+    expect(next.rows.slice(1).some((r: any) => r.ticket?.startsWith("sample-"))).toBe(false);
+    const current = JSON.parse((await m.call("bot_routines", body)).text);
+    expect(current.top).toBeGreaterThan(first.top);
+    expect(current.rows.some((r: any) => r.ticket?.startsWith("sample-"))).toBe(false);
+  } finally {
+    await m.close();
+  }
 });
