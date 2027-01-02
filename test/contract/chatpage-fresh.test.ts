@@ -2,6 +2,7 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { until } from "./daemon";
 import { chat, type Fresh, freshKit } from "./fresh-chat";
 import { defaultId, fixtureBot } from "./huddle-bots";
 import { startMcp } from "./mcp";
@@ -35,8 +36,7 @@ test("the next reply knows its open tickets and kept lines and no word from befo
   expect(await f.says()).toEqual(["user: The secret word is Zorblat", "reply: Zorblat, noted.", "fresh"]);
 
   await f.send("What was it, and now?");
-  await Bun.sleep(1500);
-  const run = f.runs().at(-1);
+  const run = await until(() => f.runs().find(r => r.prompt?.startsWith("What was it, and now?")), 15_000, "the first prompt after clearing the chat");
   expect(f.file().sessionId).not.toBe(old);
   expect(run.prompt).not.toContain("Zorblat");
   for (const part of ["- Cakes go to Mia", "t_20261201_rose on board two", "search_chat"]) expect(run.prompt).toContain(part);

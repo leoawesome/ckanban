@@ -8,7 +8,7 @@ import { until } from "./daemon";
 import { readJsonl } from "./files";
 import { defaultId, startRoomDaemon } from "./huddle-bots";
 import { Scripts, scriptDir } from "./runs";
-import { asUser, MANY_USER_REQUESTS_MS } from "./user-browser";
+import { asUser, asUserSession, MANY_USER_REQUESTS_MS } from "./user-browser";
 
 const chat = `/api/chat-page/chats/${defaultId}`;
 const WOKEN = "Woken by the board";
@@ -16,6 +16,10 @@ const CHANGED = "This question was answered or has changed. Your answer was not 
 const id = () => crypto.randomUUID();
 /** The uuid of the reply in row `n`. */
 const row = (n: number) => `${defaultId}-${n}-reply`;
+
+function words({ entries }: { entries: any[] }): string[] {
+  return entries.filter(e => e.kind === "user" || e.kind === "reply").map(e => e.kind === "user" ? `${e.queued ? "waits: " : ""}${e.text}` : e.incomplete ? "(cut)" : "(reply)");
+}
 
 async function start(env: Record<string, string> = {}) {
   const root = mkdtempSync(join(tmpdir(), "ck-contract-twice-"));
@@ -44,10 +48,17 @@ async function start(env: Record<string, string> = {}) {
     return r.data;
   };
   const tap = (text: string, answers: unknown, more: object = {}) => post({ text, typed: false, answers, ...more });
-  const said = async (): Promise<string[]> => (await read()).entries.filter((e: any) => e.kind === "user" || e.kind === "reply").map((e: any) => (e.kind === "user" ? `${e.queued ? "waits: " : ""}${e.text}` : e.incomplete ? "(cut)" : "(reply)"));
+  const said = async () => words(await read());
   const asked = (w: string) => readJsonl(d.env.FAKE_ARGS_FILE).filter((x: any) => !x.side && x.prompt?.startsWith(w)).length;
   const wakes = () => readJsonl(d.env.FAKE_ARGS_FILE).filter((x: any) => x.prompt?.includes(WOKEN)).length;
-  const idle = () => until(async () => { const c = (await read()).chat; return c && !c.running && !c.waiting; }, 30_000, "the reply");
+  const file = join(d.home, `profiles/one/chats/home${defaultId}.json`);
+  const idle = (afterStop = false) => until(async () => {
+    // Each read starts a browser process. Wait locally while the question is pending,
+    // except after Stop, which keeps the question for Try again.
+    if (!afterStop && JSON.parse(readFileSync(file, "utf8")).homePending) return false;
+    const c = (await read()).chat;
+    return c && !c.running && !c.waiting;
+  }, 30_000, "the reply");
   const stop = async (reply?: string) => (await asUser(d.url, "POST", `${chat}/stop`, reply ? { reply } : {})).data;
   return {
     d, plans, holds, read, post, send, tap, said, asked, wakes, idle, stop,
@@ -125,27 +136,34 @@ on("refused by a sign-out, the message's id stays free, for a typed one and a ta
 on("a tapped answer is refused once the user wrote anything newer; typed words always go in", async (p) => {
   await p.send("May I delete the old photos?");
   await p.idle();
-  const refused = async (answers: unknown, more: object = {}) => {
-    const before = await p.said();
-    const r = await p.tap("Yes, delete them", answers, more);
-    expect([r.status, r.data.error], JSON.stringify(answers)).toEqual([409, CHANGED]);
-    expect(await p.said()).toEqual(before);
+  // Check each refusal and the chat before and after it over one browser connection.
+  const refused = async (answers: unknown[], more: object = {}) => {
+    const read = { method: "GET", path: chat };
+    const rows = await asUserSession(p.d.url, [read, ...answers.flatMap(answer => [
+      { method: "POST", path: `${chat}/messages`, body: { text: "Yes, delete them", typed: false, answers: answer, ...more } },
+      read,
+    ])]);
+    answers.forEach((answer, i) => {
+      const r = rows[2 * i + 1]!;
+      expect([r.status, r.data.error], JSON.stringify(answer)).toEqual([409, CHANGED]);
+      expect(words(rows[2 * i + 2]!.data)).toEqual(words(rows[2 * i]!.data));
+    });
   };
   // Not a reply of this chat.
-  for (const bad of [row(0), row(2), `${defaultId}-1-user`, `${"b".repeat(32)}-1-reply`, "1", "", 1, {}, `${defaultId}-01-reply`, `${defaultId}-+1-reply`]) await refused(bad);
+  await refused([row(0), row(2), `${defaultId}-1-user`, `${"b".repeat(32)}-1-reply`, "1", "", 1, {}, `${defaultId}-01-reply`, `${defaultId}-+1-reply`]);
   p.plans(p.holds("No"));
   await p.send("No");
   const late = id();
   // His "No" is being answered, then a message of his waits, then it is answered: refused each time, also after a restart.
-  await refused(row(1), { requestId: late });
+  await refused([row(1)], { requestId: late });
   await p.send("Keep them all");
-  await refused(row(1), { requestId: late });
+  await refused([row(1)], { requestId: late });
   p.go();
   await p.idle();
-  await refused(row(1), { requestId: late });
+  await refused([row(1)], { requestId: late });
   await p.restart();
-  await refused(row(1), { requestId: late });
-  await refused(row(2));
+  await refused([row(1)], { requestId: late });
+  await refused([row(2)]);
   // The newest reply can be answered, and words without a reply's name go in as ever.
   expect((await p.tap("Yes, thanks", row(3), { requestId: id() })).status).toBe(202);
   await p.idle();
@@ -227,7 +245,7 @@ on("Stop with the id of the reply before leaves the new one alone", async (p) =>
   expect(await p.running()).toBe(second);
   // By its own name it stops, and with nothing running there is nothing to stop.
   expect(await p.stop(second)).toEqual({ ok: true, stopped: true });
-  await p.idle();
+  await p.idle(true);
   expect(await p.stop(second)).toEqual({ ok: true, stopped: false });
   expect(await p.said()).toEqual(["First", "(cut)", "Second", "(cut)"]);
   // An older page names none.
@@ -235,7 +253,7 @@ on("Stop with the id of the reply before leaves the new one alone", async (p) =>
   await p.send("Fourth");
   await until(p.running, 15_000, "the fourth reply");
   expect((await p.stop()).ok).toBe(true);
-  await p.idle();
+  await p.idle(true);
   expect((await p.said()).at(-1)).toBe("(cut)");
 });
 
@@ -244,11 +262,17 @@ on("Stop with the id of the board's own reply stops the message or Try again it 
   await p.send("Order one box");
   await until(() => p.asked("Order one box") === 1, 15_000, "the question");
   await p.stop();
-  await p.idle();
+  await p.idle(true);
   // The cut-off question gets its own row, so it is asked again below as the last one.
   await p.bake(p.holds(WOKEN, "NO_MESSAGE"));
   p.plans(p.holds("Bake a cake"), p.holds(WOKEN, "NO_MESSAGE"));
   const wake = await until(p.running, 15_000, "the wake's reply");
+  // Hold the same reply across the board's next one-second check of the news.
+  const started = performance.now();
+  await until(async () => {
+    expect(await p.running()).toBe(wake);
+    return performance.now() - started > 2000;
+  }, 15_000, "the wake still at work across a board check");
   await p.send("Bake a cake");
   const own = await until(async () => { const r = await p.running(); return r && r !== wake ? r : null; }, 15_000, "his reply");
   expect(own).not.toBe(wake);

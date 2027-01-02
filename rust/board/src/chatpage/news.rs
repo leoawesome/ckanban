@@ -349,6 +349,14 @@ impl ChatPage {
     /// Starts watching the handed-out tickets. Called once, when the board has started.
     pub fn start(self: &Arc<Self>) {
         let me = Arc::downgrade(self);
+        // While a wake works, homeWoke covers its news and wake_tick can go idle.
+        // Check again after finished has put back any news the reply didn't handle.
+        self.d.chats.on_run_end(Arc::new(move |_, id| {
+            if id.starts_with("home") && let Some(p) = me.upgrade() {
+                *p.watch.wake_at.lock() = Some(time::now_ms());
+            }
+        }));
+        let me = Arc::downgrade(self);
         let sub = self.d.core.bus.on(move |e| {
             if let Some(p) = me.upgrade() {
                 p.watch.event(e);

@@ -8,7 +8,7 @@
  * It needs a server build and the packages of web/ (`cd web && bun install`). The web page is built from the source as it
  * is now, into a folder of its own: web/dist may be the live board's.
  */
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { Database } from "bun:sqlite";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -17,7 +17,8 @@ import { startRoomDaemon } from "../contract/huddle-bots";
 import { cagedChrome } from "./caged-chrome";
 import { asUser, chromeLink } from "../contract/user-browser";
 
-export const CHROME = [process.env.CHROME_PATH, "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", "/usr/bin/google-chrome", "/usr/bin/chromium"].find((c) => c && existsSync(c));
+import { CHROME, preparePage, setupStep } from "./trial-page";
+export { CHROME };
 export const SLUG = "corner-bakery";
 /** Stands in addresses of the shop: nothing the user sends or the browser keeps may hold it. */
 export const SECRET = "tr1al-s3cret";
@@ -95,64 +96,7 @@ function shop() {
   return { get url() { return `http://localhost:${port}`; }, open, close: () => s?.stop(true) };
 }
 
-async function setupStep<T>(name: string, work: Promise<T>, ms = 10_000): Promise<T> {
-  let timer: ReturnType<typeof setTimeout>;
-  const timeout = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => reject(new Error(`Trial ${name} timed out after ${ms}ms`)), ms);
-  });
-  try {
-    return await Promise.race([work, timeout]);
-  } finally {
-    clearTimeout(timer!);
-  }
-}
-
 const REPO = resolve(import.meta.dir, "..", "..");
-/** The web page of the source as it is now; built once per state of the source (about 15 seconds). */
-async function builtPage(): Promise<string> {
-  const web = join(REPO, "web");
-  let state = "production\n";
-  for (const f of ["index.html", "package.json", "vite.config.ts"]) if (existsSync(join(web, f))) state += `${f} ${statSync(join(web, f)).mtimeMs}\n`;
-  for (const root of ["src", "public"]) {
-    if (!existsSync(join(web, root))) continue;
-    for (const f of (readdirSync(join(web, root), { recursive: true }) as string[]).sort()) state += `${f} ${statSync(join(web, root, f)).mtimeMs}\n`;
-  }
-  const ours = `ck-web-trial-page-${Bun.hash(REPO).toString(36)}-`;
-  const dir = join(tmpdir(), ours + Bun.hash(state).toString(36));
-  const made = () => existsSync(join(dir, "index.html"));
-  // One build at a time: test files that start together would each build the same page, too slow for their setup on a small machine.
-  const lock = `${dir}.lock`;
-  // Let waiters outlast the 120s build and still report a stuck lock before the 180s setup hook.
-  const deadline = Date.now() + 130_000;
-  let mine = false;
-  while (!mine && !made()) {
-    if (Date.now() >= deadline) throw new Error("Trial waiting for web build lock timed out");
-    try {
-      writeFileSync(lock, String(process.pid), { flag: "wx" });
-      mine = true;
-    } catch {
-      let holder = 0;
-      try { holder = Number(readFileSync(lock, "utf8")); } catch {}
-      // Its builder was cut off.
-      if (holder) try { process.kill(holder, 0); } catch { rmSync(lock, { force: true }); }
-      await Bun.sleep(200);
-    }
-  }
-  if (!mine) return dir;
-  try {
-    if (made()) return dir;
-    const making = `${dir}.${process.pid}`;
-    const p = Bun.spawn([process.execPath, "x", "vite", "build", "--outDir", making, "--emptyOutDir"], { cwd: web, env: { ...process.env, NODE_ENV: "production" }, stdout: "ignore", stderr: "pipe" });
-    const [said, code] = await setupStep("Vite build", Promise.all([new Response(p.stderr).text(), p.exited]), 120_000)
-      .catch((error) => { p.kill(); throw error; });
-    if (code) throw new Error(`the web page didn't build:\n${said}`);
-    for (const old of readdirSync(tmpdir())) if (old.startsWith(ours) && !old.includes(".")) rmSync(join(tmpdir(), old), { recursive: true, force: true });
-    renameSync(making, dir);
-  } finally {
-    rmSync(lock, { force: true });
-  }
-  return dir;
-}
 
 /**
  * What only the user may do, the board doesn't let a Chrome do that a program drives. So a test's Chrome talks to it through
@@ -234,7 +178,7 @@ export interface Trial {
 }
 
 export async function startTrial(): Promise<Trial> {
-  const built = await builtPage();
+  const built = process.env.CKANBAN_TRIAL_PAGE || (await preparePage(REPO)).dir;
   const site = shop();
   // The Chrome window of a sign-in (no debugging port) is a stand-in that only notes its address: none shows on this screen.
   // A script in Chrome's place: the board would otherwise make a copy of the whole app for this data folder.

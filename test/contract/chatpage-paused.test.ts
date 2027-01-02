@@ -2,10 +2,11 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import type { Daemon } from "./daemon";
+import { type Daemon, FAKE_CODEX, until } from "./daemon";
 import { defaultId, startRoomDaemon } from "./huddle-bots";
 import { startMcp } from "./mcp";
 import { seed } from "./others-chat";
+import { view } from "./runs";
 import { asUser } from "./user-browser";
 
 const LATER = "2099-01-01T05:05:00.000Z", SOONER = "2098-01-01T05:05:00.000Z";
@@ -74,3 +75,31 @@ test("the search over all boards says it in the state", async () => {
     expect([state("auto"), state("pick"), state("idle")]).toEqual(["review, paused until 2099-01-01 05:05, goes on by itself", 'review, "Limit hit", over at 2099-01-01 05:05', "backlog"]);
   } finally { await mcp.close(); }
 });
+
+test("a failed sign-in check leaves a sign-in wait alone even when a usage wait clears", async () => {
+  const wait = { provider: "codex", why: "Codex isn't signed in, the run waits", limit: false, userSet: true, resetAt: null };
+  const board = await startRoomDaemon({
+    env: { CKANBAN_TICK_MS: "200" },
+    stubs: { codex: `#!/bin/sh
+[ -f "$FAKE_CODEX_STATE" ] || exit 1
+exec "${process.execPath}" "${FAKE_CODEX}" "$@"
+` },
+    before({ home, project }) {
+      mkdirSync(join(home, "profiles/one"), { recursive: true });
+      writeFileSync(join(home, "profiles/one/profile.json"), JSON.stringify({ name: "ONE", slug: "one", path: project, createdAt: "2026-09-01T08:00:00.000Z" }));
+      const put = (key: string, title: string, w: object) => seed(home, "one", id(key), title, `status: ready\nwaitsForAi: ${JSON.stringify(w)}\n`);
+      put("signin", "Ferns", wait);
+      put("usage", "Lilies", { provider: "codex", why: "Usage limit", limit: true });
+    },
+  });
+  try {
+    const providers = (await board.api("GET", "/api/providers")).data;
+    expect(providers.find((p: any) => p.id === "codex")).toMatchObject({ installed: true, signedIn: null });
+    await until(async () => !(await view(board, "one", id("usage"))).waitsForAi, 15_000, "the board to check waiting tickets");
+    expect(await view(board, "one", id("signin"))).toMatchObject({ status: "ready", waitsForAi: wait });
+    writeFileSync(board.env.FAKE_CODEX_STATE!, "{}");
+    const refreshed = (await board.api("POST", "/api/providers/refresh", {})).data;
+    expect(refreshed.find((p: any) => p.id === "codex").signedIn).toBe(true);
+    await until(async () => !(await view(board, "one", id("signin"))).waitsForAi, 15_000, "sign-in to free the ticket");
+  } finally { await board.stop(); }
+}, 60_000);

@@ -2,7 +2,7 @@
 // sign-in. The board's page in a Chrome, the real server, and the pages in a second Chrome of the board
 // (test/fixtures/web-trial.ts). What the server alone does is in web-app.test.ts. SHOTS=<folder> keeps pictures.
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readlinkSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { launchChrome, Page, type Chrome } from "../../scripts/speedcheck/cdp";
@@ -56,6 +56,30 @@ const size = async (w: number, h: number, touch: boolean) => { phone = touch; aw
 /** The page stood long enough for the history. */
 const noted = (words: string) => until(async () => (await asUser(t.d.url, "POST", "/api/board-browsers/history", { q: words })).data.pages.some((x: any) => x.own), 15_000, "the page in the history");
 const view = async () => (await t.d.api("GET", "/api/board-browsers")).data.boardBrowsers[0];
+/** The window can only start after the board's Chrome gives up the profile. */
+async function openWindow(button: string) {
+  let pid: number | undefined;
+  try {
+    const lock = readlinkSync(join(t.d.home, "browsers", "everyday", "SingletonLock"));
+    pid = Number(lock.match(/-(\d+)$/)?.[1]);
+    if (!pid) throw new Error(`Unexpected Chrome lock: ${lock}`);
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
+  }
+  await press(named(button));
+  if (!pid) return;
+  await until(() => {
+    try {
+      process.kill(pid, 0);
+      return false;
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code === "ESRCH") return true;
+      throw e;
+    }
+  }, 30_000, "the board's Chrome to quit");
+}
+/** Chrome helpers can hold the folder for 10 seconds before the 30-second restart. */
+const browserBack = () => until(async () => !(await view()).plainWindow, 40_000, "the board's browser to come back");
 /** Where the picture stands, and a tap on a part of the page in it. */
 async function onPage(x: number, y: number) {
   const c = await p.eval(`(() => { const c = document.querySelector(".wv-sheet canvas"), r = c.getBoundingClientRect(); return { x: r.x, y: r.y, k: r.width / Number(c.dataset.width) }; })()`);
@@ -82,6 +106,10 @@ describe.skipIf(!CHROME)("the browser inside the app, in a real Chrome", () => {
     profile = mkdtempSync(join(tmpdir(), "ck-web-app-user-"));
     user = await launchChrome(CHROME!, profile);
     p = await Page.open(user);
+    // Snooze PushPrompt.tsx before it can move the address field under a click.
+    await p.send("Page.addScriptToEvaluateOnNewDocument", {
+      source: 'try { localStorage.setItem("ckanban.pushPromptSnooze", String(Date.now() + 86_400_000)); } catch {}',
+    });
     await size(1280, 800, false);
   }, 180_000);
   afterAll(async () => {
@@ -168,7 +196,8 @@ describe.skipIf(!CHROME)("the browser inside the app, in a real Chrome", () => {
     await go("/cart");
     await stands("/cart");
     await press(named("Full screen"));
-    await press(page);
+    // While the picture resizes, its centre can be below the window. Click the visible page.
+    await press(`document.querySelector(".wv-pane:has(.wv-sheet:not([hidden]) canvas)")`);
     await p.key("Escape");
     await shown(`${note} === "Press Esc again to leave full screen"`);
     await p.key("Escape");
@@ -217,12 +246,13 @@ describe.skipIf(!CHROME)("the browser inside the app, in a real Chrome", () => {
     await go("/google");
     await says("Google needs the real Chrome window");
     await shot("desk-google");
-    await press(named("Open Chrome window"));
+    await openWindow("Open Chrome window");
     await says("The page is open in Chrome on your");
     await shot("desk-chrome");
     await until(async () => t.windows().length === 1, 15_000, "the window");
     expect(t.windows()[0]).toContain("accounts.google.com");
     await press(named("Close that window"));
+    await browserBack();
     await shown(`!document.querySelector(".wv-cover")?.innerText.includes("Chrome on your")`, 25_000);
     // Back at Google's address, which asks again: nobody signed in here.
     await says("Google needs the real Chrome window");
@@ -241,7 +271,7 @@ describe.skipIf(!CHROME)("the browser inside the app, in a real Chrome", () => {
     await says("Cart keeps its cakes after a reload");
     expect(t.windows().length).toBe(n);
     await shot("desk-waits");
-    await press(named("Open it now"));
+    await openWindow("Open it now");
     await until(async () => t.windows().length === n + 1, 15_000, "the window");
     expect(t.windows().at(-1)).toContain("/cart");
     await says("The page is open in Chrome on your");
@@ -250,6 +280,7 @@ describe.skipIf(!CHROME)("the browser inside the app, in a real Chrome", () => {
     expect((await asUser(t.d.url, "POST", "/api/board-browsers/everyday/open-now", {})).data.opened).toBe(true);
     expect(t.windows().length).toBe(n + 1);
     await press(named("Close that window"));
+    await browserBack();
     await stands("/cart");
     await press(named("Close the browser"));
     await shown(`!${pane}`);
@@ -291,7 +322,7 @@ describe.skipIf(!CHROME)("the browser inside the app, in a real Chrome", () => {
     await press(`document.querySelector(".bw-in-app input")`);
     await until(async () => (await view()).inApp === false, 5_000, "the switch");
     const n = t.windows().length;
-    await press(named("Sign in to a site"));
+    await openWindow("Sign in to a site");
     await until(async () => t.windows().length === n + 1, 15_000, "the Chrome window");
     expect<unknown>(await p.eval(`!!${wv}`)).toBe(false);
     await asUser(t.d.url, "POST", "/api/board-browsers/everyday/close", {});

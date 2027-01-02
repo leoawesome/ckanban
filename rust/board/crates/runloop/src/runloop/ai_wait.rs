@@ -72,6 +72,7 @@ impl RunLoop {
     pub(super) fn ai_waits_tick(&self) {
         let now = self.now();
         let mut infos: Option<Vec<AiInfo>> = None;
+        let mut signed_in = None;
         for slug in self.boards() {
             let marked: Vec<Arc<Tk>> = self.tickets.list(&slug).tickets.iter().filter(|t| waits_for_ai(t)).cloned().collect();
             if marked.is_empty() {
@@ -111,6 +112,18 @@ impl RunLoop {
                     self.note(&slug, &t.id, "The time you picked came: the run starts.");
                     self.start(&slug, &t.id, None, None);
                     continue;
+                }
+                // Unknown is enough to try a new run, but cannot end a sign-in or installation wait.
+                // A desk that had nobody can use any AI that is now signed in.
+                if w.get("limit") == Some(&Value::Bool(false)) {
+                    let confirmed = signed_in.get_or_insert_with(|| {
+                        let setups = self.catalog.get().and_then(|c| c.kept()).unwrap_or_default();
+                        confirmed_sign_ins(&setups)
+                    });
+                    let nobody = w.get("nobody") == Some(&Value::Bool(true));
+                    if !confirmed.iter().any(|id| nobody || *id == provider) {
+                        continue;
+                    }
                 }
                 // A desk that waited to start (`start_wait`): the same check says when it can.
                 if w.get("desk") == Some(&Value::Bool(true)) {
@@ -183,6 +196,12 @@ impl RunLoop {
     }
 }
 
+fn confirmed_sign_ins(setups: &[Value]) -> Vec<&'static str> {
+    crate::provider::PROVIDER_IDS.iter().copied().filter(|id| {
+        setups.iter().any(|e| e["id"] == *id && e["installed"] == true && e["signedIn"] == true) && !crate::provider::in_use::removed(id)
+    }).collect()
+}
+
 /// The ticket waits for its AI (`waitsForAi` set): `dispatch` leaves it.
 pub fn waits_for_ai(t: &Tk) -> bool {
     t.get("waitsForAi").is_some_and(Value::is_object)
@@ -204,6 +223,24 @@ mod tests {
 
     fn ai(id: &'static str, ready: bool, why: Option<&str>, at_limit: bool, reset: Option<&str>) -> AiInfo {
         AiInfo { id, ready, why: why.map(str::to_string), at_limit, reset_at: reset.map(str::to_string), models: vec![] }
+    }
+
+    #[test]
+    fn only_an_installed_ai_with_a_positive_answer_can_end_a_sign_in_wait() {
+        let entry = |id: &str, installed: bool, signed: Value| json!({ "id": id, "installed": installed, "signedIn": signed });
+        let unknown = entry("codex", true, Value::Null);
+        assert!(super::super::handoff::setup_state("codex", Some(&unknown)).0);
+        assert_eq!(confirmed_sign_ins(&[unknown, entry("claude", true, json!(false)), entry("gemini", false, json!(true)), entry("grok", true, json!(true))]), ["grok"]);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_missing_probe_cannot_clear_a_sign_in_wait() {
+        use super::super::test_board::{board, ticket};
+        let b = board();
+        let wait = json!({ "provider": "codex", "why": "Waiting for sign-in", "limit": false });
+        let id = ticket(&b, "Ferns", json!({ "status": "ready", "waitsForAi": wait }));
+        b.runs.ai_waits_tick();
+        assert_eq!(b.runs.get("b", &id).unwrap().get("waitsForAi"), Some(&wait));
     }
 
     #[test]

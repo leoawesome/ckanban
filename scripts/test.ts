@@ -24,8 +24,9 @@
 import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { availableParallelism, homedir, tmpdir } from "node:os";
 import { join } from "node:path";
-import { changedFiles, codeKey, passedAt, recordPass, relatedBase, relatedPlan, rustPackages, SAMPLE } from "./test-plan";
+import { changedFiles, codeKey, passedAt, recordPass, relatedBase, relatedPlan, rustPackages, SAMPLE, trialTests } from "./test-plan";
 import { groupRunner, summary } from "./test-groups";
+import { CHROME, preparePage } from "../test/fixtures/trial-page";
 import { chooseServer } from "./test-server";
 
 const cwd = process.cwd();
@@ -172,9 +173,39 @@ if ((full || rest.length || runs.some(run => run.target.some(isContract))) && pr
   }
 }
 
-for (const sig of ["SIGINT", "SIGTERM", "SIGHUP"] as const) process.on(sig, () => groups.stop(sig));
+const controller = new AbortController();
+for (const sig of ["SIGINT", "SIGTERM", "SIGHUP"] as const) process.on(sig, () => {
+  groups.stop(sig);
+  controller.abort();
+});
 // Lets a Ctrl+C that ended the server build arrive before the first group starts.
 await Bun.sleep(0);
+// Finish Vite before any test workers compete with it. Pass the exact page to every worker.
+if (!groups.stopped() && runs.length && CHROME && existsSync(join(cwd, "web/node_modules")) &&
+    (rest.length || runs.some(run => !run.target.includes(NO_CONTRACT)))) {
+  const tests = trialTests(cwd, [...runs.flatMap(run => run.target), ...rest]);
+  if (tests.length) {
+    const start = Date.now();
+    try {
+      const page = await preparePage(cwd, controller.signal);
+      process.env.CKANBAN_TRIAL_PAGE = page.dir;
+      console.error(page.built ? `Trial page built in ${((Date.now() - start) / 1000).toFixed(1)}s` : "Trial page reused");
+    } catch (error) {
+      if (!groups.stopped()) {
+        console.error("Could not build the trial page", error);
+        groups.outcomes.push({ name: "Trial page build", state: "failed", code: 1, failed: [] });
+        for (const name of tests) groups.outcomes.push({ name, state: "not run", why: "the trial page didn't build" });
+        for (const run of runs.splice(0)) {
+          if (run.target.includes(NO_CONTRACT)) { runs.push(run); continue; }
+          const paths = [...run.target, ...rest].filter(t => !t.startsWith("-"));
+          if (paths.every(t => tests.includes(t.replace(/^\.\//, "")))) continue;
+          run.target.push(...tests.map(t => `--path-ignore-patterns=**/${t}`));
+          runs.push(run);
+        }
+      }
+    }
+  }
+}
 if (packages.length) {
   console.error("Testing Rust packages:", packages.join(", "));
   const cargo = join(homedir(), ".cargo/bin/cargo");

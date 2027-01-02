@@ -27,6 +27,7 @@ function project(o: { cargo?: string; page?: string } = {}) {
   };
   mkdirSync(join(dir, "scripts"));
   for (const f of ["test.ts", "test-plan.ts", "test-server.ts", "test-groups.ts"]) copyFileSync(join(import.meta.dir, f), join(dir, "scripts", f));
+  put("test/fixtures/trial-page.ts", readFileSync(join(import.meta.dir, "../test/fixtures/trial-page.ts"), "utf8"));
   put("package.json", "{}\n");
   put(".gitignore", "home/\nnode_modules/\ncontract-ran\n");
   put("rust/Cargo.toml", `[package]\nname = "ckanban-rs"\n`);

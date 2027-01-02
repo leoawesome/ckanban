@@ -315,7 +315,7 @@ export function helperUsers(helper: string, files: Map<string, string>): { tests
 }
 
 /** Every .ts/.tsx file the suite can reach, with its text (about 900 small files: a fixed-size scan, done once per run). */
-export function sourceFiles(cwd: string): Map<string, string> {
+export function sourceFiles(cwd: string, roots = ["web/src", "scripts", "test"]): Map<string, string> {
   const out = new Map<string, string>();
   const walk = (dir: string) => {
     let names: string[];
@@ -337,7 +337,7 @@ export function sourceFiles(cwd: string): Map<string, string> {
       else if (/\.tsx?$/.test(n)) out.set(relative(cwd, path), readFileSync(path, "utf8"));
     }
   };
-  for (const root of ["web/src", "scripts", "test"]) walk(join(cwd, root));
+  for (const root of roots) walk(join(cwd, root));
   return out;
 }
 
@@ -419,3 +419,16 @@ export function fixtureUsers(fixtures: string[], files: Map<string, string>): st
   return [...selected].sort();
 }
 
+// The related --changed group excludes contract tests. The area group names them explicitly.
+// Bun accepts a path, a folder, or a substring such as "web-tab".
+export function trialTests(cwd: string, targets: string[], files = sourceFiles(cwd, ["test"])) {
+  const filters = targets.filter(t => !t.startsWith("-")).map(t => isAbsolute(t) ? relative(cwd, t) : t);
+  return fixtureUsers(["web-trial.ts"], files).filter(file => filters.some(t => {
+    if (t === "." || t === "./") return true;
+    if (t.startsWith("./") || existsSync(join(cwd, t))) {
+      const path = relative(cwd, join(cwd, t));
+      return file === path || file.startsWith(path + "/");
+    }
+    return file.includes(t);
+  }));
+}
