@@ -1,7 +1,8 @@
-import { useLayoutEffect, useRef, useSyncExternalStore, type CSSProperties, type ReactNode } from "react";
-import { planStack } from "./toastFit";
-import { PHONE_QUERY } from "../hooks/usePhone";
-import { CloseIcon } from "./icons";
+import { useLayoutEffect, useRef, useState, isValidElement, useSyncExternalStore, type CSSProperties, type ReactNode } from "react";
+import { fitStack, keepClear } from "./toastLayout";
+import { folds, toastOrder } from "./toastOrder";
+import { PHONE_QUERY, usePhone } from "../hooks/usePhone";
+import { CloseIcon, ChevronDownIcon, ChevronUpIcon } from "./icons";
 import { KeyHint } from "./KeyHint";
 import { reducedMotion } from "../lib/motion";
 import { boardDown } from "../lib/boardDown";
@@ -145,13 +146,15 @@ export function toast(text: ReactNode, opts: { tone?: Tone; action?: Toast["acti
   for (const t of replaced) forget(t.id);
   toasts = [...toasts.filter((t) => !replaced.includes(t)), { id, text, tone, action: opts.action, ms, same, always: opts.always }];
   // Three at most. The oldest one with a clock makes room first: one that stays until closed must not vanish unread.
-  while (toasts.length > 3) {
-    const out = toasts.find((t) => t.ms > 0 && t.id !== id) ?? toasts[0];
+  const limited = typeof window !== "undefined" && window.matchMedia?.(PHONE_QUERY).matches ? toasts.filter(t => !folds(t)) : [...toasts];
+  while (limited.length > 3) {
+    const out = limited.find(t => t.ms > 0 && t.id !== id) ?? limited[0];
+    limited.splice(limited.indexOf(out), 1);
     forget(out.id);
     toasts = toasts.filter((t) => t !== out);
   }
-  emit();
   if (ms > 0) arm(id, ms);
+  emit();
   return id;
 }
 
@@ -167,137 +170,184 @@ export function undoLatest(): boolean {
   return true;
 }
 
-/**
- * Always mounted, so screen readers hear a new toast (a live region added together with its text is often skipped):
- * the stack is a polite region, and errors are also spoken at once through the assertive region beside it.
- */
-/**
- * Keeps the stack between the top bar and the window's bottom (or, on phones, between the top bar and the bottom tabs; pass 9:
- * three long Undo messages at 844x390 reached off the top of the screen). When it can't fit, every message is cut to
- * one line; if that still can't fit, the oldest hide behind a "+N more" line with their clocks stopped, and come back
- * as newer ones go. Works on the DOM before paint, so nothing flickers.
- */
-function fitStack(stack: HTMLElement) {
-  const items = [...stack.querySelectorAll<HTMLElement>(":scope > .toast")];
-  stack.style.top = stack.style.bottom = "";
-  const more = stack.querySelector<HTMLElement>(":scope > .toast-more");
-  for (const el of items) el.classList.remove("toast-hidden");
-  stack.classList.remove("compact");
-  if (more) more.hidden = false;
-  const moreHeight = more?.offsetHeight ?? 0;
-  if (more) more.hidden = true;
-  if (!items.length) return holdHidden([]);
-  // Phones put the stack under the top bar, except over a dialog or sheet, where it sits at the bottom (styles.css).
-  // (Computed top and bottom are both resolved to pixels for a fixed box, so they can't tell which edge is set.)
-  const fromTop = window.matchMedia(PHONE_QUERY).matches && !document.querySelector(".overlay");
-  if (!fromTop) liftOff(stack, false);
-  if (items.length < 2) {
-    if (fromTop) liftOff(stack, true);
-    return holdHidden([]);
-  }
-  const box = stack.getBoundingClientRect();
-  const style = getComputedStyle(stack);
-  const gap = parseFloat(style.rowGap) || 0;
-  const edge = (sel: string) => {
-    const el = document.querySelector(sel);
-    return el && el.getClientRects().length ? el.getBoundingClientRect() : null;
-  };
-  let room: number;
-  if (!fromTop) {
-    // Anchored at the bottom (computers): it grows upward, up to the top bar.
-    const bar = edge(".app > .topbar");
-    room = box.bottom - (bar ? bar.bottom : 0) - gap;
-  } else {
-    // Anchored at the top (phones): it grows downward, down to the bottom tabs.
-    const tabs = edge(".phone-nav");
-    room = (tabs ? tabs.top : window.innerHeight) - box.top - gap;
-  }
-  const { compact, hide } = planStack((cut) => {
-    stack.classList.toggle("compact", cut);
-    return items.map((el) => el.offsetHeight);
-  }, room, gap, moreHeight);
-  stack.classList.toggle("compact", compact);
-  for (const el of items.slice(0, hide)) el.classList.add("toast-hidden");
-  if (more) {
-    more.hidden = !hide;
-    more.textContent = hide ? `+${hide} more · ${hide === 1 ? "shows" : "show"} when one closes` : "";
-  }
-  holdHidden(items.slice(0, hide).map((el) => Number(el.dataset.id)));
-  if (fromTop) liftOff(stack, true);
+function words(node: ReactNode): string {
+  if (Array.isArray(node)) return node.map(words).join("");
+  if (isValidElement<{ children?: ReactNode }>(node)) return words(node.props.children);
+  return typeof node === "string" || typeof node === "number" ? String(node) : "";
 }
 
-/** Message boxes, and the bars with Save or a message's buttons. */
-const keepClear = () => document.querySelectorAll<HTMLElement>(".chat-composer, .bset-foot, .msg-actions");
-
-/** Not behind a dialog or an open ticket: the topmost thing at its middle, but for the messages themselves, is the box. */
-function inSight(el: HTMLElement, box: DOMRect, stack: HTMLElement) {
-  const top = document.elementsFromPoint((box.left + box.right) / 2, (box.top + box.bottom) / 2).find((x) => !stack.contains(x));
-  return !!top && el.contains(top);
+// Restart the animation at the real elapsed time when a folded row appears or resumes.
+function syncClock(el: HTMLElement | null, t: Toast, stop: boolean) {
+  if (stop) pause(t.id);
+  else resume(t.id);
+  const bar = el?.querySelector<HTMLElement>(".toast-life");
+  if (!bar) return;
+  if (bar.style.animationDelay && bar.classList.contains("paused") === stop) return;
+  const left = paused.get(t.id) ?? ((deadlines.get(t.id) ?? Date.now()) - Date.now());
+  bar.style.animationDelay = Math.min(0, left - t.ms) + "ms";
+  bar.getAnimations?.().forEach(a => { a.currentTime = 0; });
+  bar.classList.toggle("paused", stop);
 }
 
-/** A stack that would lie on one of them goes just above it, so it never covers what is being typed, Send or Save. */
-function liftOff(stack: HTMLElement, fromTop: boolean) {
-  const gap = parseFloat(getComputedStyle(stack).rowGap) || 0;
-  for (const el of keepClear()) {
-    if (!el.getClientRects().length) continue;
-    const box = el.getBoundingClientRect();
-    const at = stack.getBoundingClientRect();
-    if (at.right <= box.left || at.left >= box.right || at.bottom <= box.top || at.top >= box.bottom || !inSight(el, box, stack)) continue;
-    if (fromTop) stack.style.top = `${Math.max(gap, box.top - gap - at.height)}px`;
-    else stack.style.bottom = `${window.innerHeight - box.top + gap}px`;
-  }
-}
-
-export function Toaster() {
+export function Toaster({ page }: { page?: string } = {}) {
   const list = useSyncExternalStore((f) => (subs.add(f), () => subs.delete(f)), () => toasts);
+  const phone = usePhone();
+  const { undos, others, newest } = toastOrder(list, phone);
   const stack = useRef<HTMLDivElement>(null);
+  const [expanded, setExpanded] = useState(false);
+  const [closing, setClosing] = useState(false);
+  const open = expanded && undos.length > 1;
+  const keyed = newestWithAction(list);
+  const previous = useRef<number[]>([]);
+  const guard = useRef(new Map<number, number>());
+  const tapped = useRef<EventTarget | null>(null);
+  const focusNext = useRef<number | null>(null);
+
+  function close() {
+    setExpanded(false);
+    setClosing(!reducedMotion());
+  }
   useLayoutEffect(() => {
-    if (stack.current) fitStack(stack.current);
-  }, [list]);
+    if (!open) setExpanded(false);
+    if (!closing) return;
+    const timer = setTimeout(() => setClosing(false), LEAVE_MS);
+    return () => clearTimeout(timer);
+  }, [open, closing]);
+  useLayoutEffect(() => setExpanded(false), [page]);
   useLayoutEffect(() => {
-    const refit = () => { if (stack.current) fitStack(stack.current); };
-    window.addEventListener("resize", refit);
-    return () => window.removeEventListener("resize", refit);
-  }, []);
-  // A message box grows and shrinks while someone types: a message above it follows.
+    if (!open) return;
+    const away = (e: Event) => { if (!stack.current?.contains(e.target as Node)) close(); };
+    const escape = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      e.preventDefault();
+      e.stopPropagation();
+      if (stack.current?.contains(document.activeElement)) stack.current.querySelector<HTMLButtonElement>(".toast-count")?.focus();
+      close();
+    };
+    window.addEventListener("pointerdown", away, true);
+    window.addEventListener("keydown", escape, true);
+    window.addEventListener("popstate", close);
+    return () => {
+      window.removeEventListener("pointerdown", away, true);
+      window.removeEventListener("keydown", escape, true);
+      window.removeEventListener("popstate", close);
+    };
+  }, [open]);
+
+  useLayoutEffect(() => {
+    const el = stack.current!;
+    const old = previous.current;
+    const ids = undos.map(t => t.id);
+    const now = Date.now();
+    // A second tap at the same position must not operate on the ticket that moved there.
+    const guarded = new Map<number, number>();
+    ids.forEach((id, i) => {
+      if (old[i] && old[i] !== id) guarded.set(id, now + 400);
+      else if (guard.current.has(id)) guarded.set(id, guard.current.get(id)!);
+    });
+    guard.current = guarded;
+    previous.current = ids;
+    if (!phone) old.forEach(resume);
+    fitStack(el, holdHidden);
+    const rows = el.querySelectorAll<HTMLElement>(".toast-undos .toast");
+    if (focusNext.current !== null) {
+      rows[Math.min(rows.length - 1, focusNext.current)]?.querySelector<HTMLButtonElement>(".toast-action")?.focus();
+      focusNext.current = null;
+    }
+    undos.forEach((t, i) => syncClock(rows[i], t, open || (i === 0 && document.activeElement !== tapped.current && !!rows[i]?.querySelector(":focus-visible"))));
+  }, [list, phone, open, closing]);
   const some = list.length > 0;
   useLayoutEffect(() => {
-    if (!some || typeof ResizeObserver !== "function") return;
-    const watch = new ResizeObserver(() => { if (stack.current) fitStack(stack.current); });
-    for (const el of keepClear()) watch.observe(el);
-    return () => watch.disconnect();
-  }, [some]);
-  const keyed = newestWithAction(list);
-  const errors = list.filter((t) => t.tone === "error" && !t.leaving);
+    if (!some) return;
+    const refit = () => { if (stack.current) fitStack(stack.current, holdHidden); };
+    window.addEventListener("resize", refit);
+    const watch = typeof ResizeObserver === "function" ? new ResizeObserver(refit) : null;
+    for (const el of keepClear()) watch?.observe(el);
+    if (phone && stack.current) watch?.observe(stack.current);
+    return () => { watch?.disconnect(); window.removeEventListener("resize", refit); };
+  }, [some, phone]);
+
+  function row(t: Toast, index = -1) {
+    const grouped = index >= 0;
+    const toggle = index === 0 && undos.length > 1;
+    const Chevron = open ? ChevronUpIcon : ChevronDownIcon;
+    function remove(keyboard: boolean) {
+      if (grouped && keyboard) focusNext.current = index;
+      dismissToast(t.id);
+    }
+    return (
+      <div key={t.id} data-id={t.id} data-newest={t.id === newest || undefined}
+        data-always={t.always && !t.leaving ? "" : undefined}
+        className={`toast ${t.tone}${t.leaving ? " leaving" : ""}${t.action ? " has-life" : ""}`}
+        onClickCapture={e => {
+          if (e.detail && Date.now() < (guard.current.get(t.id) ?? 0)) e.stopPropagation();
+        }}
+        onMouseEnter={() => { if (!grouped) pause(t.id); }}
+        onMouseLeave={e => { if (!grouped && !e.currentTarget.contains(document.activeElement)) resume(t.id); }}
+        onFocus={e => {
+          tapped.current = null;
+          if (!grouped) pause(t.id);
+          else if (e.target.matches(":focus-visible")) syncClock(e.currentTarget, t, true);
+        }}
+        onBlur={e => {
+          if (e.currentTarget.contains(e.relatedTarget as Node | null)) return;
+          if (!grouped) resume(t.id);
+          else if (!open) syncClock(e.currentTarget, t, false);
+        }}
+        onTouchStart={e => { touch = { x: e.touches[0].clientX, y: e.touches[0].clientY }; }}
+        onTouchEnd={e => {
+          const p = e.changedTouches[0];
+          if (touch) {
+            const dx = Math.abs(p.clientX - touch.x), dy = touch.y - p.clientY;
+            if ((!open && dy > 24) || (dx > 60 && (!open || dx > Math.abs(dy)))) dismissToast(t.id);
+          }
+          touch = null;
+        }}>
+        <span className="toast-text" aria-hidden={!phone && t.tone === "error" || undefined}>{t.text}</span>
+        {t.action && (
+          <button className="toast-action" onClick={e => { t.action!.run(); remove(!e.detail); }}
+            aria-label={phone && t.action.label === "Undo" ? "Undo: " + words(t.text) : undefined}
+            title={t === keyed ? `${t.action.label} (U)` : undefined}>
+            {t.action.label}{t === keyed && <KeyHint keys="U" />}
+          </button>
+        )}
+        {toggle ? (
+          <button className="toast-count" aria-expanded={open}
+            aria-label={open ? "Show only the newest" : `Show ${undos.length - 1} more you can undo`}
+            onClick={e => {
+              // Touch browsers may keep focus on the chevron even after it closes.
+              tapped.current = e.detail ? e.currentTarget : null;
+              if (open) close();
+              else { setClosing(false); setExpanded(true); }
+            }}>
+            {!open && "+" + (undos.length - 1)}<Chevron size={12} />
+          </button>
+        ) : <button className="icon-btn" aria-label="Dismiss" onClick={e => remove(!e.detail)}><CloseIcon size={12} /></button>}
+        {t.action && t.ms > 0 && <span className="toast-life" aria-hidden style={{ "--life": `${t.ms}ms` } as CSSProperties} />}
+      </div>
+    );
+  }
+  const errors = list.filter(t => t.tone === "error" && !t.leaving);
   return (
     <>
-      <div className="sr-only" aria-live="assertive" aria-atomic="true">{errors.length ? errors[errors.length - 1].text : null}</div>
-      <div className="toaster" ref={stack} aria-live="polite" aria-relevant="additions text">
-        {/* "+N more": hidden oldest messages wait here with their clocks stopped; fitStack fills it in. */}
+      {/* Stable keyed additions: opening, folding and changing the count are silent. */}
+      <div className="sr-only" aria-live="assertive" aria-atomic={!phone} aria-relevant={phone ? "additions" : undefined}>
+        {phone ? errors.map(t => <span key={t.id}>{words(t.text)}</span>) : errors.at(-1)?.text}
+      </div>
+      {phone && <div className="sr-only" aria-live="polite" aria-relevant="additions">
+        {list.map(t => t.tone !== "error" && !t.leaving && <span key={t.id}>{words(t.text)}</span>)}
+      </div>}
+      <div className="toaster" ref={stack} aria-live={phone ? undefined : "polite"} aria-relevant="additions text">
         <div className="toast-more" hidden />
-        {list.map((t) => (
-          <div key={t.id} data-id={t.id} data-always={t.always && !t.leaving ? "" : undefined} className={`toast ${t.tone}${t.leaving ? " leaving" : ""}${t.action ? " has-life" : ""}`}
-            onMouseEnter={() => pause(t.id)} onMouseLeave={(e) => { if (!e.currentTarget.contains(document.activeElement)) resume(t.id); }}
-            onFocus={() => pause(t.id)} onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) resume(t.id); }}
-            // Phone: swipe it up (or sideways) to dismiss.
-            onTouchStart={(e) => { touch = { x: e.touches[0].clientX, y: e.touches[0].clientY }; }}
-            onTouchEnd={(e) => {
-              const p = e.changedTouches[0];
-              if (touch && (touch.y - p.clientY > 24 || Math.abs(p.clientX - touch.x) > 60)) dismissToast(t.id);
-              touch = null;
-            }}>
-            {/* An error is spoken by the assertive region above, so the polite stack doesn't say it twice. */}
-            <span className="toast-text" aria-hidden={t.tone === "error" || undefined}>{t.text}</span>
-            {t.action && (
-              <button className="toast-action" onClick={() => { t.action!.run(); dismissToast(t.id); }} title={t === keyed ? `${t.action.label} (U)` : undefined}>
-                {t.action.label}{t === keyed && <KeyHint keys="U" />}
-              </button>
-            )}
-            <button className="icon-btn" aria-label="Dismiss" onClick={() => dismissToast(t.id)}><CloseIcon size={12} /></button>
-            {/* How long Undo is still there: shrinks over the toast's life, stops while hovered. */}
-            {t.action && t.ms > 0 && <span className="toast-life" aria-hidden style={{ "--life": `${t.ms}ms` } as CSSProperties} />}
-          </div>
-        ))}
+        {!!undos.length && <div className="toast-undos" data-newest={undos[0].id === newest || undefined}>
+          {row(undos[0], 0)}
+          {(open || closing) && undos.length > 1 && (
+            <div className={"toast-older" + (open ? "" : " closing")} ref={el => { if (el) el.inert = !open; }}>
+              {undos.slice(1).map((t, i) => row(t, i + 1))}
+            </div>
+          )}
+        </div>}
+        {others.map(t => row(t))}
       </div>
     </>
   );

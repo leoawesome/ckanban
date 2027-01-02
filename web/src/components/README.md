@@ -16,7 +16,8 @@ field (not a search field; a field that saves by itself says what is saved in `d
 that listens itself. A sheet or search of its own that is only for picking uses `useAlertShuts` (`lib/layers.ts`).
 
 `toast.tsx`: an error shows also while the board isn't answering. A load in the background passes `quiet: true`, as the strip
-under the header says it then; a tap never does.
+under the header says it then; a tap never does. On phones `toastOrder.ts` groups timed Undos behind the newest.
+Their clocks run while folded and pause while open. `toastLayout.ts` fits the group as one item and leaves space for other messages.
 
 `AttachmentChips.tsx` draws what is attached with every message box, in one row that slides sideways (`useRow`: a new file
 slides into view, ✕ leaves the row where it is) and in the order the lines appear in the text: a square

@@ -342,16 +342,18 @@ export function InboxList({ inboxState, retryInbox, items, snoozed = [], onPick,
                 </button>
                 {showSnoozed && page("snoozed", later).map((i) => (
                   <div key={keyOf(i)} className={`inbox-entry snoozed${leaving(keyOf(i)) ? " leaving" : ""}`}><div className="inbox-entry-in">
-                    <button role="menuitem" data-entry={keyOf(i)} className="inbox-item" onClick={() => pick(i)} title={touch ? undefined : "Enter opens · s unsnoozes · d marks done"}>
-                      <span className="inbox-title">{i.title}</span>
-                      <span className="inbox-why">
-                        {i.attention.label} · <time dateTime={i.snoozedUntil} title={snoozeForever(i.snoozedUntil) ? `Snoozed until you unsnooze it${UNLESS_URGENT}` : `Snoozed until ${fullTime(i.snoozedUntil!)}`}>{snoozeEndText(i.snoozedUntil!, now)}</time>
-                        {several && <> · {i.profileName}</>}
+                    <SwipeRow on={false}>
+                      <button role="menuitem" data-entry={keyOf(i)} className="inbox-item" onClick={() => pick(i)} title={touch ? undefined : "Enter opens · s unsnoozes · d marks done"}>
+                        <span className="inbox-title">{i.title}</span>
+                        <span className="inbox-why">
+                          {i.attention.label} · <time dateTime={i.snoozedUntil} title={snoozeForever(i.snoozedUntil) ? `Snoozed until you unsnooze it${UNLESS_URGENT}` : `Snoozed until ${fullTime(i.snoozedUntil!)}`}>{snoozeEndText(i.snoozedUntil!, now)}</time>
+                          {several && <> · {i.profileName}</>}
+                        </span>
+                      </button>
+                      <span className="inbox-actions">
+                        <button className="btn small ghost" tabIndex={-1} onClick={() => clear(keyOf(i), () => onSnooze(i, false))} title={tip("Back in the Inbox now", "(s)")}>Unsnooze</button>
                       </span>
-                    </button>
-                    <span className="inbox-actions">
-                      <button className="btn small ghost" tabIndex={-1} onClick={() => clear(keyOf(i), () => onSnooze(i, false))} title={tip("Back in the Inbox now", "(s)")}>Unsnooze</button>
-                    </span>
+                    </SwipeRow>
                   </div></div>
                 ))}
                 {showSnoozed && moreRow("snoozed", later)}

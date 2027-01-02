@@ -113,3 +113,19 @@ test("held d and s clear one row, and one press on the Older row snoozes it once
     host.remove();
   }
 });
+
+test("the snoozed title and Unsnooze share one row face without swipe actions", () => {
+  const host = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(host);
+  const snoozed = [{ profile: "p", id: "t", title: "Bags", attention: { kind: "review", label: "Review" }, snoozedUntil: new Date(Date.now() + 60000).toISOString() }];
+  act(() => root.render(createElement(InboxList, { inboxState: "ready", items: [], snoozed } as any)));
+  try {
+    act(() => host.querySelector<HTMLButtonElement>(".inbox-snoozed-toggle")!.click());
+    const row = host.querySelector(".inbox-entry.snoozed")!;
+    expect(row.querySelector(".swipe-face > .inbox-item + .inbox-actions")?.textContent).toBe("Unsnooze");
+    expect(row.querySelector(".swipe-row")).toBeNull();
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+  }
+});

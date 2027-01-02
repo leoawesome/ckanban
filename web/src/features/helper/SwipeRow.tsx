@@ -9,17 +9,20 @@ import { swipeActionOf, swipeAxis, swipeOffset, swipeRelease, type SwipeAction }
  * (`touch-action: pan-y` keeps the list scrolling); the tap after a swipe is swallowed so it doesn't open the ticket.
  * Off (`on` false) it is a plain wrapper: computers keep their hover buttons, and ⋯ stays for everyone.
  */
-export function SwipeRow({ on, allowed, onAction, children }: {
+export function SwipeRow(props: { children: ReactNode } & ({ on: false } | {
   on: boolean;
   allowed: Record<SwipeAction, boolean>;
   onAction: (a: SwipeAction) => boolean;
-  children: ReactNode;
-}) {
+})) {
   const row = useRef<HTMLDivElement>(null);
   const face = useRef<HTMLDivElement>(null);
   // Where the finger went down, and whether this touch became a swipe or a scroll.
   const drag = useRef<{ id: number; x: number; y: number; dx: number; axis: "swipe" | "scroll" | null } | null>(null);
   const swallowClick = useRef(false);
+
+  const { on, children } = props;
+  if (!on) return <div className="swipe-face">{children}</div>;
+  const { allowed, onAction } = props;
 
   // The row's look is set straight on the elements (no re-render per finger move).
   const show = (dx: number) => {
@@ -40,7 +43,6 @@ export function SwipeRow({ on, allowed, onAction, children }: {
     show(0);
   };
 
-  if (!on) return <div className="swipe-face">{children}</div>;
   return (
     <div ref={row} className="swipe-row"
       onPointerDown={(e) => {

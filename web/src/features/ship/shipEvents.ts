@@ -4,7 +4,13 @@
 import { boardColumnOf, type Status } from "../board/columns";
 
 /** The ticket fields the detection reads (a board Ticket has them all). */
-export type ShipTicket = {
+type RunState = {
+  outcome?: string | null;
+  attention?: { kind: string; since: string } | null;
+  snoozed?: { attention: { kind: string }; until: string } | null;
+};
+
+export type ShipTicket = RunState & {
   id: string; status: Status; order: number; main?: boolean; pinnedAt?: string | null; slotWait?: { at: string } | null;
   running?: boolean; familyWorking?: number; stepsRunning?: number; familyCard?: { tools: number; tasks?: number } | null; statusAt?: string | null;
 };
@@ -15,6 +21,8 @@ export type ShipTicket = {
  */
 export const isFeatureCard = (t: ShipTicket): boolean => !!t.main && ((t.familyCard?.tools ?? 0) > 0 || (t.familyCard?.tasks ?? 0) > 0 || !!t.statusAt);
 
+type ShipState = "done" | ReturnType<typeof doneWords>;
+
 /**
  * Compares the board's tickets with the last update: `shipped` = cards that reached the Done column since (a feature
  * whose steps still run sits in In Progress until they stop, so it ships then), `landed` = the features among them
@@ -23,30 +31,37 @@ export const isFeatureCard = (t: ShipTicket): boolean => !!t.main && ((t.familyC
  * (first load, a Done page loading in, another board) is never counted, and `prev` null starts over (first load,
  * reconnect) without counting anything.
  */
-export function shipChanges(prev: ReadonlyMap<string, boolean> | null, tickets: readonly ShipTicket[]) {
-  const next = new Map<string, boolean>();
+export function shipChanges(prev: ReadonlyMap<string, ShipState> | null, tickets: readonly ShipTicket[]) {
+  const next = new Map<string, ShipState>();
+  const moved = new Set<string>();
   const shipped: string[] = [];
   const landed: string[] = [];
   for (const t of tickets) {
     const done = boardColumnOf(t) === "done";
-    next.set(t.id, done);
+    // Done clears attention. Remember the same words the Undo note saw before the move.
+    next.set(t.id, done ? "done" : doneWords(t));
     const was = prev?.get(t.id);
-    if (was === undefined || was || !done) continue;
+    if (was === undefined || was === "done" || !done) continue;
     shipped.push(t.id);
-    if (isFeatureCard(t)) landed.push(t.id);
+    if (was === "Moved to Done") moved.add(t.id);
+    else if (isFeatureCard(t)) landed.push(t.id);
   }
-  return { next, shipped, landed };
+  return { next, shipped, landed, moved };
 }
 
 /** One moment: the ids that reached Done together. `live`: seen as it happened (false: gathered while the tab was hidden). */
-export type ShipEvent = { board: string; shipped: string[]; landed: string[]; live: boolean };
+export type ShipEvent = { board: string; shipped: string[]; landed: string[]; moved: ReadonlySet<string>; live: boolean };
 
 /** Joins moments gathered while the tab was hidden into one, played when it shows again. */
 export function mergeShips(a: ShipEvent | null, b: ShipEvent): ShipEvent {
   if (!a || a.board !== b.board) return { ...b, live: false };
   const shipped = [...new Set([...a.shipped, ...b.shipped])];
-  const landed = [...new Set([...a.landed, ...b.landed])];
-  return { board: b.board, shipped, landed, live: false };
+  // If a ticket was reopened and closed again, its last move wins.
+  const latest = new Set(b.shipped);
+  const landed = [...a.landed.filter((id) => !latest.has(id)), ...b.landed];
+  const moved = new Set([...a.moved].filter((id) => !latest.has(id)));
+  for (const id of b.moved) moved.add(id);
+  return { board: b.board, shipped, landed, moved, live: false };
 }
 
 /**
@@ -64,8 +79,12 @@ export function shipPlan(e: Pick<ShipEvent, "shipped" | "landed">, own: (id: str
   };
 }
 
-/** The words for a ticket that reached Done. One whose last run the user stopped was moved there, not shipped. */
-export const doneWords = (t: { outcome?: string | null } | null | undefined): "Shipped" | "Moved to Done" => (t?.outcome === "stopped" ? "Moved to Done" : "Shipped");
+/** A task or question can still need attention after the ticket's own run succeeded. */
+export function doneWords(t?: RunState | null): "Shipped" | "Moved to Done" {
+  const kind = (t?.attention ?? t?.snoozed?.attention)?.kind;
+  return ["stopped", "blocked", "failed", "needs_input", "limit"].includes(t?.outcome ?? "")
+    || ["blocked", "failed", "questions", "limit"].includes(kind ?? "") ? "Moved to Done" : "Shipped";
+}
 
 /** The banner's line under a feature's title: "5 tasks · 2 days", from what the page holds (no extra request). */
 export function landedLine(t: { createdAt?: string; familyCard?: { tasks?: number; tools: number } | null }, now = Date.now()): string {

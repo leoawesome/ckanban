@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { emitShip, landedLine, mergeShips, onShip, shipChanges, shipPlan, type ShipEvent, type ShipTicket } from "./shipEvents";
+import { doneWords, emitShip, landedLine, mergeShips, onShip, shipChanges, shipPlan, type ShipEvent, type ShipTicket } from "./shipEvents";
 
 const t = (id: string, status: ShipTicket["status"], extra: Partial<ShipTicket> = {}): ShipTicket =>
   ({ id, status, order: 1, ...(extra.main ? { familyCard: { tools: 2 } } : {}), ...extra });
@@ -7,7 +7,7 @@ const t = (id: string, status: ShipTicket["status"], extra: Partial<ShipTicket> 
 test("first load and reconnect (prev null) count nothing", () => {
   const r = shipChanges(null, [t("a", "done"), t("b", "review")]);
   expect(r.shipped).toEqual([]);
-  expect([...r.next]).toEqual([["a", true], ["b", false]]);
+  expect([...r.next]).toEqual([["a", "done"], ["b", "Shipped"]]);
 });
 
 test("a card that reaches Done ships; a feature also lands", () => {
@@ -69,10 +69,12 @@ test("the user's own single move has its own Shipped toast with Undo: no second 
 });
 
 test("moments gathered while hidden merge into one, not live", () => {
-  const a: ShipEvent = { board: "k", shipped: ["a"], landed: [], live: true };
-  const b: ShipEvent = { board: "k", shipped: ["f", "a"], landed: ["f"], live: true };
+  const a: ShipEvent = { board: "k", shipped: ["a"], landed: [], moved: new Set(), live: true };
+  const b: ShipEvent = { board: "k", shipped: ["f", "a"], landed: ["f"], moved: new Set(), live: true };
   expect(mergeShips(null, a)).toEqual({ ...a, live: false });
-  expect(mergeShips(mergeShips(null, a), b)).toEqual({ board: "k", shipped: ["a", "f"], landed: ["f"], live: false });
+  expect(mergeShips(mergeShips(null, a), b)).toEqual({ board: "k", shipped: ["a", "f"], landed: ["f"], moved: new Set(), live: false });
+  expect(mergeShips({ ...a, moved: new Set(["a"]) }, b).moved.size).toBe(0);
+  expect(mergeShips(a, { ...b, moved: new Set(["a"]) }).moved.has("a")).toBe(true);
   // Another board starts over.
   expect(mergeShips(a, { ...b, board: "other" }).board).toBe("other");
 });
@@ -88,9 +90,28 @@ test("the banner line says tasks and days from what the page holds", () => {
 test("onShip hears emitted moments until unsubscribed", () => {
   const seen: ShipEvent[] = [];
   const off = onShip((e) => seen.push(e));
-  const e: ShipEvent = { board: "k", shipped: ["a"], landed: [], live: true };
+  const e: ShipEvent = { board: "k", shipped: ["a"], landed: [], moved: new Set(), live: true };
   emitShip(e);
   off();
   emitShip(e);
   expect(seen).toEqual([e]);
+});
+
+test("moving unfinished work to Done does not claim it shipped", () => {
+  for (const outcome of ["blocked", "failed", "needs_input", "limit", "stopped"]) {
+    expect(doneWords({ outcome })).toBe("Moved to Done");
+  }
+  expect(doneWords({ outcome: "done" })).toBe("Shipped");
+  expect(doneWords({ outcome: null })).toBe("Shipped");
+});
+
+test("a task or planning question can need attention even after a successful run", () => {
+  for (const kind of ["failed", "blocked", "questions", "limit"]) {
+    const before = t(kind, kind === "questions" ? "planning" : "review", { main: true, outcome: "done", attention: { kind, since: "today" } });
+    expect(doneWords(before)).toBe("Moved to Done");
+    const prev = shipChanges(null, [before]).next;
+    const event = shipChanges(prev, [{ ...before, status: "done", attention: null }]);
+    expect(event.landed).toEqual([]);
+    expect(event.moved.has(kind)).toBe(true);
+  }
 });

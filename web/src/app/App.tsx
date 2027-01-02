@@ -2497,7 +2497,7 @@ export function App() {
       <ShareWindows onOpen={openShared} onSetup={() => setPhoneAccess("cloudflare")} />
       <ParallelConfirm />
       <AvatarEditorHost slug={slug} />
-      <Toaster />
+      <Toaster page={routine || phoneTab} />
     </div>
     </KnownTags.Provider>
     </PageTakesBack.Provider>

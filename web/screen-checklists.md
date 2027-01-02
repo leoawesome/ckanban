@@ -56,3 +56,9 @@ Start in `chat`. Expand Done if folded and open “Bigger text on the opening ho
 4. While scrolled down, let a working AI produce output, change the working list and edit a result without changing its time. No New activity button or movement. Return to the top to see the updates. A new history key or later finish does show the button.
 5. Follow two rounds on the same ticket through its finish. Each round opens the card, including the main card for a hidden task. Keep one latest line even after loading an older page. Keep each sent message separately.
 6. Reach the end or tap Show more during a refresh. The next page loads once even if the refresh fails. Changing filters discards both old replies.
+
+## Inbox
+
+1. In mixed, snooze a row and expand Snoozed. Unsnooze sits beside the text on a computer. On a phone, Back from Answer and both swipe colours fill the card to the bottom corners. Snoozed rows do not swipe. Unsnooze folds the row away.
+2. Mark blocked work done. The Undo note says “Moved to Done” and the board stamp says “Done”, even for a feature with a failed task. Undo and mark finished work done. It says “Shipped”.
+3. On a phone mark three Inbox tickets done quickly. The next card’s button still works. Tap +2, then Undo on the oldest note. Only that ticket comes back.

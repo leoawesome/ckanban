@@ -9,7 +9,7 @@ const { createRoot } = await import("react-dom/client");
 const { flushSync } = await import("react-dom");
 const { Toaster } = await import("../../components/toast");
 const { ShipMoment } = await import("./ShipMoment");
-const { emitShip } = await import("./shipEvents");
+const { emitShip, shipChanges } = await import("./shipEvents");
 const { markLeaving, snapLeaving } = await import("./shipFx");
 
 test("a ticket whose run the user stopped is moved to Done, not shipped: the note and the stamp on its card", async () => {
@@ -24,15 +24,29 @@ test("a ticket whose run the user stopped is moved to Done, not shipped: the not
   wrap.firstElementChild!.getBoundingClientRect = () => new DOMRect(10, 10, 200, 80);
   markLeaving(["t_1"]);
   snapLeaving("t_1", wrap);
-  emitShip({ board: "b", shipped: ["t_1"], landed: [], live: true });
+  const moment = (ids: string[], live: boolean) => {
+    const cards = tickets.filter((t) => ids.includes(t.id));
+    const prev = shipChanges(null, cards.map((t) => ({ ...t, status: "review" as const }))).next;
+    emitShip({ board: "b", ...shipChanges(prev, cards.map((t) => ({ ...t, status: "done" as const }))), live });
+  };
+  moment(["t_1"], true);
   expect(document.querySelector(".ship-stamp")!.textContent).toBe("Done");
   await says("Moved to Done: Bags");
-  emitShip({ board: "b", shipped: ["t_2"], landed: [], live: false });
+  moment(["t_2"], false);
   await says("Shipped: Lamps");
-  emitShip({ board: "b", shipped: ["t_1", "t_2"], landed: [], live: false });
+  moment(["t_1", "t_2"], false);
   await says("Moved 2 tickets to Done");
-  emitShip({ board: "b", shipped: ["t_2", "t_3"], landed: [], live: false });
+  moment(["t_2", "t_3"], false);
   await says("Shipped 2 tickets");
+  // A feature task failed, but the feature itself has outcome done and its attention is now cleared.
+  const feature = { ...tickets[1], main: true, statusAt: "today" };
+  const prev = shipChanges(null, [{ ...feature, status: "review", attention: { kind: "failed", since: "today" } }]).next;
+  const event = shipChanges(prev, [{ ...feature, status: "done", attention: null }]);
+  markLeaving(["t_2"]);
+  snapLeaving("t_2", wrap);
+  emitShip({ board: "b", ...event, live: true });
+  expect([...document.querySelectorAll(".ship-stamp")].at(-1)?.textContent).toBe("Done");
+  await says("Moved to Done: Lamps");
   root.unmount();
   host.remove();
 });

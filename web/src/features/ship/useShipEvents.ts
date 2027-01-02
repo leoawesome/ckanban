@@ -8,7 +8,7 @@ import { emitShip, mergeShips, shipChanges, type ShipEvent, type ShipTicket } fr
  * the moments gather and play as one when it shows again (one toast, at most one banner).
  */
 export function useShipEvents({ tickets, board }: { tickets: readonly ShipTicket[]; board: string | null }) {
-  const prev = useRef<Map<string, boolean> | null>(null);
+  const prev = useRef<ReturnType<typeof shipChanges>["next"] | null>(null);
   const held = useRef<ShipEvent | null>(null);
 
   useEffect(() => onReconnect(() => { prev.current = null; }), []);
@@ -25,10 +25,10 @@ export function useShipEvents({ tickets, board }: { tickets: readonly ShipTicket
   }, []);
 
   useEffect(() => {
-    const { next, shipped, landed } = shipChanges(prev.current, tickets);
+    const { next, shipped, landed, moved } = shipChanges(prev.current, tickets);
     prev.current = next;
     if (!board || !shipped.length) return;
-    const e: ShipEvent = { board, shipped, landed, live: true };
+    const e: ShipEvent = { board, shipped, landed, moved, live: true };
     if (document.hidden) held.current = mergeShips(held.current, e);
     else emitShip(e);
   }, [tickets, board]);

@@ -4020,9 +4020,23 @@ button.badge.job-chip:hover { filter: brightness(0.96); text-decoration: underli
   .toast.error .toast-text { max-height: 40dvh; overflow-y: auto; }
   .toast-action { flex: none; min-height: var(--tap); padding: 0 var(--sp-5); border-radius: var(--r-md); text-decoration: none; background: var(--accent-soft); color: var(--accent-text); font-size: var(--fs-md); }
   .toast .icon-btn { flex: none; width: var(--tap); height: var(--tap); opacity: 0.55; }
+  .toast-count {
+    flex: none; display: inline-flex; align-items: center; justify-content: center; gap: var(--sp-1);
+    min-width: var(--tap); height: var(--tap); padding: 0; border: 0; border-radius: var(--r-md);
+    background: none; color: var(--text); font-size: var(--fs-md); font-weight: 600; white-space: nowrap; cursor: pointer;
+  }
+  .toast-undos :is(.toast-action, .icon-btn):active { opacity: 0.75; }
+  .toast-count:active { background: var(--surface-2); }
+  .toast-undos, .toast-older { display: flex; flex-direction: column; gap: var(--sp-2h); }
+  .toast-older { overflow-y: auto; overscroll-behavior: contain; pointer-events: auto; animation: fade-in var(--dur-base) var(--ease-out); }
+  .toast-older.closing { pointer-events: none; animation: fade-out var(--dur-fast) var(--ease-in) forwards; }
+  .toast-older .toast { flex: none; animation: none; }
+  .toast-undos .toast .toast-life { animation-play-state: running; }
+  .toast-undos .toast-life.paused { animation-play-state: paused; }
   /* Over a dialog or sheet the top holds its × and back arrow: toasts sit at the bottom instead, newest only. */
-  body:has(.overlay) .toaster { top: auto; bottom: calc(var(--sp-3) + env(safe-area-inset-bottom)); }
-  body:has(.overlay) .toast:not(:last-child) { display: none; }
+  body:has(.overlay, .sheet-wrap) .toaster { top: auto; bottom: calc(var(--sp-3) + env(safe-area-inset-bottom)); }
+  body:has(.overlay, .sheet-wrap) .toaster > :is(.toast, .toast-undos):not([data-newest]) { display: none; }
+  body:has(.overlay, .sheet-wrap) :is(.toast-undos, .toast-older) { flex-direction: column-reverse; }
 }
 @keyframes toast-drop { from { opacity: 0; transform: translateY(-8px); } }
 
@@ -5940,8 +5954,8 @@ a.btn.pa-link { align-self: flex-start; color: var(--text); text-decoration: non
     display: flex; flex-direction: column; gap: var(--sp-3h);
   }
   .inbox-page-list .inbox-board { padding: var(--sp-2) var(--sp-1) 0; }
-  .inbox-page-list .inbox-entry { background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-bubble); padding-bottom: var(--sp-3); }
-  .inbox-page-list .inbox-entry.leaving { padding-bottom: 0; }
+  .inbox-page-list .inbox-entry { background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-bubble); padding-bottom: 0; }
+  .inbox-page-list .swipe-face { padding-bottom: var(--sp-3); }
   .inbox-page-list .inbox-entry:hover, .inbox-page-list .inbox-entry:focus-within { background: var(--surface); }
   .inbox-page-list .inbox-item { min-height: var(--tap); padding: var(--sp-4) var(--sp-4) var(--sp-3); }
   .inbox-page-list .inbox-title { font-size: var(--fs-lg); white-space: normal; overflow-wrap: anywhere; }
@@ -9322,7 +9336,7 @@ ul.family-tab-tree { list-style: none; margin: 0; }
 @media (max-width: 720px) {
   body:has(.landed-banner) { --landed-top: calc(var(--share-bar) + var(--safe-top) + var(--sp-4)); }
   .landed-banner { top: var(--landed-top); }
-  body:has(.landed-banner):not(:has(.overlay)) .toaster {
+  body:has(.landed-banner):not(:has(.overlay, .sheet-wrap)) .toaster {
     top: calc(var(--landed-top) + var(--landed-height) + var(--sp-4));
   }
   .landed-close { width: var(--tap); height: var(--tap); }
@@ -10450,8 +10464,7 @@ button.look-row:hover, button.look-row:active { background: var(--surface-2); }
   .phone-inbox-sec, .inbox-page-list { gap: var(--sp-3); }
   /* A row is up to three short lines with its button at the right. The other buttons come up on hover or focus, left of
      it, so the button never moves. */
-  .inbox-page-list .inbox-entry { padding-bottom: 0; }
-  .inbox-page-list .swipe-face { display: flex; align-items: center; }
+  .inbox-page-list .swipe-face { display: flex; align-items: center; padding-bottom: 0; }
   .inbox-page-list .inbox-item { flex: 1; min-width: 0; gap: var(--sp-1); padding: var(--sp-3) var(--sp-4); }
   .inbox-page-list .inbox-title { font-size: var(--fs-md); white-space: nowrap; }
   .phone-inbox :is(.inbox-title, .inbox-ask, .inbox-why, .alert-text, .alert-ask, .alert-meta) { line-height: 1.3; }
