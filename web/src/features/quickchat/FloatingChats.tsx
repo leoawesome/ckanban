@@ -1,5 +1,4 @@
 import { type CSSProperties, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { createPortal } from "react-dom";
 import { RAIL_W } from "../../app/panelState";
 import { MenuSheet } from "../../components/MenuSheet";
 import type { FloatingAi, Profile } from "../../lib/api";
@@ -74,12 +73,10 @@ const Typing = () => <span className="ai-typing" aria-hidden><i /><i /><i /></sp
  * A round face for each floating teammate at the bottom right (left of the open panel and ticket panel, from
  * --right-cover), and the chat window of the one clicked beside them. One window at a time; the same face or minimise
  * closes it, and the reply keeps going on the board. Hovering the faces shows Edit (the chooser); faces that don't fit
- * the window's height fold into "+N". Phones: App.tsx shows the faces over the board only, a tap opens that chat full
- * screen, and the faces stay visible while scrolling.
+ * the window's height fold into "+N".
  */
-export function FloatingChats({ profile, phone, ais, open, fresh, thinking, chooser, switchRequest, rightCover, ticketId, onOpen, onChooser, onSave, onOpenTicket }: {
+export function FloatingChats({ profile, ais, open, fresh, thinking, chooser, switchRequest, rightCover, ticketId, onOpen, onChooser, onSave, onOpenTicket }: {
   profile: Profile;
-  phone: boolean;
   /** The px of the window's right edge the panel and ticket panel cover (App's --right-cover). */
   rightCover: number;
   /** The open ticket (null: none): the window stays clear of its message box. */
@@ -162,10 +159,8 @@ export function FloatingChats({ profile, phone, ais, open, fresh, thinking, choo
     watch?.observe(el);
     return () => { watch?.disconnect(); root.style.removeProperty("--ai-stack-h"); };
   }, [showsFaces]);
-  // Leave the top of the phone board clear and leave room for the bottom bar.
   const fit = facesFit(height - FACES_KEEP, FACE_STEP);
-  const { shown, folded } = foldFaces(floating, phone ? Math.min(3, Math.max(2, fit - 2)) : fit);
-  if (phone && !floating.length) return null;
+  const { shown, folded } = foldFaces(floating, fit);
   const toggle = (id: string) => {
     setMoreOpen(false);
     onOpen(open === id ? null : id);
@@ -193,7 +188,6 @@ export function FloatingChats({ profile, phone, ais, open, fresh, thinking, choo
     const news = faceNews(a.id, thinking, fresh);
     return [cantLine(a), news === "thinking" ? "thinking…" : news].filter(Boolean).join(" · ");
   };
-  // On a phone it is a sheet over the whole page, outside the faces' own layer (they sit under the bottom bar's).
   const moreMenu = (
     <MenuSheet onClose={() => setMoreOpen(false)}>
       <div className="inbox-menu ai-more-menu" role="menu" aria-label="More teammates" ref={moreRef}>
@@ -210,7 +204,7 @@ export function FloatingChats({ profile, phone, ais, open, fresh, thinking, choo
   return (
     <>
       <div ref={stack} className={`ai-stack${chooser ? " editing" : ""}${open ? " chatting" : ""}`} aria-label="Chats with teammates" role="group">
-        {!phone && <button className="ai-edit" onClick={() => onChooser(!chooser)} aria-expanded={chooser} aria-haspopup="dialog" title="Choose who floats">Edit</button>}
+        <button className="ai-edit" onClick={() => onChooser(!chooser)} aria-expanded={chooser} aria-haspopup="dialog" title="Choose who floats">Edit</button>
         {folded.length > 0 && (
           <div className="ai-more-wrap" ref={moreWrap}>
             <button className={`ai-fab ai-more${foldedOpen ? " on" : ""}`} onClick={() => setMoreOpen((o) => !o)} aria-expanded={moreOpen} aria-haspopup="menu"
@@ -220,7 +214,7 @@ export function FloatingChats({ profile, phone, ais, open, fresh, thinking, choo
               {foldedNew && <span className="ai-dot" aria-hidden />}
               <span className="ai-tip" aria-hidden>{folded.length} more</span>
             </button>
-            {moreOpen && (phone ? createPortal(moreMenu, document.body) : moreMenu)}
+            {moreOpen && moreMenu}
           </div>
         )}
         {/* The first one sits lowest, nearest the corner. */}
@@ -242,7 +236,7 @@ export function FloatingChats({ profile, phone, ais, open, fresh, thinking, choo
             switchRequest={switchRequest} />
         </div>
       )}
-      {!phone && chooser && ais && <FloatChooser ais={ais} phone={false} onSave={onSave} onClose={() => onChooser(false)} />}
+      {chooser && ais && <FloatChooser ais={ais} phone={false} onSave={onSave} onClose={() => onChooser(false)} />}
     </>
   );
 }

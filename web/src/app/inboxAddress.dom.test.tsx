@@ -187,7 +187,7 @@ for (const width of [390, 1280]) {
     await start(INBOX, width);
     await at("Inbox");
     expect(button("Alerts", "header button, header a")).toBeUndefined();
-    expect(document.querySelectorAll(".topbar-count").length).toBe(width === 390 ? 0 : 1);
+    expect(document.querySelectorAll(".rail-inbox .rail-badge").length).toBe(width === 390 ? 0 : 1);
     expect(document.body.textContent).not.toMatch(/handled/i);
   });
 

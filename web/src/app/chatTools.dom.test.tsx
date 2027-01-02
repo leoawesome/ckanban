@@ -1,4 +1,4 @@
-// The Chat page on a computer has no top bar: its Inbox, plan use and ⋯ stand under the teammates, or in the icon column while those aren't on screen; a panel left open on the
+// The Chat page on a computer has no top bar: its plan use and ⋯ stand under the teammates, or in the icon column while those aren't on screen; a panel left open on the
 // board waits out of sight, and the keys of what isn't there do nothing.
 import { GlobalRegistrator } from "@happy-dom/global-registrator";
 import { afterAll, afterEach, beforeEach, expect, mock, test } from "bun:test";
@@ -56,12 +56,13 @@ const start = async (there: string, width = 1440, hash = "#/~chat") => {
   await settled(30);
 };
 
-test("a wide window: no bar, and Inbox, plan use and ⋯ in a row under the teammates", async () => {
+test("a wide window: Inbox in the icon column, plan use and ⋯ in a row under the teammates", async () => {
   await start(".chatp-mates .chatp-foot");
   expect(get(".topbar")).toBeNull();
-  expect(get(".rail-inbox, .rail-browser, .rail-more")).toBeNull();
-  const row = get(".chatp-foot")!;
-  expect(row.querySelector("button")!.textContent).toStartWith("Inbox");
+  expect(get(".rail-browser, .rail-more")).toBeNull();
+  expect(document.querySelectorAll('button[aria-label^="Inbox"]')).toHaveLength(1);
+  expect(get(".rail-chat + .rail-inbox")).not.toBeNull();
+
   get(".chatp-foot .more-btn")!.click();
   await wait(() => get(".chatp-foot [role=menu]"));
   expect(names(".chatp-foot")).toEqual(TODAY);
@@ -71,15 +72,16 @@ test("a wide window: no bar, and Inbox, plan use and ⋯ in a row under the team
   await wait(() => get(".chatp-foot .usage-pop"));
   press("Escape");
   await wait(() => !get(".usage-pop"));
-  row.querySelector("button")!.click();
+  get(".rail-inbox")!.click();
   await wait(() => get(".phone-inbox"));
   expect(get(".topbar")).not.toBeNull();
 });
 
-test("a narrow window: Inbox, Browser and ⋯ in the icon column, plan use first in the menu; under the teammates once they show", async () => {
+test("a narrow window: Browser and ⋯ in the icon column, plan use first in the menu; under the teammates once they show", async () => {
   await start(".rail .more-btn", 1100);
+  expect(document.querySelectorAll('button[aria-label^="Inbox"]')).toHaveLength(1);
   expect([get(".topbar"), get(".chatp-foot"), get(".rail .usage-pill")]).toEqual([null, null, null]);
-  expect([...document.querySelectorAll(".rail button")].map((b) => b.getAttribute("aria-label")!.split(",")[0]).slice(-4)).toEqual(["Inbox", "Browser", "More", "Board settings"]);
+  expect([...document.querySelectorAll(".rail button")].map((b) => b.getAttribute("aria-label")!.split(",")[0]).slice(-3)).toEqual(["Browser", "More", "Board settings"]);
   get(".rail .more-btn")!.click();
   await wait(() => get(".rail [role=menu]"));
   expect(names(".rail")).toEqual(["Plan usage", ...TODAY]);
@@ -90,7 +92,9 @@ test("a narrow window: Inbox, Browser and ⋯ in the icon column, plan use first
   await wait(() => !get(".usage-pop"));
   get(".chatp-other")!.click();
   await wait(() => get(".chatp.side-mates .chatp-foot"));
-  expect(get(".rail-inbox, .rail-browser, .rail-more")).toBeNull();
+  expect(get(".rail-browser, .rail-more")).toBeNull();
+  expect(document.querySelectorAll('button[aria-label^="Inbox"]')).toHaveLength(1);
+  expect(get(".rail-chat + .rail-inbox")).not.toBeNull();
 });
 
 for (const [width, there] of [[1440, ".chatp-foot .usage-pop"], [1100, ".rail .usage-pop"]] as const) {
@@ -157,7 +161,7 @@ test("no number on Board and Chat while the Chat page shows: its columns say it,
   await wait(() => get(".rail-board")!.getAttribute("aria-label") === "Board, 1 ticket needs you");
   expect(get(".rail-chat")!.getAttribute("aria-label")).toStartWith("Chat, 2");
   await go("m", ".team-page .mem-tools");
-  expect(board()).toEqual(["1", "2"]);
+  expect(board()).toEqual([undefined, "2"]);
 });
 
 test("three columns from a 1280px window on, one side from 1279px", async () => {

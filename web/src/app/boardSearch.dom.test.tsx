@@ -4,7 +4,13 @@ import { find, settled, until } from "../lib/pageWait";
 
 GlobalRegistrator.register({ url: "http://localhost:4000/#/east" });
 afterAll(() => GlobalRegistrator.unregister());
-Object.assign(globalThis, { EventSource: class { addEventListener() {} close() {} } });
+let events: { onmessage?: (m: { data: string }) => void };
+Object.assign(globalThis, { EventSource: class {
+  onmessage = undefined;
+  constructor() { events = this; }
+  addEventListener() {}
+  close() {}
+} });
 mock.module("pdfjs-dist/build/pdf.worker.min.mjs?url", () => ({ default: "/pdf.worker.js" }));
 const { createElement } = await import("react");
 const { createRoot } = await import("react-dom/client");
@@ -352,7 +358,7 @@ test("phone chat Back keeps the current routine and list position", async () => 
     window.happyDOM.setInnerWidth(390);
     await find(".phone-nav");
     list.scrollTop = 250;
-    // The faces float over the board only: from Schedules a chat opens from the top bar search.
+    // From Schedules a chat opens from the top bar search.
     (await find('[aria-label="Search tickets and actions"]')).click();
     const chat = () => [...document.querySelectorAll<HTMLElement>(".cmdbar [role=option]")].find((b) => b.textContent?.startsWith("Chat with "));
     (await until(chat, undefined, "a Chat with row in the command bar")).click();
@@ -366,7 +372,7 @@ test("phone chat Back keeps the current routine and list position", async () => 
   }
 });
 
-test("phone: the faces float over the board only, a face opens its chat, and Inbox sits in the bottom bar", async () => {
+test("phone: Quick chats marks a reply in Menu, opens without floating faces and returns to Inbox", async () => {
   history.replaceState(null, "", "#/west");
   const original = globalThis.fetch;
   globalThis.fetch = (async (path: string) => {
@@ -387,18 +393,27 @@ test("phone: the faces float over the board only, a face opens its chat, and Inb
     await find(".phone-nav");
     expect([...document.querySelectorAll(".phone-nav .pn-label")].map((l) => l.textContent)).toEqual(["Board", "Inbox", "Team", "Menu"]);
     expect(document.querySelector('.silver-header [aria-label^="Inbox"]')).toBeNull();
-    (await find('.ai-fab[data-ai="teammate:sam"]')).click();
-    await find(".app.ask-route");
-    await gone(".ai-fab");
-    (await find(".pn-item:first-child")).click();
-    await find('.ai-fab[data-ai="teammate:sam"]');
-    // With the keyboard open they would lie over the search's results.
+    expect(document.querySelector(".ai-stack")).toBeNull();
     (await find(".board-search-btn")).click();
     await find(".silver-header.searching");
     await gone(".ai-fab");
     [...document.querySelectorAll<HTMLButtonElement>(".board-search-done")].find((b) => b.textContent === "Done")!.click();
-    await find('.ai-fab[data-ai="teammate:sam"]');
+    await gone(".silver-header.searching");
     (await find(".pn-item:nth-child(2)")).click();
+    await find(".phone-inbox");
+    for (const running of [true, false]) events.onmessage!({ data: JSON.stringify({
+      type: "chat.updated", profile: "west", id: "q1", chat: { id: "q1", face: "teammate:sam", running },
+    }) });
+    const menu = await find('.pn-item[aria-label*="new reply in Quick chats"]');
+    expect(menu.querySelector(".pn-dot")).not.toBeNull();
+    menu.click();
+    const quick = await find(".phone-menu .sheet-item:has(.pn-dot)");
+    expect(quick.textContent).toContain("Quick chats");
+    quick.click();
+    (await find(".ai-menu-row:has(.pn-dot)")).click();
+    await find(".app.ask-route");
+    await gone(".pn-item[aria-label*='new reply in Quick chats']");
+    history.back();
     await find(".phone-inbox");
     await gone(".ai-fab");
   } finally {

@@ -10,7 +10,7 @@
   flex-direction: column;
   min-height: 0;
   min-width: 0;
-  background: var(--surface);
+  background: var(--bg);
   overflow-wrap: anywhere;
 }
 .routine-page > header, .routine-line, .routine-actions {
@@ -71,8 +71,8 @@
   padding: var(--sp-4);
 }
 .routine-item { flex-direction: column; align-items: flex-start; border-radius: var(--r-md); }
-.routine-item:hover, .routine-link:hover { background: var(--bg); }
-.routine-item[aria-current=true] { background: var(--surface-2); }
+.routine-item:hover, .routine-link:hover { background: var(--surface-2); }
+.routine-item[aria-current=true] { background: var(--accent-soft); }
 .routine-go { display: none; }
 .routine-pill {
   padding: var(--sp-2) var(--sp-3);

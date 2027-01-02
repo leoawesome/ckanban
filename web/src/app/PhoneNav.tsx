@@ -7,7 +7,7 @@ import { useBackdropClose, useSwipeClose } from "../lib/sheet";
 import { usePhone } from "../hooks/usePhone";
 import { ThemePicker } from "./ThemePicker";
 
-/** The pages both layouts share, "chat" (the Chat page, while it is on), and "ask": a teammate's full-screen chat on a phone, opened from its face. */
+/** The pages both layouts share, "chat" (the Chat page, while it is on), and "ask": a teammate's full-screen chat on a phone, opened from Quick chats. */
 export type PhoneTab = "board" | "chat" | "inbox" | "ask" | "team" | "memory" | "dreaming" | "settings" | "connections";
 /** Each screen's name, for back buttons that return to it ("‹ Inbox"). */
 export const PHONE_TAB_NAMES: Record<PhoneTab, string> = { board: "Board", chat: "Chat", inbox: "Inbox", ask: "Ask", team: "Team", memory: "Memory", dreaming: "Dreaming", settings: "Board settings", connections: "Connections" };
@@ -24,11 +24,12 @@ export const chatSays = (fresh: number): string | undefined => (fresh ? `${fresh
 export const lessonsText = (n: number) => `${n} new ${n === 1 ? "lesson" : "lessons"}`;
 
 /** "1 connection needs attention, 2 schedules failed and Claude is full": why the Menu tab shows its dot. */
-export function menuTabSays(connections: number, scheduleFails: number, usage: string | null, lessons = 0): string | undefined {
+export function menuTabSays(connections: number, scheduleFails: number, usage: string | null, lessons = 0, quickReply = false): string | undefined {
   const parts = [
     ...(connections ? [connections === 1 ? "1 connection needs attention" : `${connections} connections need attention`] : []),
     ...(scheduleFails ? [`${scheduleFails} ${scheduleFails === 1 ? "schedule" : "schedules"} failed`] : []),
     ...(usage ? [usage] : []),
+    ...(quickReply ? ["new reply in Quick chats"] : []),
     ...(lessons ? [lessonsText(lessons)] : []),
   ];
   return parts.length > 1 ? `${parts.slice(0, -1).join(", ")} and ${parts[parts.length - 1]}` : parts[0];
@@ -36,7 +37,7 @@ export function menuTabSays(connections: number, scheduleFails: number, usage: s
 
 /**
  * The phone's bottom bar: four labelled places (Board, Inbox, Team, Menu), and Chat after Board while the Chat page is on. Search and New ticket sit in
- * the top bar; the chats open from the teammates' faces floating over the board (FloatingChats.tsx).
+ * the top bar; Quick chats opens the teammate picker in Menu.
  */
 export function PhoneNav({ tab, onTab, urgent, inbox, onMenu, menuNews, teamNews, chat }: {
   /** The tab showing; null while a message's page covers them (none is marked current). */
@@ -155,10 +156,13 @@ export function PhoneMenu({ items, footer, onClose, usage }: SheetProps & { usag
       <div className="menu-content">
         {usage}
         <div className="menu-tiles">{PHONE_MENU_TILES.map((l) => button(l, true))}</div>
+        {button("Quick chats", false)}
         <h4>Settings</h4>
-        {PHONE_MENU_ROWS.slice(0, -1).map((l) => button(l, false))}
-        <ThemePicker />
-        {PHONE_MENU_ROWS.slice(-1).map((l) => button(l, false))}
+        <div className="menu-rows">
+          {PHONE_MENU_ROWS.slice(0, -1).map((l) => button(l, false))}
+          <ThemePicker />
+          {PHONE_MENU_ROWS.slice(-1).map((l) => button(l, false))}
+        </div>
         {footer && <div className="sheet-foot muted small">{footer}</div>}
       </div>
     </MoreSheet>

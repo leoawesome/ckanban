@@ -17,14 +17,16 @@ const tiles = ["Terminal", "Files", "Schedules", "Connections", "Sent messages"]
 const boardOnly = ["Terminal", "Files", "Schedules", "Board settings", "Snippets"];
 const every = [...boardOnly, "Connections", "Sent messages", "Phone access", "Notifications", "Keyboard shortcuts", "Report a bug"];
 
-test("Menu: plan usage on top, then its 9 items in order and the version, nothing else", () => {
+test("Menu: plan usage on top, then its items in order and the version, nothing else", () => {
   root = createRoot(host);
   const calls: string[] = [];
-  const items = every.map((label) => ({ label, onSelect: () => calls.push(label), badge: label === "Schedules" ? "2 failed" : null }));
+  const items = [...every, "Quick chats"].map((label) => ({ label, onSelect: () => calls.push(label), badge: label === "Schedules" ? "2 failed" : label === "Quick chats" ? <span className="pn-dot" aria-label="New reply" /> : null }));
   act(() => root.render(createElement(PhoneMenu, { items, usage: "Usage details", footer: "ckanban v1", onClose: () => calls.push("close") })));
   expect(host.querySelector("[role=dialog]")?.getAttribute("aria-label")).toBe("Menu");
   expect(labels(".menu-tiles .sheet-label")).toEqual(tiles);
-  expect(labels(".menu-content :is(.sheet-label, .theme-picker-label)")).toEqual([...tiles, "Board settings", "Notifications", "Theme", "Report a bug"]);
+  expect(labels(".menu-rows :is(.sheet-label, .theme-picker-label)")).toEqual(["Board settings", "Notifications", "Theme", "Report a bug"]);
+  expect(labels(".menu-content :is(.sheet-label, .theme-picker-label)")).toEqual([...tiles, "Quick chats", "Board settings", "Notifications", "Theme", "Report a bug"]);
+  expect(host.querySelector(".menu-content > .sheet-item .pn-dot")?.getAttribute("aria-label")).toBe("New reply");
   const text = host.querySelector(".menu-content")!.textContent!;
   expect(text.startsWith("Usage details")).toBe(true);
   expect(text.endsWith("ckanban v1")).toBe(true);

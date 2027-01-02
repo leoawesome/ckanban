@@ -31,12 +31,13 @@ test("the icon column counts only visible Need me cards and marks the page that 
     expect(get(".board.bento")).toBeNull();
     const current = () => [...document.querySelectorAll(".rail [aria-current]")].map(b => b.getAttribute("aria-label"));
     expect(current()).toEqual(["Memory"]);
-    // Every icon has its name beside it on hover, the page showing too. Away from the board its count shows.
+    // Every icon has its name beside it on hover, the page showing too. The board count stays in the tip.
     expect(get(".rail-memory .rail-tip")?.textContent).toBe("MemoryG then M");
     expect(get(".rail-new .rail-tip")?.textContent).toBe("New ticketN");
-    expect(get(".rail-board .rail-badge")?.textContent).toBe("1");
-    // The board's own bar has Inbox, Browser and the menu, so the column doesn't.
-    expect(get(".rail-inbox, .rail-browser, .rail-more")).toBeNull();
+    expect(get(".rail-board .rail-badge")).toBeNull();
+    expect(document.querySelectorAll('button[aria-label^="Inbox"]')).toHaveLength(1);
+    expect(get(".rail-chat + .rail-inbox")).not.toBeNull();
+    expect(get(".rail-browser, .rail-more")).toBeNull();
     expect(get(".rail-settings .rail-tip")?.textContent).toBe("Board settingsG then ,");
     get(".rail-dreaming")!.click();
     await wait(".team-page .drm");

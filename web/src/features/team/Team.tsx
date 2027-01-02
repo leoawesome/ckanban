@@ -311,7 +311,7 @@ export function TeamPage({ onDirty, slug, boardName, request, onPlace, onStartHu
             ))}
           </div>
           <span className="spacer" />
-          <button type="button" className="btn primary tp-add" onClick={addTeammate} aria-label="Add teammate" title="Add teammate (Shift+N)"><PlusIcon size={16} />{!phone && " Add teammate"}<KeyHint keys="⇧N" /></button>
+          <button type="button" className="btn tp-add" onClick={addTeammate} aria-label="Add teammate" title="Add teammate (Shift+N)"><PlusIcon size={16} />{!phone && " Add teammate"}<KeyHint keys="⇧N" /></button>
         </div>
       )}
       {err && <p className="tp-alert tp-pad-s" role="alert">{err}</p>}

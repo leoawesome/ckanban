@@ -125,10 +125,10 @@ test("the night and come-back switches sit in one label a full tap tall", () => 
 });
 
 test("desktop Inbox reserves 40px in the layout, so its click area can't overlap its neighbour's", () => {
-  const base = rulesFor(css, ".topbar-btn").join("}");
+  const base = rulesFor(css, ".rail-item").join("}");
   expect(base).toMatch(/width: var\(--tap-desk\); height: var\(--tap-desk\)/);
   // An invisible ring wider than the button would reach into its neighbour.
-  expect(rulesFor(css, ".topbar-btn::before")).toHaveLength(0);
+  expect(rulesFor(css, ".rail-item::before")).toHaveLength(0);
 });
 
 test("notification event rows are one 40px label on desktop and a full tap on touch", () => {
@@ -207,8 +207,8 @@ test("an error under an empty page's buttons takes its own line and wraps", () =
   // A column that may wrap put the error in a second column, past a phone's right edge.
   expect(phone(css)).toMatch(/\.empty-state-actions \{[^}]*flex-wrap: nowrap/);
 });
-test("an Inbox row's one button is as wide on touch whether it is filled or outlined", () => {
-  expect(css).toMatch(/\.inbox-actions > \.btn:not\(\.ghost\) \{ flex: 1; \}/);
+test("the primary Inbox action sits at the right on touch", () => {
+  expect(css).toMatch(/\.inbox-actions \{ flex-direction: row-reverse; justify-content: flex-start; \}/);
 });
 test("a question form's Details takes a full phone tap, and photos above and links in its text keep theirs", () => {
   expect(phone(css)).toMatch(/\.qcontext summary::after \{[^}]*height: var\(--tap\)/);

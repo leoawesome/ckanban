@@ -94,7 +94,7 @@ test("the arrows go through urgent cards too, and D held on one clears only that
 
 test("opened with the mouse nothing is selected until Down; after a click on Snooze the row that moved up is", async () => {
   await board();
-  document.querySelector<HTMLButtonElement>('button[title="Inbox (I)"]')!.click();
+  document.querySelector<HTMLButtonElement>('button.rail-inbox')!.click();
   await wait(() => document.querySelectorAll(".inbox-title").length === 3);
   await settled(60);
   expect(on()).toBeNull();

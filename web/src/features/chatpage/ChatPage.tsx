@@ -48,7 +48,7 @@ function useWide() {
 export function ChatPage({ page, phone, tools, onMates, web, onWeb, onDirty, covered, place, onPlace, onOpenTicket, onOpenTeammate, onOpenPage }: {
   page: ChatPageData;
   phone: boolean;
-  /** Inbox, plan use and ⋯: a computer has no top bar here. */
+  /** Plan use and ⋯: a computer has no top bar here. */
   tools?: ChatTools;
   /** The teammates, with `tools` under them, came on screen or left it: without them the icon column has the tools. */
   onMates?: (shown: boolean) => void;

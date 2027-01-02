@@ -18,7 +18,6 @@ import { OPEN_AUTOMATIONS_EVENT, openAutomations } from "../features/schedules/A
 import { automationInHash } from "../features/schedules/automations";
 import { ConnectionsDialog } from "../features/connections/ConnectionsDialog";
 import { HeaderMenu, type MenuItem } from "./HeaderMenu";
-import { InboxButton } from "./InboxButton";
 import { ThemePicker } from "./ThemePicker";
 import { allTags, hasTags, parseSearch, typedTags, type TagCount } from "../features/board/tagText";
 import { KnownTags } from "../features/board/knownTags";
@@ -364,10 +363,10 @@ export function App() {
     }
     if (aiId) pickAskAi(aiId);
     if (phoneRef.current) {
-      leavePage.current(() => {
-        setPhoneChat({ slug, id });
-        setPhoneTab("ask");
-      });
+      const pickChat = () => setPhoneChat({ slug, id });
+      // Schedules stays mounted underneath. Other pages use the usual return path.
+      if (routine && !msgRoute && !openId) leavePage.current(() => { pickChat(); setPhoneTab("ask"); });
+      else openPage("ask", pickChat);
       return;
     }
     setAiOpen(id);
@@ -1477,7 +1476,12 @@ export function App() {
   });
 
   // One entry per menu item; the phone Menu (PhoneNav.tsx) and the desktop ⋯ each pick theirs. Everything else is in ⌘K.
+  const quickReply = phone && !!profile && replyDots.fresh.size > 0;
   const menuItems: MenuItem[] = [
+    ...(phone && profile ? [{
+      label: "Quick chats", icon: <ChatIcon />, onSelect: () => setChooseChat(true),
+      badge: quickReply && <span className="pn-dot" role="img" aria-label="New reply" />,
+    }] : []),
     ...(profile ? [
       { label: "Terminal", icon: <TerminalIcon />, onSelect: () => openPanel("terminal") },
       { label: "Files", icon: <FolderIcon />, onSelect: () => openPanel("files") },
@@ -1599,8 +1603,8 @@ export function App() {
    * Opens a page from a button, key or link and notes where from, so Back returns there. `show` tells the page
    * what to show. From a ticket or an alert the page gets an entry of its own above that one.
    */
-  const openPage = (page: Exclude<PhoneTab, "board" | "ask"> | Routine, show: () => void) => {
-    if (framed) return frameGo({ page });
+  const openPage = (page: Exclude<PhoneTab, "board"> | Routine, show: () => void) => {
+    if (framed && page !== "ask") return frameGo({ page });
     // Schedules and Automations are two tabs of one page: going from one to the other is no step.
     const here = isRoutine(page) ? !!routine : phoneTab === page && !routine;
     const over = msgRoute || openId ? location.hash : null;
@@ -1866,7 +1870,6 @@ export function App() {
   const chatTools: ChatTools | undefined = barless ? {
     note: pill ? <RestartNote note={pill} /> : null,
     row: <>
-      <InboxButton named total={total} urgent={urgentRows} onOpen={() => showPhoneTab("inbox")} />
       <StatusPill state={usage} openRequest={usageRequest} onTaken={usageTaken} onOpenUse={openUse} meters={windowWidth < 1440 ? 1 : 2} />
       {browserButton}
       <HeaderMenu icon={<MoreIcon />} items={chatMore} footer={menuFooter} />
@@ -1886,7 +1889,7 @@ export function App() {
     </div>
     <StatusPill state={usage} openRequest={usageRequest} onTaken={usageTaken} onOpenUse={openUse} popupOnly />
   </>;
-  // The icon column's red count: cards in this board's Need me.
+  // Keep the board-specific total in the accessible name and tip. Only Inbox gets a visible badge.
   const needMe = useMemo(() => ownBoard ? 0 : visibleTickets.filter(t => boardColumnOf(t) === "review").length, [visibleTickets, ownBoard]);
   const boardPage = !routine && !msgRoute && phoneTab === "board" && !schedulesOpen && !automationsOpen && !connections;
   const compactSearch = phone && !msgRoute && !routine && phoneSearch && phoneTab === "board";
@@ -1934,20 +1937,19 @@ export function App() {
       {/* First, as it stands at the left edge. There from the first moment, so nothing moves aside for it. */}
       {!phone && !framed && (profile || chatAlone || !profiles || barless || (noBoards && !chatPage.state)) && (
         <Rail onNew={() => { if (profiles) addTicket(); }} places={[
-          // No number where the page shows it: the Need me tile, the Chat page's tickets and teammates. The name keeps it.
           { id: "board", label: "Board", keys: goKeys("board"), on: boardPage, onSelect: () => showPhoneTab("board"),
-            badge: boardPage || barless ? undefined : needMe, says: needMe ? `${needMe} ${needMe === 1 ? "ticket needs" : "tickets need"} you` : undefined },
+            says: needMe ? `${needMe} ${needMe === 1 ? "ticket needs" : "tickets need"} you` : undefined },
           ...(chatPage.state?.on !== false ? [{ id: "chat" as const, label: "Chat", keys: goKeys("chat"), on: phoneTab === "chat" && !routine && !msgRoute, onSelect: () => openChatPage(),
-            badge: barless ? undefined : chatPage.state?.fresh, says: chatSays(chatPage.state?.fresh ?? 0) }] : []),
+            calm: true, badge: barless ? undefined : chatPage.state?.fresh, says: chatSays(chatPage.state?.fresh ?? 0) }] : []),
+          { id: "inbox", label: "Inbox", keys: ["I"], on: !routine && inboxOpen && !active, onSelect: () => showPhoneTab("inbox"), badge: total, calm: !urgentRows, says: inboxSays(total, urgentRows) },
           { id: "schedules", label: "Schedules", keys: goKeys("schedules"), on: !!routine && !msgRoute, onSelect: () => openSchedules(),
             badge: scheduleFails || undefined, says: scheduleFails ? `${scheduleFails} ${scheduleFails === 1 ? "schedule" : "schedules"} had an error on the last run` : undefined },
           { id: "team", label: "Team", keys: ["T"], on: phoneTab === "team" && !routine && !msgRoute, onSelect: () => openTeam(), says: huddlesLive(liveHuddles) },
           { id: "memory", label: "Memory", keys: goKeys("memory"), on: phoneTab === "memory" && !routine && !msgRoute, onSelect: () => openMemory(),
-            badge: learnedNew || undefined, says: learnedNew ? lessonsText(learnedNew) : undefined },
+            calm: true, badge: learnedNew || undefined, says: learnedNew ? lessonsText(learnedNew) : undefined },
           { id: "dreaming", label: "Dreaming", keys: goKeys("dreaming"), on: phoneTab === "dreaming" && !routine && !msgRoute, onSelect: () => openDreaming() },
         ]} settings={{ id: "settings", label: "Board settings", keys: goKeys("settings"), on: phoneTab === "settings" && !routine && !msgRoute, onSelect: () => showPhoneTab("settings") }}
         tools={barless && !matesShown ? [
-          { id: "inbox", label: "Inbox", keys: ["I"], onSelect: () => showPhoneTab("inbox"), badge: total, calm: !urgentRows, says: inboxSays(total, urgentRows) },
           { id: "browser", label: "Browser", pressed: webOpen, onSelect: () => setWebOpen((on) => !on) },
         ] : undefined} more={railMore} />
       )}
@@ -1958,7 +1960,7 @@ export function App() {
         {phone ? <><Logo />{boardPicker}</> : <>
           <span className="brand"><Logo /><span>ckanban</span></span>
           {boardPicker}
-          {profile && (msgRoute || (!routine && phoneTab !== "board" && !isPage(phoneTab))) && <><span className="muted" aria-hidden>/</span><strong>{PHONE_TAB_NAMES[msgRoute ? "inbox" : phoneTab]}</strong></>}
+          {profile && (msgRoute || (!routine && phoneTab !== "board" && phoneTab !== "inbox" && !isPage(phoneTab))) && <><span className="muted" aria-hidden>/</span><strong>{PHONE_TAB_NAMES[msgRoute ? "inbox" : phoneTab]}</strong></>}
         </>}
         <div className="spacer" />
         <StatusPill state={usage} openRequest={usageRequest} onTaken={usageTaken} onOpenUse={openUse}
@@ -1983,7 +1985,11 @@ export function App() {
           {profile && <button className="btn phone-only topbar-icon new-ticket-btn" aria-label="New ticket" onClick={() => setNewTicket(true)}><PlusIcon size={20} /></button>}
         </>}
         {!phone && <>
-          {(profile || chatAlone) && <InboxButton total={total} urgent={urgentRows} current={!routine && inboxOpen && !active} onOpen={() => showPhoneTab("inbox")} />}
+          {profile && !msgRoute && !routine && (phoneTab === "inbox" || phoneTab === "team") && (
+            <button className="page-search" aria-label="Search tickets and actions" onClick={() => setCommandBar(true)}>
+              <SearchIcon size={16} aria-hidden /><span>Search tickets and actions</span>
+            </button>
+          )}
           <PanelButtons open={active} board={!!profile} onToggle={togglePanelIcon}
             onBrowsers={() => setBrowsersOpen(true)} browsersTitle={browsersTitle} />
           <HeaderMenu icon={<MoreIcon />} items={desktopMore} footer={menuFooter} />
@@ -2183,14 +2189,14 @@ export function App() {
           <button className="btn" onClick={() => setChooseChat(true)}>Choose a teammate</button>
         ) : (
           <QuickChatPane key={`${profile.slug}:${phoneAi}`} profile={profile} phone
-            backLabel={cameFrom.current?.over ? "Back to the ticket" : routineBackLabel}
-            onOpenTicket={(id) => openTicket(id)} onBack={() => (cameFrom.current?.over ? history.back() : setPhoneTab("board"))}
+            backLabel={routineBackLabel ?? (cameFrom.current?.over ? "Back" : cameFrom.current && cameFrom.current.tab !== "board" ? `Back to ${PHONE_TAB_NAMES[cameFrom.current.tab]}` : undefined)}
+            onOpenTicket={(id) => openTicket(id)} onBack={() => routine ? setPhoneTab("board") : history.back()}
             ai={phoneAi} ais={floatingAis.ais} onSwitchAi={pickAskAi} onChoose={() => setAiChooser(true)} />
         )
       )}
       {phone && (profile || chatAlone) && !framed && (
         <PhoneNav tab={msgRoute || routine ? null : phoneTab} urgent={urgentRows} inbox={total} onTab={showPhoneTab}
-          onMenu={() => setMenuOpen(true)} menuNews={menuTabSays(mcpAttention, scheduleFails, usageAlert, learnedNew)}
+          onMenu={() => setMenuOpen(true)} menuNews={menuTabSays(mcpAttention, scheduleFails, usageAlert, learnedNew, quickReply)}
           teamNews={huddlesLive(liveHuddles)} chat={chatPage.state?.on ? chatPage.state.fresh : undefined} />
       )}
       {phone && menuOpen && <PhoneMenu items={menuItems} footer={menuFooter} onClose={() => setMenuOpen(false)}
@@ -2227,10 +2233,8 @@ export function App() {
           <SidePanels key={profile.slug} {...panelProps(profile)} windowWidth={windowWidth} ticketWidth={shownTicketWidth} top={topbarBottom} />
         </Suspense>
       )}
-      {/* Phones: the faces float over the board only (not over a ticket, a chat, another page or the search's results); a tap opens that chat full screen. */}
-      {/* Never on the Chat page: its chats are other ones. */}
-      {profile && !framed && phoneTab !== "chat" && (!phone || (phoneTab === "board" && !msgRoute && !routine && !openId && !newTicket && !phonePanel && !compactSearch)) && (
-        <FloatingChats profile={profile} phone={phone} ais={floatingAis.ais} open={phone ? null : aiOpen} fresh={replyDots.fresh} thinking={replyDots.thinking} chooser={aiChooser} switchRequest={aiSwitchRequest} rightCover={rightCover}
+      {profile && !framed && !phone && phoneTab !== "chat" && (
+        <FloatingChats profile={profile} ais={floatingAis.ais} open={aiOpen} fresh={replyDots.fresh} thinking={replyDots.thinking} chooser={aiChooser} switchRequest={aiSwitchRequest} rightCover={rightCover}
           ticketId={open?.id ?? null} onOpen={(id) => {
             if (id) openAiChat(id);
             else setAiOpen(null);
@@ -2240,6 +2244,7 @@ export function App() {
         {availableChats?.map(a => (
           <button key={a.id} className="menu-item ai-menu-row" onClick={() => { setChooseChat(false); openAiChat(a.id); }}>
             <ChatFace ai={a} size={32} />
+            {replyDots.fresh.has(a.id) && <span className="pn-dot" role="img" aria-label="New reply" />}
             <span className="ai-row-text"><b>{a.name}</b><small>{cantLine(a) || names(a.teammate ?? a.id)}</small></span>
           </button>
         ))}

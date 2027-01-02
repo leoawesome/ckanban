@@ -59,7 +59,7 @@ export function InboxPage({ onSetupPush, rows, alerts, focusRequest, onFocusTake
   };
   return (
     <main className="phone-inbox" ref={page} aria-labelledby="phone-inbox-title">
-      <h2 id="phone-inbox-title" className="phone-inbox-title">Inbox</h2>
+      <h2 id="phone-inbox-title" className="sr-only">Inbox</h2>
       {helper?.status?.on && <div className="phone-inbox-status"><HelperStatusLine status={helper.status} reach={false} compact bare={!ready || alertsFailed} total={total} /></div>}
       {/* Only beside tickets that loaded: while those fail too, their own line below says both. */}
       {ready && alertsFailed && (

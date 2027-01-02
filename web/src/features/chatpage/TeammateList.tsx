@@ -267,7 +267,7 @@ export function TeammateButton(mates: Mates) {
     <>
       <button type="button" className="chatp-open" aria-haspopup="dialog" onClick={() => setShown("list")}
         aria-label={`Teammates. Open: ${[chat.label, chat.main && "main teammate", model, chat.homeBoard && `at home on ${chat.homeBoard.name}`].filter(Boolean).join(", ")}${words}`}>
-        <MateFace who={chat.bot} size={40} />
+        <MateFace who={chat.bot} size={32} />
         <span className="chatp-open-text">
           <span className="chatp-open-name"><b>{chat.label}</b><ChevronDownIcon size={14} aria-hidden />{mark}</span>
           {under.length > 0 && <small>{under.map((x, i) => <Fragment key={i}>{i > 0 && " · "}{x}</Fragment>)}</small>}

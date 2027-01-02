@@ -9,7 +9,7 @@ export interface RailPlace { id: "board" | "chat" | "schedules" | "team" | "memo
   /** A button that switches something on and off (Browser). */
   pressed?: boolean;
   badge?: number;
-  /** The count is the Inbox's: calm, unless some of it is urgent. */
+  /** Use a neutral badge for news and non-urgent waiting counts. */
   calm?: boolean;
   /** What the count means, for the name. Given without a badge where the page itself shows the number. */
   says?: string;
@@ -54,7 +54,7 @@ const onItem = (e: SyntheticEvent) => aim((e.target as Element).closest?.(".rail
 /**
  * The computer's page buttons: a column of icons at the window's left edge on every page (phones use the labelled bottom
  * bar). Hover or focus names a place with its key and says what its count means. `tools` and `more`: what the Chat page has
- * no other place for while its teammates aren't on screen (Inbox, Browser and the ⋯ menu), above Board settings.
+ * no other place for while its teammates aren't on screen (Browser and the ⋯ menu), above Board settings.
  */
 export function Rail({ places, settings, onNew, tools = [], more }: {
   places: RailPlace[]; settings: RailPlace; onNew: () => void; tools?: RailPlace[]; more?: ReactNode;
