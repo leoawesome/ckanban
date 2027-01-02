@@ -221,3 +221,16 @@ test("a top bar menu row with a count and keys stays on one line", () => {
   expect(css).toMatch(/\n\.header-menu-list \.need-chip, \.menu-keys \{[^}]*flex: none;[^}]*white-space: nowrap;/);
   expect(css).toMatch(/\n\.menu-keys \{[^}]*margin-left: auto;/);
 });
+
+test("menu rows get a full tap even on wide touch screens", () => {
+  const touch = Array.from(css.matchAll(/@media \(pointer: coarse\) \{((?:[^{}]|\{[^{}]*\})*)\}/g), m => m[1]);
+  const selectors = touch.flatMap(block => block.split("}").flatMap(rule => {
+    const [names, styles] = rule.split("{");
+    return styles?.includes("min-height: var(--tap)") ? names.split(",").map(s => s.trim()) : [];
+  }));
+  for (const row of [
+    ".menu-item", ".goto .menu-item", ".select-item", ".tag-option", ".theme-opt", ".slash-item",
+    ".snippet-item", ".hd-pop > div", ".hd-round-pick", ".hd-round-sum", ".inbox-snoozed-toggle", ".parent-option",
+    ".waiting-list button", ".inbox-menu .show-more-row",
+  ]) expect(selectors).toContain(row);
+});

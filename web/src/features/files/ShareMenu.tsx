@@ -1,3 +1,4 @@
+import { splitFileName } from "../chat/filePaths";
 import { dismissOnMove } from "../../hooks/menuDismiss";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
@@ -84,6 +85,8 @@ export function ShareMenu({ slug, ticket, name, text, variant, plain = false }: 
   const link = ticket.shareLinks?.find((l) => l.file === name);
   const publishing = job?.state === "publishing";
   const path = ticket.outputDir ? `${ticket.outputDir}/${name}` : name;
+  const fileStart = path.lastIndexOf("/") + 1;
+  const { stem, tail } = splitFileName(path.slice(fileStart));
   const textFile = isText(name);
 
   return (
@@ -168,7 +171,15 @@ export function ShareMenu({ slug, ticket, name, text, variant, plain = false }: 
 
             <div className="menu-heading">Location{where}</div>
             <div className="share-path">
-              <input readOnly value={path} aria-label={`File location${where}`} onFocus={(e) => e.currentTarget.select()} />
+              <span className="sr-only">File location{where}: {path}</span>
+              <span className="cut-path" title={path} aria-hidden="true" onCopy={(e) => {
+                // Copy one path even when the browser inserts line breaks between flex items.
+                e.preventDefault();
+                e.clipboardData.setData("text/plain", path);
+              }}>
+                {fileStart > 0 && <span className="cut-dir">{path.slice(0, fileStart)}</span>}
+                <span className="cut-file"><span className="cut-stem">{stem}</span><span className="cut-tail">{tail}</span></span>
+              </span>
               <button role="menuitem" className="btn small" onClick={pick(() => copyText(path, "Path copied"))}>Copy</button>
             </div>
           </div>
