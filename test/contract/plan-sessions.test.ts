@@ -51,9 +51,11 @@ const get = async (query = "") => (await d.api("GET", `/api/plan/sessions${query
 const brief = (rows: any[]) => rows.map((r) => [r.kind, r.board, r.id, Math.round(r.percent)]);
 
 test("the session now, the one before, pages, and what isn't kept", async () => {
-  // Right after a start the logs aren't read yet; asking makes the board read them.
-  let now: any;
-  await until(async () => (now = await get()).ready === true, 30_000, "the sessions to be read");
+  // The live view can show shares from saved windows before the first transcript scan.
+  const now = await until(async () => {
+    const current = await get();
+    return current.ready === true && current.rest?.kinds.length ? current : null;
+  }, 30_000, "the session sources to be read");
   expect(now).toMatchObject({ session: { current: true, percent: 40 }, later: null, known: true, total: 3, rest: { kinds: ["terminal"] } });
   expect(brief(now.rows)).toEqual([["ticket", "bakery", id("shop"), 20], ["ticket", "flowers", id("rose"), 12], ["chat", "bakery", "ovenchat", 4]]);
   expect(now.rows[0]).toMatchObject({ title: "Online shop", boardName: "Corner bakery", working: false });
@@ -64,7 +66,7 @@ test("the session now, the one before, pages, and what isn't kept", async () => 
 
   // One step back; the one that ended over 7 days ago isn't there.
   const before = await get(`?session=${encodeURIComponent(now.earlier)}`);
-  expect(before).toMatchObject({ session: { current: false, percent: 50 }, earlier: null, later: "now", rest: { percent: 20 } });
+  expect(before).toMatchObject({ session: { current: false, percent: 50 }, earlier: null, later: "now", rest: { percent: 20, kinds: ["terminal"] } });
   expect(brief(before.rows)).toEqual([["ticket", "flowers", id("rose"), 30]]);
   expect((await d.api("GET", "/api/plan/sessions?session=2026-01-01T00:00:00.000Z")).status).toBe(404);
   expect((await d.api("GET", "/api/plan/x")).status).toBe(404);

@@ -229,7 +229,8 @@ test("a Done ticket's own start hears in the same run that the design is missing
   expect(out.map(o => o.status)).toEqual([200, 400, 200, 400, 200]);
   expect(out[1].data.error).toContain("isn't a mockup");
   expect(out[3].data.error).toContain("no mockup path");
-  const t = await settled(d, slug, id);
+  // The run leaves the active list before the board applies its own move.
+  const t = await settled(d, slug, id, t => t.status === "done");
   expect(t.status).toBe("done");
   expect(t.error ?? null).toBeNull();
   expect(s.runs(name)).toHaveLength(2);

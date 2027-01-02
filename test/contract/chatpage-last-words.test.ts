@@ -15,7 +15,7 @@ const EVIL_LINE = EVIL.replaceAll(/\s+/g, " ");
 let k: Kit, mcp: Mcp;
 const ids: Record<string, string> = {};
 
-const list = async (): Promise<any[]> => (await asUser(k.d.url, "GET", `/api/chat-page/tickets?since=${at}`)).data.tickets;
+const list = async (kit = k): Promise<any[]> => (await asUser(kit.d.url, "GET", `/api/chat-page/tickets?since=${at}`)).data.tickets;
 const found = async (): Promise<any[]> => (await k.d.api("GET", "/api/tickets?scope=find")).data.tickets;
 const waits = (id: string, needs: string) => until(async () => (await found()).find((t) => t.id === id && t.needs === needs && !t.running), 30_000, needs);
 const line = (text: string, id: string) => text.split("\n").filter((l) => l.includes(`  ${id}  `));
@@ -116,27 +116,57 @@ test("the row of a ready plan says what the plan says, until it starts", async (
 }, 60_000);
 
 test("a finished ticket's row keeps its result, also when the teammate closed it; the teammate's texts stay as they were", async () => {
+  // The booking page started above may still wake its teammate. Give these
+  // tickets a chat whose only wakes are the two this test controls.
+  const kit = await start("closed-rows");
+  try {
+    await checkClosedRows(kit);
+  } finally {
+    await kit.stop();
+  }
+}, 120_000);
+
+async function checkClosedRows(k: Kit) {
   const make = (title: string, step: object) => ({ method: "POST", path: T("one"), body: { title, body: k.s.set(title.toLowerCase(), [step as any]), status: "ready", mode: "auto" } });
+  // Let the teammate close Buns before Rolls finishes. The next wake then hears
+  // that Buns is done and replies before the user's question.
+  const first = k.s.gate("buns");
+  const second = k.s.gate("rolls");
   const made = await k.say("Bake both", [
-    make("Buns", { status: "done", summary: "Baked.", text: "Baked.", tryIt: "Open the page" }),
-    make("Rolls", { status: "done", summary: "Baked.", text: "Twelve **rolls** are baked." }),
+    make("Buns", { waitFile: first.file, status: "done", summary: "Baked.", text: "Baked.", tryIt: "Open the page" }),
+    make("Rolls", { waitFile: second.file, status: "done", summary: "Baked.", text: "Twelve **rolls** are baked." }),
   ]);
   const [buns, rolls] = made.map((m) => m.data.id);
-  writeFileSync(k.plan, JSON.stringify([{ match: "Woken by the board", text: "NO_MESSAGE", calls: [buns, rolls].map((id) => ({ method: "PATCH", path: `${T("one")}/${id}`, body: { status: "done" } })) }]));
   const row = async (id: string) => (await asUser(k.d.url, "GET", chat)).data.tickets[`one/${id}`];
-  await until(async () => (await row(buns)).state === "done" && (await row(rolls)).state === "done", 40_000, "both closed");
+  const close = async (id: string, gate: typeof first, text: string) => {
+    const calls = [{ method: "PATCH", path: `${T("one")}/${id}`, body: { status: "done" } }];
+    writeFileSync(k.plan, JSON.stringify([{ match: "Woken by the board", text, calls }]));
+    gate.release();
+    await until(async () => {
+      const { data } = await asUser(k.d.url, "GET", chat);
+      return data.tickets[`one/${id}`]?.state === "done" && !data.chat.running;
+    }, 20_000, `the reply closing ${id}`);
+  };
+  await close(buns, first, "NO_MESSAGE");
+  await close(rolls, second, "All ready.");
   expect(await row(buns)).toMatchObject({ ask: "Try this: Open the page" });
   expect(await row(rolls)).toMatchObject({ ask: "Twelve rolls are baked." });
-  const rows = await list();
+  const rows = await list(k);
   expect([buns, rolls].map((id) => rows.find((t) => t.id === id).ask)).toEqual(["Try this: Open the page", "Twelve rolls are baked."]);
 
   await k.say("How did it go?");
-  const prompt = (readJsonl(k.d.env.FAKE_ARGS_FILE) as any[]).findLast((x) => x.prompt?.startsWith("How did it go?")).prompt as string;
-  expect(prompt).toContain(`"Buns" (${buns}, board one) is done`);
+  const prompts = (readJsonl(k.d.env.FAKE_ARGS_FILE) as any[]).map(x => x.prompt as string);
+  const wake = prompts.findLast(p => p?.includes("Woken by the board") && p.includes(rolls))!;
+  const prompt = prompts.findLast(p => p?.startsWith("How did it go?"))!;
+  const done = `"Buns" (${buns}, board one) is done`;
+  expect(wake).toContain(done);
+  expect(prompts.join("\n").split(done)).toHaveLength(2);
+  expect(prompt).not.toContain(done);
+  expect(wake).not.toMatch(/Open the page|rolls are baked/);
   expect(prompt).not.toMatch(/Open the page|rolls are baked/);
 
   k.d.kill();
   await k.d.exited();
   await k.d.respawn();
   expect(await until(async () => { const t = await row(buns); return t?.state === "done" ? t : null; }, 20_000, "the row")).toMatchObject({ ask: "Try this: Open the page" });
-}, 120_000);
+}

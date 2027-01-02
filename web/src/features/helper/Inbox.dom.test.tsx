@@ -8,7 +8,8 @@ const { act, createElement } = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { InboxList } = await import("./Inbox");
 import type { InboxItem } from "../../lib/api";
-import { settled, until } from "../../lib/pageWait";
+import { LEAVE_MS, SETTLE_MS } from "../../hooks/useSafeClear";
+import { until } from "../../lib/pageWait";
 
 test("a Need me row's ⋯ offers Tracking only below the Snooze items, and it clears the row", async () => {
   const tracked: string[] = [];
@@ -77,10 +78,17 @@ test("held d and s clear one row, and one press on the Older row snoozes it once
   } as any));
   const key = (k: string, repeat = false) => document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key: k, repeat, bubbles: true, cancelable: true }));
   const hold = async (k: string) => {
+    const row = document.activeElement!;
     key(k);
-    // Long enough for the row to go and the pause after it to end (useSafeClear).
-    for (let i = 0; i < 12; i++) { await Bun.sleep(100); key(k, true); }
-    await settled(500);
+    key(k, true);
+    if (row.hasAttribute("data-entry")) {
+      // Repeat on the next row once the click guard can no longer hide a second clear.
+      const unlocked = Date.now() + LEAVE_MS + SETTLE_MS;
+      await until(() => !row.isConnected && document.activeElement?.matches("[data-entry]") && Date.now() >= unlocked);
+    }
+    // Flush this repeat separately so even a second clear still animating fails the test.
+    act(() => { expect(key(k, true)).toBe(false); });
+    expect(host.querySelector(".inbox-entry.leaving")).toBeNull();
   };
   // As in the app: what a cleared row changes is drawn at once, not at the end of an act().
   const env = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean };

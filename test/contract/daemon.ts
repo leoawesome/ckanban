@@ -234,15 +234,15 @@ export async function startDaemon(opts: StartOptions = {}): Promise<Daemon> {
   };
 
   const ready = async () => {
-    const deadline = Date.now() + 30_000;
+    const signal = AbortSignal.timeout(30_000);
     for (;;) {
       if (proc.exitCode !== null) throw new Error(`daemon exited with ${proc.exitCode}:\n${log()}`);
       try {
-        if ((await fetch(`${url}/api/profiles`)).ok) break;
+        if ((await fetch(`${url}/api/profiles`, { signal })).ok) break;
       } catch {}
-      if (Date.now() > deadline) {
+      if (signal.aborted) {
         proc.kill("SIGKILL");
-        throw new Error(`daemon did not answer on ${url} within 30s:\n${log()}`);
+        throw new Error(`daemon GET /api/profiles did not answer on ${url} within 30s:\n${log()}`);
       }
       await Bun.sleep(100);
     }

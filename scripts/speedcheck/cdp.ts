@@ -20,26 +20,41 @@ export function findChrome(): string | null {
 
 export type Chrome = { proc: Subprocess; port: number };
 
+async function chromeRequest(port: number, method: string, path: string, timeoutMs: number) {
+  const signal = AbortSignal.timeout(timeoutMs);
+  try {
+    const response = await fetch(`http://127.0.0.1:${port}${path}`, { method, signal });
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    return await response.json() as { webSocketDebuggerUrl: string };
+  } catch (error) {
+    throw new Error(`Chrome ${method} ${path.split("?")[0]} ${signal.aborted ? "timed out" : "failed: " + error}`, { cause: error });
+  }
+}
+
 /** Starts headless Chrome with its own profile folder; the DevTools port is picked by Chrome and read back. */
 export async function launchChrome(bin: string, profileDir: string): Promise<Chrome> {
   const proc = Bun.spawn([bin, "--headless=new", "--remote-debugging-port=0", `--user-data-dir=${profileDir}`, "--no-first-run",
     "--no-default-browser-check", "--disable-gpu", "--disable-extensions", "--disable-background-timer-throttling",
     "--disable-renderer-backgrounding", "--disable-backgrounding-occluded-windows", "about:blank"], { stdout: "ignore", stderr: "ignore" });
   const file = join(profileDir, "DevToolsActivePort");
-  for (let i = 0; i < 150; i++) {
-    if (existsSync(file)) {
-      const port = Number(readFileSync(file, "utf8").split("\n")[0]);
-      if (port) {
-        try {
-          if ((await fetch(`http://127.0.0.1:${port}/json/version`)).ok) return { proc, port };
-        } catch {}
+  const deadline = Date.now() + 15_000;
+  try {
+    while (Date.now() < deadline) {
+      if (proc.exitCode !== null) throw new Error(`Chrome exited before publishing DevToolsActivePort (${proc.exitCode})`);
+      if (existsSync(file)) {
+        const port = Number(readFileSync(file, "utf8").split("\n")[0]);
+        if (port) {
+          await chromeRequest(port, "GET", "/json/version", 10_000);
+          return { proc, port };
+        }
       }
+      await Bun.sleep(100);
     }
-    if (proc.exitCode !== null) break;
-    await Bun.sleep(100);
+    throw new Error("Chrome DevToolsActivePort timed out");
+  } catch (error) {
+    proc.kill();
+    throw error;
   }
-  proc.kill();
-  throw new Error("headless Chrome did not start");
 }
 
 export type Rect = { x: number; y: number; w: number; h: number };
@@ -71,20 +86,26 @@ export class Page {
     };
   }
 
-  static async open(chrome: Chrome): Promise<Page> {
-    const t = (await (await fetch(`http://127.0.0.1:${chrome.port}/json/new?about:blank`, { method: "PUT" })).json()) as any;
+  static async open(chrome: Pick<Chrome, "port">, timeoutMs = 10_000): Promise<Page> {
+    const t = await chromeRequest(chrome.port, "PUT", "/json/new?about:blank", timeoutMs);
     const ws = new WebSocket(t.webSocketDebuggerUrl);
-    await new Promise((res, rej) => {
-      ws.onopen = res;
-      ws.onerror = () => rej(new Error("cannot reach the Chrome tab"));
-    });
-    const p = new Page(ws);
-    await p.send("Page.enable");
-    await p.send("Runtime.enable");
-    await p.send("Page.bringToFront");
-    // A headless tab that isn't focused pauses requestAnimationFrame, which the board's lists wait for.
-    await p.send("Emulation.setFocusEmulationEnabled", { enabled: true });
-    return p;
+    try {
+      await new Promise<void>((resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error("Chrome WebSocket handshake timed out")), timeoutMs);
+        ws.onopen = () => { clearTimeout(timer); resolve(); };
+        ws.onerror = ws.onclose = () => { clearTimeout(timer); reject(new Error("Chrome WebSocket handshake failed")); };
+      });
+      const p = new Page(ws);
+      await p.send("Page.enable", {}, timeoutMs);
+      await p.send("Runtime.enable", {}, timeoutMs);
+      await p.send("Page.bringToFront", {}, timeoutMs);
+      // A headless tab that isn't focused pauses requestAnimationFrame, which the board's lists wait for.
+      await p.send("Emulation.setFocusEmulationEnabled", { enabled: true }, timeoutMs);
+      return p;
+    } catch (error) {
+      ws.close();
+      throw error;
+    }
   }
 
   send(method: string, params: Record<string, unknown> = {}, timeoutMs = 60_000): Promise<any> {

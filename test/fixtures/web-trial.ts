@@ -95,6 +95,18 @@ function shop() {
   return { get url() { return `http://localhost:${port}`; }, open, close: () => s?.stop(true) };
 }
 
+async function setupStep<T>(name: string, work: Promise<T>, ms = 10_000): Promise<T> {
+  let timer: ReturnType<typeof setTimeout>;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`Trial ${name} timed out after ${ms}ms`)), ms);
+  });
+  try {
+    return await Promise.race([work, timeout]);
+  } finally {
+    clearTimeout(timer!);
+  }
+}
+
 const REPO = resolve(import.meta.dir, "..", "..");
 /** The web page of the source as it is now; built once per state of the source (about 15 seconds). */
 async function builtPage(): Promise<string> {
@@ -110,8 +122,11 @@ async function builtPage(): Promise<string> {
   const made = () => existsSync(join(dir, "index.html"));
   // One build at a time: test files that start together would each build the same page, too slow for their setup on a small machine.
   const lock = `${dir}.lock`;
+  // Let waiters outlast the 120s build and still report a stuck lock before the 180s setup hook.
+  const deadline = Date.now() + 130_000;
   let mine = false;
   while (!mine && !made()) {
+    if (Date.now() >= deadline) throw new Error("Trial waiting for web build lock timed out");
     try {
       writeFileSync(lock, String(process.pid), { flag: "wx" });
       mine = true;
@@ -128,8 +143,9 @@ async function builtPage(): Promise<string> {
     if (made()) return dir;
     const making = `${dir}.${process.pid}`;
     const p = Bun.spawn([process.execPath, "x", "vite", "build", "--outDir", making, "--emptyOutDir"], { cwd: web, env: { ...process.env, NODE_ENV: "production" }, stdout: "ignore", stderr: "pipe" });
-    const said = await new Response(p.stderr).text();
-    if (await p.exited) throw new Error(`the web page didn't build:\n${said}`);
+    const [said, code] = await setupStep("Vite build", Promise.all([new Response(p.stderr).text(), p.exited]), 120_000)
+      .catch((error) => { p.kill(); throw error; });
+    if (code) throw new Error(`the web page didn't build:\n${said}`);
     for (const old of readdirSync(tmpdir())) if (old.startsWith(ours) && !old.includes(".")) rmSync(join(tmpdir(), old), { recursive: true, force: true });
     renameSync(making, dir);
   } finally {
@@ -145,8 +161,14 @@ async function builtPage(): Promise<string> {
  */
 async function front(board: string, page: string) {
   const p = Bun.spawn([chromeLink(), import.meta.path, "--front", board, page], { stdin: "pipe", stdout: "pipe", stderr: "inherit" });
-  const { value } = await p.stdout.getReader().read();
-  return { url: `http://127.0.0.1:${new TextDecoder().decode(value).trim()}`, stop: () => p.kill(), cut() { p.stdin.write("cut\n"); p.stdin.flush(); } };
+  const { value } = await setupStep("front server port", p.stdout.getReader().read())
+    .catch((error) => { p.kill(); throw error; });
+  const port = Number(new TextDecoder().decode(value).trim());
+  if (!port) {
+    p.kill();
+    throw new Error("Trial front server did not report a port");
+  }
+  return { url: `http://127.0.0.1:${port}`, stop: () => p.kill(), cut() { p.stdin.write("cut\n"); p.stdin.flush(); } };
 }
 async function serveFront(board: string, page: string) {
   type Data = { path: string; up?: WebSocket; wait: (string | Buffer)[] };
@@ -219,16 +241,36 @@ export async function startTrial(): Promise<Trial> {
   const bin = mkdtempSync(join(tmpdir(), "ck-web-trial-"));
   writeFileSync(join(bin, "google-chrome"), `#!/bin/sh\ncase "$*" in *--remote-debugging-port*) ${cagedChrome(CHROME!)} --disable-gpu --disable-extensions "$@";; esac\nfor a in "$@"; do last="$a"; done\necho "$last" >> "${join(bin, "windows")}"\nexec sleep 1800\n`);
   chmodSync(join(bin, "google-chrome"), 0o755);
+  try {
+    return await startBoard(site, bin, built);
+  } catch (error) {
+    site.close();
+    rmSync(bin, { recursive: true, force: true });
+    throw error;
+  }
+}
+
+async function startBoard(site: Trial["shop"], bin: string, built: string): Promise<Trial> {
   // Only the Chat page has the browser beside the chat.
   const d = await startRoomDaemon({ fakeMode: "slow", env: { FAKE_SLOW_MS: "3600000", CKANBAN_CHROME_BIN: join(bin, "google-chrome") }, before({ home }) {
     // A board in use: no first-start notice.
     writeFileSync(join(home, "helper-state.json"), JSON.stringify({ noticeSeenAt: new Date().toISOString() }) + "\n");
   } });
+  try {
+    return await configureTrial(d, site, bin, built);
+  } catch (error) {
+    await d.stop();
+    throw error;
+  }
+}
+
+async function configureTrial(d: Daemon, site: Trial["shop"], bin: string, built: string): Promise<Trial> {
+  const api = (method: string, path: string, body?: unknown) => setupStep(`${method} ${path}`, d.api(method, path, body));
   const ok = async (r: Promise<{ status: number; data: any; text: string }>) => { const a = await r; if (a.status >= 300) throw new Error(`${a.status} ${a.text}`); return a.data; };
-  await ok(d.api("POST", "/api/profiles", { name: "Corner bakery", path: d.project }));
-  await ok(d.api("PATCH", "/api/chat-page", { on: true, home: SLUG }));
-  await until(async () => (await d.api("GET", "/api/board-browsers")).data.boardBrowsers.length === 1, 15_000, "the Everyday browser");
-  const id = (await ok(d.api("POST", `/api/profiles/${SLUG}/tickets`, { title: "Cart keeps its cakes after a reload", body: "The cart is empty after a reload." }))).id as string;
+  await ok(api("POST", "/api/profiles", { name: "Corner bakery", path: d.project }));
+  await ok(api("PATCH", "/api/chat-page", { on: true, home: SLUG }));
+  await until(async () => (await api("GET", "/api/board-browsers")).data.boardBrowsers.length === 1, 15_000, "the Everyday browser");
+  const id = (await ok(api("POST", `/api/profiles/${SLUG}/tickets`, { title: "Cart keeps its cakes after a reload", body: "The cart is empty after a reload." }))).id as string;
   const at = `/api/profiles/${SLUG}/tickets/${id}`;
   const dir = join(d.home, "profiles", SLUG, "tickets", id, "browser-pages");
   mkdirSync(dir, { recursive: true });

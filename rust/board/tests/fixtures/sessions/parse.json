@@ -603,6 +603,9 @@
      "pendingKeys": [],
      "pendingScheduleDeletes": [],
      "pendingHelperRules": [],
+     "pendingAt": {
+      "a1": "1"
+     },
      "cache": null
     },
     "summary": {
@@ -615,6 +618,9 @@
      "artifacts": [],
      "openQuestions": 0,
      "openForm": [],
+     "pendingAt": {
+      "a1": "1"
+     },
      "pendingProposal": {
       "title": "T",
       "description": "D"
@@ -797,6 +803,9 @@
      "pendingKeys": [],
      "pendingScheduleDeletes": [],
      "pendingHelperRules": [],
+     "pendingAt": {
+      "a1": "1"
+     },
      "cache": null
     },
     "summary": {
@@ -809,6 +818,9 @@
      "artifacts": [],
      "openQuestions": 0,
      "openForm": [],
+     "pendingAt": {
+      "a1": "1"
+     },
      "pendingProposal": {
       "title": "T",
       "description": "D"
@@ -857,6 +869,9 @@
      "pendingKeys": [],
      "pendingScheduleDeletes": [],
      "pendingHelperRules": [],
+     "pendingAt": {
+      "t2": "1"
+     },
      "cache": null
     },
     "summary": {
@@ -869,6 +884,9 @@
      "artifacts": [],
      "openQuestions": 0,
      "openForm": [],
+     "pendingAt": {
+      "t2": "1"
+     },
      "pendingProposal": null,
      "pendingTeammates": [
       "t2"
@@ -958,6 +976,9 @@
      "pendingKeys": [],
      "pendingScheduleDeletes": [],
      "pendingHelperRules": [],
+     "pendingAt": {
+      "a1": "1"
+     },
      "cache": null
     },
     "summary": {
@@ -970,6 +991,9 @@
      "artifacts": [],
      "openQuestions": 0,
      "openForm": [],
+     "pendingAt": {
+      "a1": "1"
+     },
      "pendingProposal": {
       "title": "T",
       "description": "D"
@@ -1161,6 +1185,9 @@
      "pendingKeys": [],
      "pendingScheduleDeletes": [],
      "pendingHelperRules": [],
+     "pendingAt": {
+      "a1": "1"
+     },
      "cache": null
     },
     "summary": {
@@ -1173,6 +1200,9 @@
      "artifacts": [],
      "openQuestions": 0,
      "openForm": [],
+     "pendingAt": {
+      "a1": "1"
+     },
      "pendingProposal": {
       "title": "T",
       "description": "D"
@@ -1222,6 +1252,9 @@
      "pendingKeys": [],
      "pendingScheduleDeletes": [],
      "pendingHelperRules": [],
+     "pendingAt": {
+      "a1": "1"
+     },
      "cache": null
     },
     "summary": {
@@ -1234,6 +1267,9 @@
      "artifacts": [],
      "openQuestions": 0,
      "openForm": [],
+     "pendingAt": {
+      "a1": "1"
+     },
      "pendingProposal": {
       "title": "T",
       "description": "D"
@@ -3654,6 +3690,9 @@
      "pendingKeys": [],
      "pendingScheduleDeletes": [],
      "pendingHelperRules": [],
+     "pendingAt": {
+      "a1": "1"
+     },
      "cache": null
     },
     "summary": {
@@ -3666,6 +3705,9 @@
      "artifacts": [],
      "openQuestions": 0,
      "openForm": [],
+     "pendingAt": {
+      "a1": "1"
+     },
      "pendingProposal": {
       "title": "Parser",
       "description": "Stop at </ckanban-ticket> {not here} or \"]\" either"
@@ -4090,6 +4132,9 @@
      "pendingKeys": [],
      "pendingScheduleDeletes": [],
      "pendingHelperRules": [],
+     "pendingAt": {
+      "a1": "1"
+     },
      "cache": null
     },
     "summary": {
@@ -4102,6 +4147,9 @@
      "artifacts": [],
      "openQuestions": 0,
      "openForm": [],
+     "pendingAt": {
+      "a1": "1"
+     },
      "pendingProposal": {
       "title": "T",
       "description": "D"
@@ -4155,6 +4203,9 @@
      "pendingKeys": [],
      "pendingScheduleDeletes": [],
      "pendingHelperRules": [],
+     "pendingAt": {
+      "a3": "3"
+     },
      "cache": null
     },
     "summary": {
@@ -4167,6 +4218,9 @@
      "artifacts": [],
      "openQuestions": 0,
      "openForm": [],
+     "pendingAt": {
+      "a3": "3"
+     },
      "pendingProposal": null,
      "pendingTeammates": [],
      "pendingSquads": [],
@@ -4212,6 +4266,9 @@
      "pendingKeys": [],
      "pendingScheduleDeletes": [],
      "pendingHelperRules": [],
+     "pendingAt": {
+      "a1": "1"
+     },
      "cache": null
     },
     "summary": {
@@ -4224,6 +4281,9 @@
      "artifacts": [],
      "openQuestions": 0,
      "openForm": [],
+     "pendingAt": {
+      "a1": "1"
+     },
      "pendingProposal": {
       "title": "Planner",
       "description": "D"
@@ -4281,6 +4341,9 @@
      "pendingKeys": [],
      "pendingScheduleDeletes": [],
      "pendingHelperRules": [],
+     "pendingAt": {
+      "a3": "3"
+     },
      "cache": null
     },
     "summary": {
@@ -4293,6 +4356,9 @@
      "artifacts": [],
      "openQuestions": 0,
      "openForm": [],
+     "pendingAt": {
+      "a3": "3"
+     },
      "pendingProposal": {
       "title": "T2",
       "description": "D2"
@@ -5505,6 +5571,9 @@
      "pendingKeys": [],
      "pendingScheduleDeletes": [],
      "pendingHelperRules": [],
+     "pendingAt": {
+      "toolu_t": "2026-10-10T01:00:00Z"
+     },
      "cache": null
     },
     "summary": {
@@ -5517,6 +5586,9 @@
      "artifacts": [],
      "openQuestions": 0,
      "openForm": [],
+     "pendingAt": {
+      "toolu_t": "2026-10-10T01:00:00Z"
+     },
      "pendingProposal": null,
      "pendingTeammates": [],
      "pendingSquads": [],
@@ -8176,6 +8248,9 @@
      "pendingKeys": [],
      "pendingScheduleDeletes": [],
      "pendingHelperRules": [],
+     "pendingAt": {
+      "a2026-09-29T02:00:04Z": "2026-09-29T02:00:04Z"
+     },
      "cache": null
     },
     "summary": {
@@ -8188,6 +8263,9 @@
      "artifacts": [],
      "openQuestions": 0,
      "openForm": [],
+     "pendingAt": {
+      "a2026-09-29T02:00:04Z": "2026-09-29T02:00:04Z"
+     },
      "pendingProposal": {
       "title": "Habit tracker MVP",
       "description": "## Goal\nTrack habits"
@@ -8284,6 +8362,9 @@
      "pendingKeys": [],
      "pendingScheduleDeletes": [],
      "pendingHelperRules": [],
+     "pendingAt": {
+      "toolu_p": "2026-10-04T01:00:06Z"
+     },
      "cache": null
     },
     "summary": {
@@ -8296,6 +8377,9 @@
      "artifacts": [],
      "openQuestions": 0,
      "openForm": [],
+     "pendingAt": {
+      "toolu_p": "2026-10-04T01:00:06Z"
+     },
      "pendingProposal": {
       "title": "Fix chat",
       "description": "## Goal"
@@ -15246,6 +15330,13 @@
      "pendingHelperRules": [
       "c3"
      ],
+     "pendingAt": {
+      "c1": "2026-11-11T10:20:00.010Z",
+      "c2": "2026-11-11T10:20:00.010Z",
+      "c3": "2026-11-11T10:20:00.010Z",
+      "c9": "2026-11-11T10:20:00.010Z",
+      "c10": "2026-11-11T10:20:00.010Z"
+     },
      "cache": {
       "tokens": 23010,
       "at": "2026-11-13T10:22:00.012Z",
@@ -15292,6 +15383,13 @@
      },
      "openFormId": "c8",
      "openFormAt": "2026-11-11T10:20:00.010Z",
+     "pendingAt": {
+      "c1": "2026-11-11T10:20:00.010Z",
+      "c2": "2026-11-11T10:20:00.010Z",
+      "c3": "2026-11-11T10:20:00.010Z",
+      "c9": "2026-11-11T10:20:00.010Z",
+      "c10": "2026-11-11T10:20:00.010Z"
+     },
      "pendingProposal": {
       "title": "⭐ Better title",
       "description": "desc",
@@ -16151,6 +16249,13 @@
      "pendingHelperRules": [
       "c3"
      ],
+     "pendingAt": {
+      "c1": "2026-11-11T10:20:00.010Z",
+      "c2": "2026-11-11T10:20:00.010Z",
+      "c3": "2026-11-11T10:20:00.010Z",
+      "c9": "2026-11-11T10:20:00.010Z",
+      "c10": "2026-11-11T10:20:00.010Z"
+     },
      "cache": {
       "tokens": 23010,
       "at": "2026-11-13T10:22:00.012Z",
@@ -16197,6 +16302,13 @@
      },
      "openFormId": "c8",
      "openFormAt": "2026-11-11T10:20:00.010Z",
+     "pendingAt": {
+      "c1": "2026-11-11T10:20:00.010Z",
+      "c2": "2026-11-11T10:20:00.010Z",
+      "c3": "2026-11-11T10:20:00.010Z",
+      "c9": "2026-11-11T10:20:00.010Z",
+      "c10": "2026-11-11T10:20:00.010Z"
+     },
      "pendingProposal": {
       "title": "⭐ Better title",
       "description": "desc",

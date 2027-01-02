@@ -46,14 +46,17 @@ afterEach(() => {
   history.replaceState(null, "", "#/east");
 });
 
-const card = (id: string, state = "waiting", min = 5) => ({ id, state, version: 1, at: `2026-12-25T08:0${min}:00.000Z`, to: id, where: "WhatsApp", text: `Hi ${id}` });
+// Keep the cards between chat entries and the Inbox row inside its first week.
+const start = Date.now() - 30 * 60_000;
+const minute = (min: number) => new Date(start + min * 60_000).toISOString();
+const card = (id: string, state = "waiting", min = 5) => ({ id, state, version: 1, at: minute(min), to: id, where: "WhatsApp", text: `Hi ${id}` });
 async function board({ width = 1280, recap = false, label = "Send to m_ann?", cards = [card("m_ann")], running = false }: { width?: number; recap?: boolean; label?: string; cards?: object[]; running?: boolean } = {}) {
   window.happyDOM.setInnerWidth(width);
-  const at = "2026-12-25T08:30:00.000Z";
+  const at = minute(30);
   const attention = { kind: "questions", label, since: at };
   const ticket = { id: "t_msg", title: "Quotation", status: running ? "in_progress" : "review", running, tags: [], needs: [], createdAt: at, updatedAt: at, body: "", sessionId: "s1", desk: { who: "claude", state: running ? "working" : "need" }, attention, sendCards: cards,
     session: { lastMessage: { role: "assistant", text: "Ready", at }, openQuestions: 0 } };
-  const entries = Array.from({ length: 20 }, (_, i) => ({ uuid: `e${i}`, at: `2026-12-25T08:${String(i).padStart(2, "0")}:30.000Z`, role: i % 2 ? "assistant" : "user", kind: "text", text: `Line ${i}` }));
+  const entries = Array.from({ length: 20 }, (_, i) => ({ uuid: `e${i}`, at: minute(i + 0.5), role: i % 2 ? "assistant" : "user", kind: "text", text: `Line ${i}` }));
   const row = { ...ticket, profile: "east", profileName: "East", group: "needs", line: "To m_ann", changedAt: at };
   if (recap) localStorage.setItem("ckanban.recap.seenAt", String(Date.now() - 7_200_000));
   globalThis.fetch = (async (path: string, init?: RequestInit) => {

@@ -49,8 +49,10 @@ const clear = () => {
 beforeEach(clear);
 afterEach(() => { clear(); globalThis.fetch = original; });
 
-const at = "2026-12-25T08:30:00.000Z";
-const say = (i: number, more: object = {}) => ({ uuid: `e${i}`, at: new Date(Date.UTC(2026, 11, 25, 6, i)).toISOString(), role: i % 2 ? "assistant" : "user", kind: "text", text: `Line ${i}`, ...more });
+// A row waiting over a week is folded under Older.
+const now = Date.now();
+const at = new Date(now).toISOString();
+const say = (i: number, more: object = {}) => ({ uuid: `e${i}`, at: new Date(now - (150 - i) * 60_000).toISOString(), role: i % 2 ? "assistant" : "user", kind: "text", text: `Line ${i}`, ...more });
 const KEYS = { role: "assistant", text: "", keys: { keys: [{ envName: "SHOP_TOKEN", label: "Shop token" }] } };
 const CONNECT = { role: "assistant", text: "", connect: { service: "claude.ai Gmail", reason: "to find the invoice" } };
 /** 20 messages, the box at `boxAt`; the board sends the newest `tail` first. */
@@ -198,7 +200,7 @@ test.each([
 ])("a feature's task (%s): the button opens that task, named by its id or, when the plan stopped with it, only by the line", async (kind, label, words) => {
   const asks = { ...task, outcome: kind === "questions" ? "needs_input" : kind };
   // A task with a shorter title that the line starts with too is not the one.
-  const other = { ...asks, id: "t_other", title: "Car", createdAt: "2026-12-24T08:30:00.000Z" };
+  const other = { ...asks, id: "t_other", title: "Car", createdAt: new Date(now - 86_400_000).toISOString() };
   for (const by of [{ kind, stepId: "t_task" }, { kind: "blocked" }]) {
     await board({ ticket: { main: true, outcome: "done" }, more: [other, asks], attention: { label, since: at, step: kind, ...by } });
     await press("stepId" in by ? words : "See what is needed");

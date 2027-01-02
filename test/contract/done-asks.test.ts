@@ -1,7 +1,8 @@
 // Outside-in contract: a ticket parked in Done whose run asks the user something goes back to Review, so the question
 // shows (a main ticket too, whose runs otherwise never move its card); one whose follow-up is blocked as well. It stays
-// in Done when the run ends well, when the user closed the card during the run or closed the question, and when it is
-// tracked. One whose follow-up fails goes back too, with its own note, also when its run can't start. See done-main-loops.test.ts for the tasks of a main ticket's schedules and automations.
+// in Done when the run ends well, when the user closed the card during the run or closed the question.
+// Tracking still lets a new question or failure through.
+// One whose follow-up fails goes back too, with its own note, also when its run can't start. See done-main-loops.test.ts for the tasks of a main ticket's schedules and automations.
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -40,7 +41,7 @@ const boom: Step = { mode: "fail" };
 
 const move = async (id: string, status: string) => expect((await d.api("PATCH", `${P}/tickets/${id}`, { status })).status).toBe(200);
 const notes = (id: string, text = NOTE) => readJsonl(join(d.home, "profiles", SLUG, "tickets", id, "comments.jsonl")).filter((c) => c.text === text).length;
-const inInbox = async (id: string) => JSON.stringify((await d.api("GET", "/api/inbox")).data).includes(id);
+const inInbox = async (id: string) => (await d.api("GET", "/api/inbox")).data.some((row: { id: string }) => row.id === id);
 
 /** A card in Done whose runs follow `steps`. A ticket made here is a main one; an ordinary one loses the mark in its file. */
 async function inDone(name: string, steps: Step[], main = true): Promise<string> {
@@ -128,13 +129,32 @@ test("main: a follow-up or a message that ends well leaves it in Done, also with
   expect(notes(id)).toBe(before);
 }, 90_000);
 
-test("main: tracked, it stays in Done when a message leads to a question", async () => {
+async function checkTracked(id: string, name: string, kind: "questions" | "failed") {
+  const failed = kind === "failed";
+  const attention = failed ? { kind, label: "Run failed" } : { kind, label: "Needs your answer" };
+  expect(await rest(id, name)).toMatchObject({
+    status: "review", outcome: failed ? "failed" : "needs_input", attention, tracking: { on: true },
+  });
+  const noteCounts = () => [notes(id), notes(id, FAILED)];
+  const expected = failed ? [0, 1] : [1, 0];
+  expect(noteCounts()).toEqual(expected);
+  expect(await inInbox(id)).toBe(true);
+  // Looking leaves the request open. Answering it makes the ticket quiet again.
+  expect((await phone(d, "POST", `${P}/tickets/${id}/seen`, {})).status).toBe(200);
+  expect(await inInbox(id)).toBe(true);
+  const answer = await phone(d, "POST", `${P}/tickets/${id}/chat`, { text: "No more work needed." }, { "x-ckanban-source": "ui" });
+  expect(answer.status).toBe(202);
+  expect(await rest(id, name, 2)).toMatchObject({ outcome: "done", tracking: { on: true }, attention: null });
+  expect(await inInbox(id)).toBe(false);
+  expect(noteCounts()).toEqual(expected);
+}
+
+test("main: a message that prompts a question brings a tracked ticket back until answered", async () => {
   const name = "tracked";
-  const id = await inDone(name, [asks]);
+  const id = await inDone(name, [asks, well]);
   expect((await d.api("PATCH", `${P}/tickets/${id}`, { tracking: true })).status).toBe(200);
   await message(id, name);
-  expect((await rest(id, name)).status).toBe("done");
-  expect(notes(id)).toBe(0);
+  await checkTracked(id, name, "questions");
 }, 60_000);
 
 test("main: a question the user closed doesn't bring it back when the next message ends well", async () => {
@@ -150,11 +170,11 @@ test("main: a question the user closed doesn't bring it back when the next messa
   expect(notes(id)).toBe(before);
 }, 60_000);
 
-test("main: tracked, it stays in Done when its follow-up asks", async () => {
-  const id = await inDone("tracked-follow", [asks]);
+test("main: a follow-up question brings a tracked ticket back until answered", async () => {
+  const id = await inDone("tracked-follow", [asks, well]);
   expect((await d.api("PATCH", `${P}/tickets/${id}`, { tracking: true })).status).toBe(200);
   await followUp(id);
-  expect((await rest(id, "tracked-follow")).status).toBe("done");
+  await checkTracked(id, "tracked-follow", "questions");
 }, 60_000);
 
 for (const kind of ["main", "ordinary"]) {
@@ -209,12 +229,11 @@ for (const kind of ["main", "ordinary"]) {
   }, 90_000);
 }
 
-test("main: tracked, it stays in Done when its follow-up fails", async () => {
-  const id = await inDone("tracked-fails", [boom]);
+test("main: a failed follow-up brings a tracked ticket back until answered", async () => {
+  const id = await inDone("tracked-fails", [boom, well]);
   expect((await d.api("PATCH", `${P}/tickets/${id}`, { tracking: true })).status).toBe(200);
   await followUp(id);
-  expect((await rest(id, "tracked-fails")).status).toBe("done");
-  expect(notes(id, FAILED)).toBe(0);
+  await checkTracked(id, "tracked-fails", "failed");
 }, 60_000);
 
 test("a follow-up that fails on a Backlog ticket leaves it there", async () => {

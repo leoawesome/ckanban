@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { mkdirSync, readFileSync, utimesSync, writeFileSync, existsSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { rustPackages, sourceFiles, CONTRACT_SMOKE, RUST_AREAS, changedFiles, codeKey, fixtureUsers, helperUsers, passedAt, recordPass, relatedBase, relatedPlan } from "./test-plan";
@@ -154,7 +154,7 @@ test("--related runs the tests that use a changed fixture, directly or through a
   expect(plan.extra).toContain("test/contract/runs-life.test.ts");
 });
 
-test("a narrow contract helper runs only its importer tests plus the smoke set; a start-up helper gets smoke coverage", () => {
+test("a narrow contract helper runs only its importer tests plus the smoke set; a start-up helper gets smoke coverage", async () => {
   const files = new Map([
     ["test/contract/daemon.ts", `export const start = 1;`],
     ["test/contract/narrow.ts", `export const n = 1;`],
@@ -183,17 +183,32 @@ test("a narrow contract helper runs only its importer tests plus the smoke set; 
 
   // In this repo: user-browser.ts runs its importers and the smoke set, not all contract tests, and says why.
   const plan = relatedPlan(["test/contract/user-browser.ts"]);
-  const importers = CONTRACT_TESTS.filter((t) => /["']\.\/user-browser(\.ts)?["']/.test(readFileSync(t, "utf8")));
-  expect(importers.length).toBeGreaterThan(0);
-  // Through test/fixtures/web-trial.ts.
-  importers.push("test/contract/web-tab-passwords.test.ts", "test/contract/web-tab-window.test.ts");
-  // Through test/contract/share.ts.
-  importers.push(...CONTRACT_TESTS.filter((t) => /["']\.\/share["']/.test(readFileSync(t, "utf8"))));
-  // Through test/contract/others-chat.ts.
-  importers.push(...CONTRACT_TESTS.filter((t) => /["']\.\/others-chat["']/.test(readFileSync(t, "utf8"))));
+  // Independently follow relative imports, including type imports and helpers used by other helpers.
+  const users = new Map<string, string[]>();
+  for await (const file of new Bun.Glob("test/{contract,fixtures}/*.{ts,tsx}").scan(".")) {
+    const source = await Bun.file(file).text();
+    for (const [, path] of source.matchAll(/\bfrom\s+["'](\.[^"']+)["']/g)) {
+      const dependency = join(dirname(file), path).replace(/\.tsx?$/, "");
+      const list = users.get(dependency) ?? [];
+      list.push(file);
+      users.set(dependency, list);
+    }
+  }
+  const root = "test/contract/user-browser.ts";
+  const helpers = new Set([root]);
+  const importers = new Set<string>();
+  // Set iteration also visits newly added helpers, once each.
+  for (const helper of helpers) {
+    for (const file of users.get(helper.replace(/\.tsx?$/, "")) ?? []) {
+      if (/\.test\.tsx?$/.test(file)) importers.add(file);
+      else helpers.add(file);
+    }
+  }
+  helpers.delete(root);
+  expect(importers.size).toBeGreaterThan(0);
   expect(plan.extra).toEqual([...new Set([...importers, ...CONTRACT_SMOKE])].sort());
   expect(plan.extra.length).toBeLessThan(CONTRACT_TESTS.length);
-  expect(plan.why).toEqual([expect.stringMatching(/^test\/contract\/user-browser\.ts: contract test helper -> its \d+ importer test file\(s\) \(via test\/contract\/fresh-chat\.ts, test\/contract\/others-chat\.ts, test\/contract\/share\.ts, test\/contract\/web-user\.ts, test\/fixtures\/web-trial\.ts\) \+ smoke$/)]);
+  expect(plan.why).toEqual([`${root}: contract test helper -> its ${importers.size} importer test file(s) (via ${[...helpers].sort().join(", ")}) + smoke`]);
   // A helper every test uses through daemon.ts gets smoke coverage.
   const daemon = relatedPlan(["test/contract/daemon.ts"]);
   expect(daemon).toEqual({ extra: [...CONTRACT_SMOKE].sort(), why: [expect.stringContaining("smoke")] });

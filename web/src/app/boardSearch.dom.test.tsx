@@ -10,6 +10,15 @@ const { createElement } = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { App } = await import("./App");
 
+// These calls share one queue across mounts. An unanswered request from an earlier
+// board would keep the Memory badge's count from ever reaching this test's fetch.
+function background(path: string) {
+  const { pathname } = new URL(path, location.href);
+  if (pathname === "/api/providers" || pathname.endsWith("/huddle-presets")) return Response.json([]);
+  if (pathname.endsWith("/learned")) return Response.json({ newCount: 0 });
+  return new Promise<Response>(() => {});
+}
+
 /** Opens the top bar's ⋯ menu and picks an item (Connections, Snippets and the rest live there on computers). */
 async function menuPick(label: string) {
   document.querySelector<HTMLButtonElement>('.silver-header .header-menu .more-btn')!.click();
@@ -30,7 +39,7 @@ test("Done search keeps partial results and retries without reporting a false ze
     if (url.searchParams.get("scope") === "open") return Response.json([]);
     if (url.searchParams.get("scope") === "search") return new Promise<Response>(reply => requests.push({ url, reply }));
     if (url.pathname.endsWith("/tickets")) return page([local]);
-    return new Promise(() => {});
+    return background(path);
   }) as unknown as typeof fetch;
   const root = createRoot(document.body.appendChild(document.createElement("div")));
   const wait = until;
@@ -142,7 +151,7 @@ async function searchedBoard(width: number, open: object[], server: (q: string) 
       return Response.json({ tickets, doneTotal: 150 });
     }
     if (chats && url.pathname === "/api/chat-search") return chats(url.searchParams.get("q")!);
-    return new Promise(() => {});
+    return background(path);
   }) as unknown as typeof fetch;
   const root = createRoot(document.body.appendChild(document.createElement("div")));
   try {
@@ -307,7 +316,7 @@ test("Connections stays available before the first board is created", async () =
   window.happyDOM.setInnerWidth(1280);
   const original = globalThis.fetch;
   globalThis.fetch = (async (path: string) => new URL(path, location.href).pathname === "/api/profiles"
-    ? Response.json([]) : new Promise(() => {})) as unknown as typeof fetch;
+    ? Response.json([]) : background(path)) as unknown as typeof fetch;
   const root = createRoot(document.body.appendChild(document.createElement("div")));
   try {
     root.render(createElement(App));
@@ -332,7 +341,7 @@ test("phone chat Back keeps the current routine and list position", async () => 
     if (p.endsWith("/tickets")) return Response.json({ tickets: [], doneTotal: 0 });
     if (p.endsWith("/teammates")) return Response.json({ teammates: [{ name: "sam", runsOn: { ai: "claude" } }] });
     if (p === "/api/floating-ais") return Response.json({ ais: [{ id: "teammate:sam", name: "Sam", kind: "claude", floating: true }] });
-    return new Promise(() => {});
+    return background(path);
   }) as unknown as typeof fetch;
   const root = createRoot(document.body.appendChild(document.createElement("div")));
   try {
@@ -365,7 +374,7 @@ test("phone: the faces float over the board only, a face opens its chat, and Inb
     if (p.endsWith("/tickets")) return Response.json({ tickets: [], doneTotal: 0 });
     if (p.endsWith("/teammates")) return Response.json({ teammates: [{ name: "sam", runsOn: { ai: "claude" } }] });
     if (p === "/api/floating-ais") return Response.json({ ais: [{ id: "teammate:sam", name: "Sam", kind: "claude", floating: true }] });
-    return new Promise(() => {});
+    return background(path);
   }) as unknown as typeof fetch;
   const root = createRoot(document.body.appendChild(document.createElement("div")));
   const gone = async (selector: string) => {
@@ -409,7 +418,7 @@ test("the icon column names activity and failures, the ⋯ menu flags Connection
     if (url.pathname.endsWith("/learned")) return Response.json({ newCount: 3 });
     if (url.pathname.endsWith("/schedules")) return Response.json({ total: 2, checkin: true, enabled: 2, failures: 1 });
     if (url.pathname === "/api/mcp") return Response.json({ servers: [{ attention: true }] });
-    return new Promise(() => {});
+    return background(path);
   }) as unknown as typeof fetch;
   const root = createRoot(document.body.appendChild(document.createElement("div")));
   try {
@@ -462,7 +471,7 @@ async function taggedBoard(width: number, run: (box: HTMLInputElement, type: (te
       const from = Number(p.get("skip") ?? 0);
       return Response.json({ tickets: found.slice(from, from + 100), doneTotal: 148, ...(old ? {} : { tags, matched: found.length }) });
     }
-    return new Promise(() => {});
+    return background(path);
   }) as unknown as typeof fetch;
   const root = createRoot(document.body.appendChild(document.createElement("div")));
   try {
@@ -576,7 +585,7 @@ for (const [width, words, tags] of [[1280, "page wedding", ""], [390, "page wedd
       const url = new URL(path, location.href), p = url.searchParams;
       if (url.pathname === "/api/profiles") return Response.json([{ slug: "east", name: "East", path: "/east" }]);
       if (url.pathname === "/api/tickets") return Response.json([]);
-      if (!url.pathname.endsWith("/tickets")) return new Promise(() => {});
+      if (!url.pathname.endsWith("/tickets")) return background(path);
       if (p.get("scope") !== "search") return Response.json({ tickets: open, doneTotal: 121 });
       asked.push(p);
       const from = Number(p.get("skip") ?? 0);

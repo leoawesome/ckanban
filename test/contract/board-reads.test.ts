@@ -301,6 +301,12 @@ describe("the answers are Bun's", () => {
   test("every read route, against Bun's answers on the same files (golden/board-reads.json)", async () => {
     const legacy = await startLegacyDaemon({ before: ({ home, project }) => seed(home, project) });
     try {
+      // The Inbox already honours the old key. The recorded ticket also includes
+      // its saved form, which the helper converts during its startup scan.
+      await until(async () => {
+        const ticket = (await legacy.api("GET", `${T}/t_20261101_snoz`)).data;
+        return Array.isArray(ticket.snooze?.urgent);
+      }, 30_000, "the helper to upgrade the saved snooze");
       const golden = new Golden("board-reads");
       for (const path of READS) golden.match(path, { path, ...(await answer(legacy, path)) });
       golden.done();

@@ -16,6 +16,16 @@ const { App } = await import("./App");
 
 const PIP = "a".repeat(32);
 const OWN = `teammate-${PIP}`;
+// Closing replaces the ticket address before returning to the last board. Only happy-dom
+// sends hashchange for that replaceState, sometimes switching back after the redirect.
+window.addEventListener("hashchange", (e) => {
+  if (new URL(e.oldURL).hash === `#/${OWN}/t_kite` && new URL(e.newURL).hash === `#/${OWN}`) e.stopImmediatePropagation();
+});
+const escape = () => {
+  const event = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
+  document.body.dispatchEvent(event);
+  expect(event.defaultPrevented).toBe(true);
+};
 const at = new Date().toISOString();
 const ticket = { id: "t_kite", title: "Find a kite shop", status: "review", tags: [], createdAt: at, updatedAt: at, body: "" };
 const boards = [{ slug: "east", name: "East", path: "/east" }, { slug: "west", name: "West", path: "/west" }];
@@ -57,7 +67,7 @@ for (const width of [1440, 390]) {
     await wait(() => get(".head-board"));
     expect(get(".head-board")!.textContent).toContain("Pip's board");
     expect(localStorage.getItem(LAST_PROFILE)).toBe("west");
-    document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    escape();
     await wait(() => !get(".head-board") && location.hash.startsWith("#/west"));
     await settled(30);
     expect(document.body.textContent).not.toContain("Pip's board");
@@ -68,7 +78,7 @@ test("the board picker lists the user's boards only", async () => {
   localStorage.setItem(LAST_PROFILE, "west");
   await start(`#/${OWN}/t_kite`, 1440);
   await wait(() => get(".head-board"));
-  document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+  escape();
   await wait(() => location.hash.startsWith("#/west"));
   document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "b", metaKey: true, bubbles: true, cancelable: true }));
   await wait(() => get(".board-switcher"));

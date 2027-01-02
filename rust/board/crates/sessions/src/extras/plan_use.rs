@@ -433,6 +433,11 @@ fn answer(h: &History, u: &UseIndex, q: &Query, now: f64, list: &dyn Fn(&str) ->
     if q.session.is_some() && at.is_none() {
         return json!({ "ready": true, "gone": true });
     }
+    // Only the live page polls after a ready answer. For a session opened by
+    // id, let the page retry until the first scan can name the sources.
+    if q.session.is_some() && !u.traced {
+        return json!({ "ready": false });
+    }
     let at = at.unwrap_or(now_at);
     let mut out = json!({
         "ready": true,
@@ -614,6 +619,18 @@ mod tests {
         u.traced = false;
         let v = ask(&five(vec![day(8, 20.0, 20.0, &[("s-one", 8.0), ("s-term", 12.0)])]), &u, Query::default());
         assert_eq!(v["rest"], json!({ "percent": 13, "kinds": [] }));
+    }
+
+    #[test]
+    fn a_past_session_waits_for_the_sources_because_the_page_does_not_poll_it() {
+        let mut u = index(&board(tickets()));
+        let end = "2026-12-26T10:00:00.000Z";
+        let h = five(vec![win("2026-12-26T05:00:00.000Z", end, end, 10.0, Some(1.0), &[("s-term", 1.0)])]);
+        let query = || Query { session: Some(end.into()), ..Default::default() };
+        u.traced = false;
+        assert_eq!(ask(&h, &u, query()), json!({ "ready": false }));
+        u.traced = true;
+        assert_eq!(ask(&h, &u, query())["rest"]["kinds"], json!(["terminal"]));
     }
 
     #[test]

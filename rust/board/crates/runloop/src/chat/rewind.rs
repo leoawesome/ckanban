@@ -38,7 +38,7 @@ fn env_ms(name: &str, default: u64) -> u64 {
     std::env::var(name).ok().map(|v| js::number_of_str(&v)).filter(|n| n.is_finite() && *n != 0.0).map(|n| n.max(1.0) as u64).unwrap_or(default)
 }
 
-/// `SNAPSHOT_LIMIT_MS`: how long saving the folder may hold up a message (CKANBAN_SNAPSHOT_LIMIT_MS overrides it).
+/// `SNAPSHOT_LIMIT_MS`: budget for capturing files after index setup (CKANBAN_SNAPSHOT_LIMIT_MS overrides it).
 pub fn snapshot_limit_ms() -> u64 {
     env_ms("CKANBAN_SNAPSHOT_LIMIT_MS", 2000)
 }
@@ -153,7 +153,7 @@ async fn current_tree(dir: &Path, env: &[(&str, &str)], end: Option<Instant>) ->
 }
 
 /// `takeSnapshot`: the folder as it is now, tied to the message about to be sent. None without version history or when
-/// the save failed or took longer than `limit_ms`.
+/// the save failed or capturing the tree and commit took longer than `limit_ms`.
 pub async fn take_snapshot(dir: &Path, ticket_id: &str, text: &str, at: u64, limit_ms: u64) -> Option<String> {
     let r = format!("{REWIND_REFS}/{ticket_id}/{at}-{}", text_key(text));
     save_folder(dir, &r, &format!("ckanban rewind snapshot for {ticket_id}"), limit_ms).await
@@ -161,11 +161,15 @@ pub async fn take_snapshot(dir: &Path, ticket_id: &str, text: &str, at: u64, lim
 
 /// `saveFolder`: the folder saved under `r`.
 async fn save_folder(dir: &Path, r: &str, message: &str, limit_ms: u64) -> Option<String> {
-    let deadline = Instant::now() + Duration::from_millis(limit_ms);
-    let end = Some(deadline);
-    history_top(dir).await?;
+    // Setup runs outside the timed commands. On a busy Mac these git
+    // lookups alone could leave just 1 ms for even an empty folder.
+    if !crate::git::repo::has_commits(dir).await {
+        return None;
+    }
     let idx = TempIndex::new(Some(dir)).await.ok()?;
     let env = idx.env();
+    let deadline = Instant::now() + Duration::from_millis(limit_ms);
+    let end = Some(deadline);
     let tree = current_tree(dir, &env, end).await?;
     let ct: Vec<&str> = GIT.iter().copied().chain(["commit-tree", tree.as_str(), "-m", message]).collect();
     let commit = run(&ct, dir, &env, left(end)).await;

@@ -12,8 +12,9 @@ const { Toaster } = await import("../../components/toast");
 const { createRoot } = await import("react-dom/client");
 const { flushSync } = await import("react-dom");
 
-const idea = (id: string, title: string) => ({ id, title, why: `${title} is slow today.`, size: "Small", at: "2026-12-27T21:40:00.000Z", from: { ticketId: "t_20261220_ab12", title: "Bigger cart" } });
-const TWO = { on: true, items: [idea("i1", "Faster cart"), idea("i2", "Undo for a cake")], started: 5, offered: 14, since: "2026-12-24T00:30:00.000Z" };
+const year = new Date().getFullYear();
+const idea = (id: string, title: string) => ({ id, title, why: `${title} is slow today.`, size: "Small", at: new Date(year, 11, 27, 21, 40).toISOString(), from: { ticketId: "t_20261220_ab12", title: "Bigger cart" } });
+const TWO = { on: true, items: [idea("i1", "Faster cart"), idea("i2", "Undo for a cake")], started: 5, offered: 14, since: new Date(year, 11, 24, 0, 30).toISOString() };
 const left = (...ids: string[]) => ({ ...TWO, items: TWO.items.filter((i) => ids.includes(i.id)) });
 
 let close = () => {};
