@@ -7,13 +7,16 @@
 // state in words next to it. useAvatar gives the look to draw for a name: the user's saved choice (shared by every
 // board) or the default.
 import { useEffect, useId, useRef, useState, type CSSProperties } from "react";
+import { watchFaceMotion } from "./faceMotion";
 import { req } from "../../lib/api";
 import { animalMarkup } from "./animals";
-import { AvatarOverlay, AvatarTileSvg, MoodRing, PausedFilter, TileFill } from "./AvatarFrame";
+import { AvatarOverlay, AvatarTileSvg, CornerSpinner, MoodRing, PausedFilter, TileFill } from "./AvatarFrame";
 import type { Teammates } from "../../lib/api/types/huddle";
 import { avatarFor, avatarKey, botName, historicLook, cleanAvatarLook, isNamedBot, type NamedBot, type AvatarLook, type AvatarMood, type AvatarWho, type FaceMood, type SavedAvatars, galleryLook, lookLeftBehind } from "./avatarLook";
 import { startEngine, usePicture, useSupport3D } from "./face3d";
 import { faceShow, stripStyle } from "./face3dPlan";
+import { stillOffscreen } from "../chat/stillOffscreen";
+import { CLIPS } from "./three/clips";
 import type { LiveView } from "./three/avatar3d";
 
 export interface AvatarFaceProps {
@@ -71,8 +74,9 @@ function FlatFace({ look, mood, paused, size, className }: FaceProps) {
   // The gradient id is this face's own: a shared one would resolve to the first copy on the page, which may sit in a
   // hidden panel and then draws nothing.
   const id = `avg${useId().replace(/[^a-zA-Z0-9_-]/g, "")}`;
-  return (
-    <svg className={faceClass("av", mood, paused, className)} width={size} height={size} viewBox="0 0 40 40" aria-hidden="true" focusable="false">
+  const spinner = mood === "working" && size >= 24;
+  const face = (
+    <svg className={spinner ? undefined : faceClass("av", mood, paused, className)} width={size} height={size} viewBox="0 0 40 40" aria-hidden="true" focusable="false">
       {paused && <PausedFilter id={`${id}p`} />}
       <g className="av-body" filter={paused ? `url(#${id}p)` : undefined}>
         <TileFill tile={look.tile} id={id} />
@@ -81,6 +85,13 @@ function FlatFace({ look, mood, paused, size, className }: FaceProps) {
       </g>
       <MoodRing mood={markMood(mood, paused)} size={size} />
     </svg>
+  );
+  if (!spinner) return face;
+  return (
+    <span className={faceClass("av av3", mood, paused, className)} style={sizeVar(size)} aria-hidden="true">
+      {face}
+      <CornerSpinner />
+    </span>
   );
 }
 
@@ -101,8 +112,20 @@ function StripFace({ look, mood, paused, size, className, strip }: FaceProps & {
 
 /** The baked loop itself, for a clip (.av3-clip) that is already there: AvatarFace and the desk faces (DeskFace.tsx). */
 export function StripImg({ mood, strip }: { mood: AvatarMood; strip: string }) {
+  const ref = useRef<HTMLImageElement>(null);
+  useEffect(() => {
+    const img = ref.current, face = img?.closest(".av3");
+    const { loop, fps } = CLIPS[mood];
+    if (!img || !face || !loop) return;
+    const stop = stillOffscreen(face);
+    const unwatch = watchFaceMotion(img, "av3-run", fps);
+    return () => {
+      unwatch();
+      stop();
+    };
+  }, [mood, strip]);
   // key: a new mood starts its clip from the first frame (done hops once on arrival).
-  return <img key={`${mood}|${strip}`} className="av3-strip" src={strip} alt="" draggable={false} style={stripStyle(mood)} />;
+  return <img ref={ref} key={`${mood}|${strip}`} className="av3-strip" src={strip} alt="" draggable={false} style={stripStyle(mood)} />;
 }
 
 /** The live 3D animal: the shared 3D context draws into this face's canvas every frame while it is on screen. Until

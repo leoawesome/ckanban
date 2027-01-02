@@ -11,7 +11,7 @@ const { useChatFollow } = await import("./useChatFollow");
 const { useCovered } = await import("./useCovered");
 
 /** 2000px of messages in a chat 800px high, whose bottom `box` px lie behind the floating message box. */
-async function floating() {
+async function floating(form?: HTMLElement) {
   const size = { box: 100, messages: 2000 }, seen = { news: 0, stuck: () => false };
   const watching: { el: Element; tell: () => void }[] = [];
   globalThis.ResizeObserver = class {
@@ -28,7 +28,7 @@ async function floating() {
   const root = createRoot(document.body.firstElementChild!);
   function Chat() {
     const log = useRef<HTMLDivElement>(null), over = useRef<HTMLDivElement>(null), under = useRef(0);
-    const { noteScroll, resized, stickToBottom } = useChatFollow(log, () => seen.news++, undefined, under);
+    const { noteScroll, resized, stickToBottom } = useChatFollow(log, () => seen.news++, () => form, under);
     seen.stuck = () => stickToBottom.current;
     useCovered(over, under, resized);
     return h("div", {}, h("div", { ref: log, className: "log", onScroll: () => noteScroll(log.current!) }), h("div", { ref: over, className: "chat-over" }));
@@ -92,4 +92,19 @@ test("both chats float the box the same way: what stands over it is measured too
   expect(log).toMatch(/margin-bottom: calc\(-1 \* var\(--under, 0px\)\)/);
   expect(log).toMatch(/padding-bottom: calc\(var\(--under, 0px\) \+ /);
   expect(log).toMatch(/scroll-padding-bottom: calc\(var\(--under, 0px\)/);
+});
+
+test("glass can rest only at the real bottom, even when following stops at a form", async () => {
+  const c = await floating(document.createElement("form"));
+  const clear = () => c.log.hasAttribute("data-at-bottom");
+  await c.scroll(1300);
+  expect(clear()).toBe(true);
+  await c.scroll(1296);
+  expect(clear()).toBe(false);
+  expect(c.seen.stuck()).toBe(true);
+  await c.scroll(1299.5);
+  expect(clear()).toBe(true);
+  await c.grow(260);
+  expect(clear()).toBe(false);
+  await c.close();
 });

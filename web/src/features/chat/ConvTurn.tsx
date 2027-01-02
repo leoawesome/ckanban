@@ -6,6 +6,7 @@ import { copy } from "../../lib/api";
 import { avatarColor, avatarLetter } from "../avatar/avatar";
 import { plainActivity, stepsSummary } from "./chatTurns";
 import { ArrowUpIcon, CheckIcon, ChevronRightIcon, CopyIcon, StopSquareIcon } from "../../components/icons";
+import { watchFaceMotion } from "../avatar/faceMotion";
 import { AvatarFace, useAvatar } from "../avatar/AvatarFace";
 import { openAvatarEditor } from "../avatar/AvatarEditor";
 import type { AvatarMood } from "../avatar/avatarLook";
@@ -69,6 +70,7 @@ const possessive = (name: string) => (/s$/i.test(name) ? `${name}'` : `${name}'s
  */
 export function useWorkingRing(log: RefObject<HTMLElement | null>, on: boolean) {
   const ringed = useRef<Element | null>(null);
+  const unwatch = useRef<() => void>(undefined);
   useLayoutEffect(() => {
     let av: Element | null = null;
     if (on && log.current) {
@@ -76,11 +78,18 @@ export function useWorkingRing(log: RefObject<HTMLElement | null>, on: boolean) 
         if (el.classList.contains("turn")) av = el.querySelector(":scope > .turn-av.claude");
       }
     }
-    if (ringed.current && ringed.current !== av) ringed.current.classList.remove("ringing");
+    if (av === ringed.current) return;
+    unwatch.current?.();
+    ringed.current?.classList.remove("ringing");
     av?.classList.add("ringing");
     ringed.current = av;
+    unwatch.current = av ? watchFaceMotion(av, "spin") : undefined;
   });
-  useEffect(() => () => ringed.current?.classList.remove("ringing"), []);
+  useLayoutEffect(() => () => {
+    unwatch.current?.();
+    ringed.current?.classList.remove("ringing");
+    ringed.current = null;
+  }, []);
 }
 
 /** A letter avatar (another ticket, later a teammate): colour from `seed`, so it stays the same everywhere. */
@@ -248,13 +257,20 @@ export function LiveLine({ action, meta, since, stalled, fox, quiet }: {
   fox?: boolean;
   quiet?: boolean;
 }) {
+  const ring = useRef<HTMLSpanElement>(null);
+  const dots = useRef<HTMLSpanElement>(null);
+  useEffect(() => ring.current ? watchFaceMotion(ring.current, "spin") : undefined, [fox]);
+  useEffect(() => {
+    const stops = Array.from(dots.current?.children ?? [], dot => watchFaceMotion(dot, "typing-bob"));
+    return () => stops.forEach(stop => stop());
+  }, [stalled]);
   const ticking = !!since && !stalled;
   useSecondTick(ticking);
   const time = ticking ? elapsed(since!) : "";
   return (
     <>
-      {fox && <span className="turn-av claude live-fox ringing" aria-hidden><ClaudeFace size={24} /></span>}
-      {!stalled && <span className="typing-dots" aria-hidden><i /><i /><i /></span>}
+      {fox && <span ref={ring} className="turn-av claude live-fox ringing" aria-hidden><ClaudeFace size={24} /></span>}
+      {!stalled && <span ref={dots} className="typing-dots" aria-hidden><i /><i /><i /></span>}
       <span role={quiet ? undefined : "status"} className="live-action">{action}</span>
       {(meta || time) && (
         <span className="live-meta" title={ticking ? `Started ${fullTime(since!)}` : undefined}>

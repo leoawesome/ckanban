@@ -1,6 +1,6 @@
 import { useEffect, useRef, type RefObject } from "react";
 import { scrollForDesk } from "./useShrinkHeader";
-import { endTop, NEAR_BOTTOM, onContentChange, stickAfterScroll, USER_CHANGE_MS } from "../features/chat/chatFollow";
+import { endTop, gapOf as bottomGap, NEAR_BOTTOM, onContentChange, stickAfterScroll, USER_CHANGE_MS } from "../features/chat/chatFollow";
 
 /**
  * Keeps a chat log pinned to the bottom while it was at the bottom, like a chat app. Shared by the ticket chat and the
@@ -21,6 +21,10 @@ export function useChatFollow(scroller: RefObject<HTMLDivElement | null>, onNew:
     return endTop(el, form ? form.getBoundingClientRect().top - el.getBoundingClientRect().top : null);
   };
   const gapOf = (el: HTMLElement) => Math.max(0, endOf(el) - el.scrollTop);
+  // Following can stop at a form. Only the physical end leaves empty padding behind the box.
+  const markBottom = (el: HTMLElement) => {
+    if (under) el.toggleAttribute("data-at-bottom", bottomGap(el) <= 1);
+  };
   const stickToBottom = useRef(true);
   // Bottom gap and scroll position as last seen, to tell new content below the view from a scroll.
   const lastGap = useRef(0);
@@ -50,6 +54,7 @@ export function useChatFollow(scroller: RefObject<HTMLDivElement | null>, onNew:
       const above = el.closest(".panel-body")?.previousElementSibling;
       return above instanceof HTMLElement && above.matches(".dk-strip") ? above.offsetHeight : 0;
     };
+    markBottom(el);
     let deskHeight = deskNow();
     rememberSize(el);
     const check = () => {
@@ -84,6 +89,7 @@ export function useChatFollow(scroller: RefObject<HTMLDivElement | null>, onNew:
       else if (what === "button") onNewRef.current();
       lastGap.current = gapOf(el);
       lastTop.current = el.scrollTop;
+      markBottom(el);
     };
     recheck.current = check;
     const mo = new MutationObserver(check);
@@ -120,6 +126,7 @@ export function useChatFollow(scroller: RefObject<HTMLDivElement | null>, onNew:
 
   /** Call from the log's onScroll: updates whether it follows. Returns the bottom gap and whether it moved up. */
   const noteScroll = (el: HTMLElement) => {
+    markBottom(el);
     const gap = gapOf(el);
     const movedUp = el.scrollTop < lastTop.current - 2;
     // The browser tells an earlier scroll late, after the keyboard made the log shorter: the gap is the keyboard's, he

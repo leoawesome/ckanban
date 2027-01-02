@@ -5,7 +5,7 @@
 // FaceStack takes a `label` for where no words do.
 import { useId, type CSSProperties } from "react";
 import { StripImg } from "../avatar/AvatarFace";
-import { AvatarTileSvg, TileFill } from "../avatar/AvatarFrame";
+import { AvatarTileSvg, CornerSpinner, TileFill } from "../avatar/AvatarFrame";
 import { usePicture } from "../avatar/face3d";
 import { PlusIcon } from "../../components/icons";
 import { FACE_MOODS, POSE_FROM, type DeskMate, type DeskState } from "./desk";
@@ -46,6 +46,7 @@ export function DeskFace({ mate, state = "plain", size = 40, still = false, show
           {showMark && size >= MARK_FROM && <Mark state={state} posed={size >= POSE_FROM} />}
         </svg>
       )}
+      {showMark && size >= MARK_FROM && state === "working" && <CornerSpinner desk />}
     </span>
   );
 }
@@ -57,7 +58,7 @@ const MOVES: Partial<Record<DeskState, string>> = { working: " working", resting
 export function Mark({ state, posed = false }: { state: DeskState; posed?: boolean }) {
   const disc = (cls: string) => <><circle className="dk-m-ring" cx="32" cy="32" r="8.6" /><circle className={cls} cx="32" cy="32" r="7.2" /></>;
   switch (state) {
-    case "working": return <g className="dk-mark">{disc("dk-m-work")}<circle className="bd" cx="32" cy="32" r="3.7" fill="none" stroke="#b0502f" strokeWidth="2" strokeDasharray="15 9" strokeLinecap="round" /></g>;
+    case "working": return <g className="dk-mark">{disc("dk-m-work")}</g>;
     case "resting": return <g className="dk-mark">{disc("dk-m-rest")}<g className="dk-m-rest-ink" strokeWidth="1.5" fill="none" strokeLinecap="round" strokeLinejoin="round"><circle cx="32" cy="32" r="4.2" /><path d="M32 29.6V32l1.8 1.2" /></g></g>;
     case "needs": case "choose":
       return posed ? null : <g className="dk-mark">{disc("dk-m-need")}<path className="dk-m-need-ink" d="M32 28.4v4.2M32 35.5v.1" strokeWidth="2.2" strokeLinecap="round" /></g>;

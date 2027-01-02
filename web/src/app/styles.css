@@ -3331,7 +3331,8 @@ p.waiting-jobs-note { margin: 0; font-size: var(--fs-sm); }
    when the ticket covers it, keeps its look but stops costing frames. Paused, so it carries on where it was. */
 .card[data-still], .card[data-still]::after, .card[data-still] *, .card[data-still] *::before, .card[data-still] *::after,
 .ck-board-covered .board *, .ck-board-covered .board *::before, .ck-board-covered .board *::after { animation-play-state: paused !important; }
-/* A chat's turn avatars scrolled out of view (stillOffscreen.ts): their blink waits until they are back. */
+/* Offscreen turns and faces (stillOffscreen.ts) resume where they paused. */
+.av3[data-still] *, .dk-face:has(> .av3[data-still]) > .bd,
 .turn-av[data-still] *, .turn-av[data-still] *::before, .turn-av[data-still] *::after { animation-play-state: paused !important; }
 /* 📌 A pinned card keeps its orange edge whatever its state (the Your turn line and the spinner still say it). */
 .card.is-pinned { border-left: 5px solid var(--accent); }
@@ -8206,7 +8207,7 @@ button.composer-old:hover { color: var(--text); }
 .av .pulse-self { transform-box: fill-box; transform-origin: center; animation: av-pulse 1.2s ease-in-out infinite; }
 .av .pop-self { transform-box: fill-box; transform-origin: center; animation: av-pop .6s var(--ease-out) 1; }
 .av .fade { animation: av-fade 1.2s ease-in-out infinite; }
-.av .bd { transform-box: fill-box; transform-origin: center; animation: spin 1s linear infinite; }
+.av > .bd, .dk-face > .bd { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; transform-origin: 80% 80%; animation: spin 1s linear infinite; }
 .av .bp { transform-box: fill-box; transform-origin: center; animation: av-pulse 1.2s ease-in-out infinite; }
 .av .dt { animation: av-dot 1.2s infinite; }
 .av .d2 { animation-delay: .2s; }
@@ -8222,7 +8223,7 @@ button.composer-old:hover { color: var(--text); }
 @keyframes av-scan { from { transform: translateX(-1.2px); } to { transform: translateX(1.2px); } }
 @keyframes av-dot { 0%, 60%, 100% { opacity: .25; } 30% { opacity: 1; } }
 @keyframes av-fade { 0%, 100% { opacity: 1; } 50% { opacity: .3; } }
-@media (prefers-reduced-motion: reduce) { .av, .av * { animation: none !important; } }
+@media (prefers-reduced-motion: reduce) { .av, .av *, .dk-face > .bd { animation: none !important; } }
 /* The black tile's faint edge (AvatarFrame.tsx TileFill): only in dark mode, where black melts into the page. */
 .av-edge-dark { stroke: var(--av-dark-edge); }
 /* The cream tile's warm edge, per theme (--av-cream-edge). */
@@ -11195,6 +11196,7 @@ button.tk-go:active { opacity: 0.75; }
 .chat-over > .chat-composer { isolation: isolate; }
 .chat-over > .chat-composer::before { content: ""; position: absolute; inset: -1px; z-index: -1; border-radius: inherit; pointer-events: none; }
 .chat-over > .chat-composer::before, .chat-over > .chat-jump > .jump-latest:not(.fresh) { background: var(--glass); backdrop-filter: blur(6px) saturate(1.4); -webkit-backdrop-filter: blur(6px) saturate(1.4); }
+.chat-log[data-at-bottom] ~ .chat-over > .chat-composer::before { backdrop-filter: none; -webkit-backdrop-filter: none; }
 .chat-over > .chat-jump > .jump-latest:not(.fresh) { border-color: var(--glass-line); }
 .chat-over > .chat-composer:has(textarea.drop-target)::before { background: var(--accent-soft); }
 .floats > .chat-over > .chat-composer > textarea, .floats > .chat-over > .chat-composer > textarea:is(:focus, .drop-target) { border-color: transparent; background: none; box-shadow: none !important; }

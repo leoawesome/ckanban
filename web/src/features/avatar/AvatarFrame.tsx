@@ -3,7 +3,8 @@
 // the motion rules in styles.css (.av) reach them. AvatarFace.tsx draws the flat animal between the two; a drawing
 // that renders the animal some other way (on a transparent background) can stack the same tile under it and the same
 // ring and badge over it (AvatarTileSvg, AvatarOverlay).
-import { useId } from "react";
+import { watchFaceMotion } from "./faceMotion";
+import { useEffect, useId, useRef } from "react";
 import { tileOf } from "./animals";
 import type { AvatarTile, FaceMood } from "./avatarLook";
 
@@ -31,11 +32,22 @@ export const RING_COLORS: Partial<Record<FaceMood, string>> = { waiting: "#f0a02
 const badgeText = (t: string) => <text x="32" y="35.8" fontSize="11" fontWeight="700" textAnchor="middle" fill="#fff" fontFamily="sans-serif">{t}</text>;
 const BADGE_BASE = <circle cx="32" cy="32" r="7.5" fill="#fff" stroke="#e2dfd6" />;
 
+/** Turn the entire transparent layer about the badge centre so the browser can composite it. */
+export function CornerSpinner({ desk = false }: { desk?: boolean }) {
+  const ref = useRef<SVGSVGElement>(null);
+  useEffect(() => ref.current ? watchFaceMotion(ref.current, "spin") : undefined, [desk]);
+  return (
+    <svg ref={ref} className={desk ? "bd" : "bd av-badge"} viewBox="0 0 40 40" aria-hidden="true" focusable="false">
+      <circle cx="32" cy="32" r={desk ? 3.7 : 3.8} fill="none" stroke="#b0502f" strokeWidth={desk ? 2 : 1.9} strokeDasharray="15 9" strokeLinecap="round" />
+    </svg>
+  );
+}
+
 /** The corner badge that says the mood at a glance (none for idle). */
 function Badge({ mood }: { mood: FaceMood }) {
   switch (mood) {
     case "thinking": return <>{BADGE_BASE}{[28.6, 32, 35.4].map((x, i) => <circle key={x} className={`dt d${i + 1}`} cx={x} cy="32" r="1.3" fill="#6b6862" />)}</>;
-    case "working": return <>{BADGE_BASE}<circle className="bd" cx="32" cy="32" r="3.8" fill="none" stroke="#b0502f" strokeWidth="1.9" strokeDasharray="15 9" strokeLinecap="round" /></>;
+    case "working": return BADGE_BASE;
     case "waiting": return <g className="bp"><circle cx="32" cy="32" r="7.5" fill="#d98a00" />{badgeText("?")}</g>;
     case "done": return <><circle cx="32" cy="32" r="7.5" fill="#2a7046" /><path d="M28.4 32.2l2.5 2.5 4.6-5" stroke="#fff" strokeWidth="1.9" fill="none" strokeLinecap="round" strokeLinejoin="round" /></>;
     case "failed": return <><circle cx="32" cy="32" r="7.5" fill="#b3261e" />{badgeText("!")}</>;
@@ -84,6 +96,7 @@ export function AvatarOverlay({ mood, size }: { mood: FaceMood; size: number }) 
       {size >= 24 && mood !== "idle" && (
         <svg className="av3-badge" viewBox="0 0 40 40" aria-hidden="true" focusable="false"><g className="av-badge"><Badge mood={mood} /></g></svg>
       )}
+      {size >= 24 && mood === "working" && <CornerSpinner />}
     </>
   );
 }

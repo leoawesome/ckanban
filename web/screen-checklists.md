@@ -16,7 +16,7 @@ Start `bun run practice-board chat`. Choose Chat, then Pip. Start with the defau
 Use 1280×800 on a computer and 390×844 on a phone. Use 390×465 for the keyboard.
 
 1. At 1680×1000, click a middle message mark. Its message comes into view. Marks sit at the chat's right edge, clear of tickets. They need over 856px of chat width, so disappear at 1280×800 and on phones. (Fixed in 8bac41f7f)
-2. On both devices in light and dark, scroll up and back down. Messages pass behind the floating glass box. The last one ends above it. (Fixed in b235ddbeb)
+2. On both devices in light and dark, scroll up and back down. Messages pass behind the floating glass box. The last one ends above it. The glass must not flash as it reaches the bottom. (Fixed in b235ddbeb)
 3. At 1680×1000 in light and dark, tell the icons, teammates, chat and tickets apart. Focus a divider and press an arrow key. Columns still fit without overlap. Double-click to reset.
 4. At 1280×500, scroll All tickets down, expand Done today and open “Bigger text on the opening hours sign”. Scroll inside the ticket. Both headers stay put. (Fixed in 288343791)
 5. Point at `docs/menu-notes.md` in that column. A small menu opens by the link. A phone sheet here is a failure. (Fixed in 4663ea00c)
@@ -33,7 +33,7 @@ Run `bun run practice-board <scene>` for each scene below. Open tickets from Boa
 Use 1280×800 on a computer and 390×844 on a phone. Use 390×465 for the keyboard.
 Start in `chat`. Expand Done if folded and open “Bigger text on the opening hours sign”.
 
-1. Paste six short lines into the box without sending. At 1280×480 and keyboard height in light and dark, scroll up and down. Messages pass behind floating glass. The last reply clears the box at the end. (Fixed in b235ddbeb)
+1. Paste six short lines into the box without sending. At 1280×480 and keyboard height in light and dark, scroll up and down. Messages pass behind floating glass. The last reply clears the box at the end. Stopping at a tall form still blurs what is behind the box. (Fixed in b235ddbeb)
 2. At those heights, scroll to the top. Close and reopen the ticket without reloading. The first message stays in view. The down arrow takes you to the newest reply.
 3. At normal sizes, point at `docs/menu-notes.md` on the computer and hold it on the phone. Expect a small menu by the pointer and a sheet on the phone. (Fixed in 4663ea00c)
 4. On both devices, select a few words in the answer. Add to Chat puts the words in the box as a quote.
