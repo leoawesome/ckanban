@@ -143,7 +143,7 @@ import { useSnooze } from "./useSnooze";
 import { useTracking } from "./useTracking";
 import { useAppKeys } from "./useAppKeys";
 import { ChatBrowser, InAppHost } from "../features/webview/AppBrowser";
-import type { ChatTools } from "../features/chatpage/ChatTools";
+import { PhoneChatHeader, type ChatTools } from "../features/chatpage/ChatTools";
 import { goKeys, type GoPage } from "./keynav";
 import { closeFramedTicket, enterTicketFrame, FRAME_GO, frameGo, useTicketFrame, type FrameGo } from "./ticketFrame";
 import { FramedState } from "./FramedState";
@@ -1893,16 +1893,19 @@ export function App() {
   const needMe = useMemo(() => ownBoard ? 0 : visibleTickets.filter(t => boardColumnOf(t) === "review").length, [visibleTickets, ownBoard]);
   const boardPage = !routine && !msgRoute && phoneTab === "board" && !schedulesOpen && !automationsOpen && !connections;
   const compactSearch = phone && !msgRoute && !routine && phoneSearch && phoneTab === "board";
+  const [chatHeader, setChatHeader] = useState<HTMLDivElement | null>(null);
   /** One page for every board, so no key. */
   const chatShownPage = () => (
-    <ChatPage page={chatPage} phone={phone} tools={chatTools} onMates={setMatesShown} web={webOpen} onWeb={setWebOpen} onDirty={setSettingsDirty} covered={!!openId} place={chatPlace} onPlace={setChatPlace} onOpenTicket={(board, id, asked) => { openTicket(id, board, true, true); if (asked) setWriteIn(id); }}
-      onOpenTeammate={(name) => openTeam(name ? { action: "open", name } : undefined)}
-      onOpenPage={(board, to) => {
-        // The card can be for another board than the one the app is on.
-        if (board !== slugRef.current && !switchBoard(board)) return;
-        if ("loopId" in to) openAutomations(to.loopId);
-        else openTeam(to);
-      }} />
+    <PhoneChatHeader.Provider value={chatHeader}>
+      <ChatPage page={chatPage} phone={phone} tools={chatTools} onMates={setMatesShown} web={webOpen} onWeb={setWebOpen} onDirty={setSettingsDirty} covered={!!openId} place={chatPlace} onPlace={setChatPlace} onOpenTicket={(board, id, asked) => { openTicket(id, board, true, true); if (asked) setWriteIn(id); }}
+        onOpenTeammate={(name) => openTeam(name ? { action: "open", name } : undefined)}
+        onOpenPage={(board, to) => {
+          // The card can be for another board than the one the app is on.
+          if (board !== slugRef.current && !switchBoard(board)) return;
+          if ("loopId" in to) openAutomations(to.loopId);
+          else openTeam(to);
+        }} />
+    </PhoneChatHeader.Provider>
   );
   const teamPage = (board: string, name: string) => (
     <TeamPage key={board} slug={board} boardName={name} onDirty={setSettingsDirty} request={teamRequest} onPlace={onTeamPlace}
@@ -1928,7 +1931,7 @@ export function App() {
     <PageTakesBack.Provider value={paged}>
     <KnownTags.Provider value={knownTags}>
     {/* A phone's message page draws its own header (‹ Inbox), so the board's top bar steps aside. */}
-    <div ref={appRef} className={`app${phone && msgRoute ? " msg-route" : ""}${phone && phoneTab === "ask" && !msgRoute ? " ask-route" : ""}${phone && phoneTab === "chat" && !msgRoute && !routine ? " chat-route" : ""}`}
+    <div ref={appRef} className={`app${phone && msgRoute ? " msg-route" : ""}${phone && phoneTab === "ask" && !msgRoute ? " ask-route" : ""}${phone && onChat ? " chat-route" : ""}`}
       style={{ "--right-cover": `${rightCover}px`, "--page-cover": `${panelOpen ? pageCover(rightCover, windowWidth) : 0}px` } as CSSProperties}>
       {discard.dialog}
       {ticketDiscard.dialog}
@@ -1997,6 +2000,7 @@ export function App() {
       </header>}
       </>}
 
+      {phone && !framed && onChat && <div ref={setChatHeader} />}
       {/* Below the header: the board column (banners, board) and, on computers, the side panel column. */}
       <div className={`app-row${boardDown ? " board-down" : ""}`}>
       <div className="app-col">

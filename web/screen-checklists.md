@@ -25,7 +25,7 @@ Use 1280×800 on a computer and 390×844 on a phone. Use 390×465 for the keyboa
 8. Open “Let customers pick a pickup time” under Working. Choose + then Side question. Type a question and press Ask aside. A separate reply opens. Close it and repeat in Full screen. (Fixed in 4cd632916)
 9. Back in the list, use Answer on “Opening hours for the holidays”. Send the suggested answer. Pip's chat shows one answered row while it runs. The ticket leaves Needs you.
 10. At the bottom on both devices, send a short message. It appears once and the chat follows Pip's reply to the end.
-11. On the phone, tap the count beside Pip at the top. Open “Find a vet for the cat near the shop” in the sheet. Back returns to Pip. Type at keyboard height. The box has 12px on each side at both phone heights. The box and Send fit without sideways scrolling.
+11. With a restart waiting on the phone, the strip sits below the top row, at the same height as on Board. Tap the count beside Pip at the top. Open “Find a vet for the cat near the shop” in the sheet. Back returns to Pip. Type at keyboard height. The box has 12px on each side at both phone heights. The box and Send fit without sideways scrolling.
 
 ## Ticket chat
 

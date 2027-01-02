@@ -234,3 +234,14 @@ test("⋯, Open in Team shows that teammate's own page: Team knows teammates by 
   await settled(30);
   expect(get(".tp-title")?.textContent).toStartWith("@pip");
 });
+
+test("phone Chat keeps its top row above restart and folder notices", async () => {
+  answers["/api/restart"] = () => Response.json({ pending: true, waiting: 3, mode: "quiet" });
+  answers["/api/profiles"] = () => Response.json([{ slug: "east", name: "east", path: "/east", pathExists: false }]);
+  await start(".chatp-top", 390);
+  const strip = get(".restart-strip")!;
+  expect(strip.textContent).toBe("Restart waiting · 3 running");
+  for (const notice of [strip, get(".banner.warn")!]) {
+    expect(get(".chatp-top")!.compareDocumentPosition(notice) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  }
+});

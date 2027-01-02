@@ -1,4 +1,6 @@
 // One teammate's chat: who it is with, what was said, and the message box.
+import { createPortal } from "react-dom";
+import { PhoneChatHeader } from "./ChatTools";
 import { ChatName } from "../ticket/DeskName";
 import { useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { HeaderMenu, type MenuItem } from "../../app/HeaderMenu";
@@ -56,6 +58,12 @@ const whereWords = ({ main, homeBoard, does }: PageChat) =>
   homeBoard ? `${main ? "your main teammate, " : ""}at home on ${homeBoard.name}`
     : main ? "your main teammate, on all boards" : does || "works on all your boards";
 
+function PhoneTop({ children }: { children: ReactNode }) {
+  const host = useContext(PhoneChatHeader);
+  const row = <div className="chatp-top">{children}</div>;
+  return host ? createPortal(row, host) : row;
+}
+
 export function ChatPane(props: ChatPaneProps) {
   const { chat, page, top, onOpenTeammate } = props;
   const home = page.state?.home ?? null;
@@ -63,7 +71,7 @@ export function ChatPane(props: ChatPaneProps) {
   if (chat && home) return <MateChat {...props} chat={chat} home={home} />;
   return (
     <section className="chatp-chat" aria-label="Chat">
-      {top && <div className="chatp-top">{top}</div>}
+      {top && <PhoneTop>{top}</PhoneTop>}
       <div className="chatp-empty">
         <b>No teammate yet</b>
         <p>{home ? "Add a teammate first. The one your boards start with is your main teammate here, until you pick another."
@@ -117,7 +125,7 @@ function MateChat({ page, chat, home, phone, top, side, ticket, covered, onOpenT
     <section className="chatp-chat" aria-label={`Chat with ${chat.label}`}>
       <ChatTeammate.Provider value={{ handle: chat.bot, name: chat.label }}>
         {phone ? (
-          <div className="chatp-top">{top}<button type="button" className="icon-btn chatp-more" aria-label={`More for ${chat.label}`} aria-haspopup="dialog" onClick={() => setDialog("menu")}><MoreIcon size={20} /></button></div>
+          <PhoneTop>{top}<button type="button" className="icon-btn chatp-more" aria-label={`More for ${chat.label}`} aria-haspopup="dialog" onClick={() => setDialog("menu")}><MoreIcon size={20} /></button></PhoneTop>
         ) : (
           <header className="chatp-head chatp-who">
             <div className="chatp-who-text">
