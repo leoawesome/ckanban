@@ -307,8 +307,8 @@ impl Tickets {
             return Err((409, "Ticket number already in use. Try again.".into()));
         }
         if input.status == "ready" && !input.tool {
-            let link = input.extra.as_ref().is_some_and(super::from_link::on);
-            super::start::design_for_new(link, &input.title, &input.body, &self.ticket_dir(slug, &id).join("outputs/mockups")).map_err(bad)?;
+            let source = super::start::source(input.extra.as_ref(), input.schedule_id.as_deref());
+            super::start::design_for_new(source, &input.title, &input.body, &self.ticket_dir(slug, &id).join("outputs/mockups")).map_err(bad)?;
         }
         let order = self.entry_order(slug, &input.status);
         let t = tfile::new_ticket(input, &id, order, &at);
@@ -1562,6 +1562,48 @@ mod tests {
         m.insert("title".into(), title.into());
         m.insert("status".into(), status.into());
         m
+    }
+
+    const RULE: &str = "For a new feature, a redesign, or removing something, make a ticket in Planning with a mockup or short plan, and ask me there.";
+
+    #[test]
+    fn standing_rules_at_start_and_retry() {
+        let (_d, tickets) = board();
+        let mut request = input("Morning check", "ready");
+        request.insert("body".into(), RULE.into());
+        for over in [false, true] {
+            request.insert(EXTRA_FIELDS.into(), json!({"lookRound": {"over": over}}));
+            let mut t = (*tickets.create("b", request.clone()).unwrap()).clone();
+            tickets.check_start("b", &t).unwrap();
+            t.status = "done".into();
+            tickets.check_start_asked("b", &t).unwrap();
+            t.body = "Screen changes: yes\n## Target design\nmissing.html".into();
+            tickets.check_design("b", &t).unwrap();
+        }
+        request.remove(EXTRA_FIELDS);
+        request.insert("scheduleId".into(), "morning".into());
+        let mut t = (*tickets.create("b", request).unwrap()).clone();
+        tickets.check_start("b", &t).unwrap();
+        t.status = "done".into();
+        tickets.check_start_asked("b", &t).unwrap();
+        for body in ["Screen changes: yes", "## Target design\nmissing.html"] {
+            t.body = body.into();
+            assert!(tickets.check_design("b", &t).is_err());
+        }
+    }
+
+    #[test]
+    fn standing_rules_still_count_on_work_started_by_a_round_and_one_time_jobs() {
+        let (_d, tickets) = board();
+        for extra in [json!({"startedBy":{"look":{}}}), json!({"lookRound":true}), json!({"jobId":"once"})] {
+            let mut request = input("Morning check", "ready");
+            request.insert("body".into(), RULE.into());
+            request.insert(EXTRA_FIELDS.into(), extra);
+            assert!(tickets.create("b", request.clone()).unwrap_err().1.contains("reads as a screen change"));
+            request.insert("status".into(), "backlog".into());
+            let t = tickets.create("b", request).unwrap();
+            assert!(tickets.check_start("b", &t).unwrap_err().contains("reads as a screen change"));
+        }
     }
 
     #[test]

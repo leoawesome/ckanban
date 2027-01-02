@@ -123,20 +123,44 @@ fn quote(text: &str) -> String {
     }
 }
 
-/// A ticket made from a link or a picture (`from_link`) holds other people's words, so only its scope line says it changes a screen.
-pub(super) fn design_for(link: bool, title: &str, body: &str, dir: &Path) -> Result<(), String> {
-    decided(link, title, body, dir, &dir.display().to_string()).map_err(|why| format!("Still in Planning: {why}"))
+#[derive(PartialEq)]
+pub(super) enum Source {
+    Ordinary,
+    Link,
+    Schedule,
+    Round,
+}
+
+/// Only the round itself has this object, even after it ends. Work it starts has startedBy.look.
+pub(super) fn source(fields: Option<&Map<String, Value>>, schedule: Option<&str>) -> Source {
+    if fields.and_then(|m| m.get(crate::team::look::ROUND)).is_some_and(Value::is_object) {
+        Source::Round
+    } else if schedule.is_some_and(|id| !id.is_empty()) {
+        Source::Schedule
+    } else if fields.is_some_and(super::from_link::on) {
+        Source::Link
+    } else {
+        Source::Ordinary
+    }
+}
+
+pub(super) fn design_for(source: Source, title: &str, body: &str, dir: &Path) -> Result<(), String> {
+    decided(source, title, body, dir, &dir.display().to_string()).map_err(|why| format!("Still in Planning: {why}"))
 }
 
 /// The same check on a ticket about to be made. A refusal saves nothing, so it says that and names no folder of it.
-pub(super) fn design_for_new(link: bool, title: &str, body: &str, dir: &Path) -> Result<(), String> {
-    decided(link, title, body, dir, "the outputs/mockups folder of a ticket on this board")
+pub(super) fn design_for_new(source: Source, title: &str, body: &str, dir: &Path) -> Result<(), String> {
+    decided(source, title, body, dir, "the outputs/mockups folder of a ticket on this board")
         .map_err(|why| format!("No ticket was created: {why} A ticket in Backlog or Planning needs no design yet."))
 }
 
 /// Err: the bare reason. `folder`: where a refusal says to copy a mockup.
-fn decided(link: bool, title: &str, body: &str, dir: &Path, folder: &str) -> Result<(), String> {
-    if link && !body.lines().any(is_target) {
+fn decided(source: Source, title: &str, body: &str, dir: &Path, folder: &str) -> Result<(), String> {
+    if source == Source::Round {
+        return Ok(());
+    }
+    // Links quote other people and schedules carry standing instructions.
+    if matches!(source, Source::Link | Source::Schedule) && !body.lines().any(is_target) {
         return if super::from_link::screen_changes(body) == Some(true) {
             Err(says_yes())
         } else if dir.is_dir() {
@@ -145,7 +169,8 @@ fn decided(link: bool, title: &str, body: &str, dir: &Path, folder: &str) -> Res
             Ok(())
         };
     }
-    if link && !dir.is_dir() && super::from_link::screen_changes(body) != Some(true) {
+    // Only a link may quote a Target design section without adopting it.
+    if source == Source::Link && !dir.is_dir() && super::from_link::screen_changes(body) != Some(true) {
         return Ok(());
     }
     design(title, body, dir, folder)
@@ -362,7 +387,7 @@ fn in_mockups(path: &Path, tickets: &Path) -> bool {
 
 impl Tickets {
     pub fn check_design(&self, slug: &str, t: &Tk) -> Result<(), String> {
-        design_for(super::from_link::on(&t.json), &t.title, &t.body, &self.ticket_dir(slug, &t.id).join("outputs/mockups"))
+        design_for(source(Some(&t.json), t.s("scheduleId")), &t.title, &t.body, &self.ticket_dir(slug, &t.id).join("outputs/mockups"))
     }
 
     pub fn check_task(&self, slug: &str, parent: Option<&str>, kind: Option<&str>) -> Result<(), String> {
@@ -408,7 +433,7 @@ mod tests {
     use super::*;
 
     fn design(title: &str, body: &str, dir: &Path) -> Result<(), String> {
-        design_for(false, title, body, dir)
+        design_for(Source::Ordinary, title, body, dir)
     }
 
     fn mockups(root: &Path, board: &str, id: &str) -> PathBuf {
@@ -443,11 +468,12 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let dir = tmp.path().join("mockups");
         let quoted = "Mei Ling wrote:\nChange the button color.\n\n## Scope\nScreen changes: no";
-        assert!(design_for(false, "Reply to Mei Ling", quoted, &dir).is_err());
-        assert!(design_for(true, "Reply to Mei Ling", quoted, &dir).is_ok());
-        assert!(design_for(true, "Change the button color", "## Scope\nScreen changes: yes", &dir).is_err());
+        assert!(design_for(Source::Ordinary, "Reply to Mei Ling", quoted, &dir).is_err());
+        assert!(design_for(Source::Link, "Reply to Mei Ling", quoted, &dir).is_ok());
+        assert!(design_for(Source::Link, "Reply", "## Target design\nmissing.html", &dir).is_ok());
+        assert!(design_for(Source::Link, "Change the button color", "## Scope\nScreen changes: yes", &dir).is_err());
         std::fs::create_dir(&dir).unwrap();
-        assert!(design_for(true, "Reply to Mei Ling", quoted, &dir).is_err());
+        assert!(design_for(Source::Link, "Reply to Mei Ling", quoted, &dir).is_err());
     }
 
     #[test]
@@ -610,7 +636,7 @@ mod tests {
         saved(&dir, "empty.html", "");
         no("Improve UI", &format!("## Target design\n{d}/empty.html"), &[&format!("“{d}/empty.html” is empty")]);
         no("Sync", "Screen changes: no", &["has mockups, but none is named"]);
-        let e = design_for(true, "Reply", "Mei Ling wrote:\nChange the button color.", &dir).unwrap_err();
+        let e = design_for(Source::Link, "Reply", "Mei Ling wrote:\nChange the button color.", &dir).unwrap_err();
         assert!(e.contains("has mockups") && !e.contains("Mei Ling"), "{e}");
     }
 
@@ -739,10 +765,10 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let dir = mockups(tmp.path(), "b", "t_1");
         for (body, why) in [("", "## Target design"), ("## Target design\n/away/x.html", "“/away/x.html” isn't a mockup saved")] {
-            let new = design_for_new(false, "New screen", body, &dir).unwrap_err();
+            let new = design_for_new(Source::Ordinary, "New screen", body, &dir).unwrap_err();
             assert!(new.starts_with("No ticket was created: ") && new.contains(why) && !new.contains("Still in Planning"), "{new}");
             assert!(!new.contains("t_1"), "names a folder of a ticket that isn't there: {new}");
-            let moved = design_for(false, "New screen", body, &dir).unwrap_err();
+            let moved = design_for(Source::Ordinary, "New screen", body, &dir).unwrap_err();
             assert!(moved.starts_with("Still in Planning: ") && moved.contains(why), "{moved}");
         }
     }

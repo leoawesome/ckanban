@@ -3218,6 +3218,8 @@ Notes:
   enough while the section names one page), or "User skipped mockups" with "Agreed design: ...". With `sawStatus` (pressed on the page) there is no error:
   the rest is saved, the ticket is in Planning, and the board asks its teammate there to settle the design and start the
   work; 200 with the ticket. The same happens when the plan loses its design while the ticket waits in Ready.
+  Look around rounds (a `lookRound` object, even after the round ends) skip this check. Ordinary schedules (a `scheduleId`)
+  ignore wording but still require a design for `Screen changes: yes` and validate any `## Target design` section.
   Each of these, and every other start that fails, leaves one comment that begins with "Could not start".
 - `body` with `expectedBody`: 409 when the description is no longer `expectedBody`, unless it already is `body` (the same
   save sent again; saved keys left out count as equal).

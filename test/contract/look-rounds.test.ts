@@ -89,6 +89,7 @@ test("a home board is used only when there is one", async () => {
   expect((await view()).look.where).toBe("home");
 });
 
+const instructions = "For a new feature, a redesign, or removing something, make a ticket in Planning with a mockup or short plan, and ask me there.";
 let bread = "";
 test("a round starts a fitting Backlog ticket without a question, and both have the permission", async () => {
   s.set("bake", [{ summary: "Baked the bread.", acted: ["Ordered flour"] }]);
@@ -204,12 +205,13 @@ test("switching off ends the permission of work that goes on, and on again doesn
 }, 60_000);
 
 test("another ticket can't borrow the permission: not by a link, not through a finished round, not by writing to its work", async () => {
-  await set({ enabled: true, mode: "act", instructions: "Look at the cards." });
+  await set({ enabled: true, mode: "act", instructions });
   const gate = s.gate("held");
   s.set("held", [{ waitFile: gate.file, summary: "Carried on." }, { summary: "Asked." }]);
   await round([{ summary: "Made a poster card.", calls: [call("POST", `${base}/tickets`, { title: "Print the poster", body: "[fake:held]", status: "ready", mode: "auto" })] }]);
   const work = s.out("round").at(-1)!.data.id;
   const finished = (await rows()).find((r) => r.title === "Made a poster card")!.ticket;
+  expect((await ticket(finished)).body).toContain(instructions);
   await until(() => s.runs("held").length === 1);
   const card = { mode: "auto", status: "ready" };
   // A card of its own puts itself under the permitted ticket, makes a task there, writes to it and to the finished round.
@@ -289,4 +291,31 @@ test("every round is still in the activity after a restart, page by page", async
   expect(list.length).toBe(all.length + 30);
   const v = await view();
   expect([v.recent.length, v.more, v.look.enabled]).toEqual([3, true, false]);
+});
+
+test("a schedule can quote standing instructions but must honour explicit design requirements", async () => {
+  const fire = async (body: string) => {
+    const schedule = await ok("POST", `${base}/schedules`, {
+      name: "Morning check", title: "Review orders", body, cron: "0 3 1 1 *", teammate: defaultId,
+    });
+    return (await ok("POST", `${base}/schedules/${schedule.id}/run`, {})).entry;
+  };
+  expect(await fire("Screen changes: yes")).toMatchObject({ kind: "error", message: expect.stringContaining("Screen changes: yes") });
+  expect(await fire(instructions)).toMatchObject({ kind: "fired" });
+  expect(await fire("## Target design\nmissing.html")).toMatchObject({ kind: "error" });
+});
+
+test("requests cannot claim a round or schedule to skip the design check", async () => {
+  const path = `${base}/tickets`;
+  const fields = { title: "Review orders", body: instructions };
+  for (const mark of [{}, { scheduleId: "morning" }, { lookRound: {} }, { _extraFields: { lookRound: {} } }]) {
+    const create = await d.api("POST", at(path), { ...fields, ...mark, status: "ready" });
+    expect(create.status).toBe(400);
+    expect(create.text).toContain("reads as a screen change");
+    const t = await ok("POST", path, { ...fields, status: "backlog" });
+    await ok("PATCH", `${path}/${t.id}`, mark);
+    const move = await d.api("PATCH", at(`${path}/${t.id}`), { status: "ready", ...mark });
+    expect(move.status).toBe(400);
+    expect(move.text).toContain("reads as a screen change");
+  }
 });
